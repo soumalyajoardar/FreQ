@@ -13,6 +13,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '3.2.0',
+    date: '2026-11-29',
+    title: 'Multi-platform playlists, Video Canvas, Tamil/Malayalam En lyrics & performance',
+    items: [
+      'Import playlists directly inside New playlist ("From link") or Import link using Spotify, YouTube Music, or SoundCloud URLs — saves all songs with the source playlist thumbnail and labels blocked/deleted entries as "Song unavailable".',
+      'Click the album thumbnail on the Play screen to toggle a looping Video Canvas in the background, slicing and looping a 10-second highlight clip from the middle of the video.',
+      'Added Tamil, Malayalam, Telugu, Kannada, Bengali, Odia, and mixed Hindi/regional support to the Dynamic Lyrics En Romanization toggle.',
+      'Reduced focused CPU/GPU load by isolating live playback timestamps from the root UI, pausing idle lyric animation loops, bypassing unused Spatial DSP, and trimming nested button blurs.',
+      'Added Rename playlist inside opened playlists and on Sidebar right-click, fixed only the active playlist highlighting in the sidebar, kept the search dropdown open when right-clicking a song, and removed the sparkle icon from the "POWERED BY ORIGIN SOUNDS" badge.',
+    ],
+  },
+  {
     version: '3.1.0',
     date: '2026-11-29',
     title: 'Dynamic lyrics polish, Liquid Glass buttons & Origin shine',

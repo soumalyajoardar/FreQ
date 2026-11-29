@@ -20,6 +20,7 @@ import {
 import { LyricsIcon } from './LyricsIcon';
 import { AudioMode, MediaTrack, RepeatMode, TrackLyrics } from '../types';
 import { audioEngine } from '../services/audioEngine';
+import { usePlaybackPosition } from '../services/playbackPosition';
 import { fetchLyrics } from '../services/lyrics';
 import { formatTime } from './PlayerBar';
 import { FlatScrubber } from './FlatScrubber';
@@ -35,7 +36,6 @@ interface NowPlayingModalProps {
   currentTrack: MediaTrack | null;
   isPlaying: boolean;
   isLoading?: boolean;
-  position: number;
   duration: number;
   audioMode: AudioMode;
   isShuffle: boolean;
@@ -64,13 +64,31 @@ interface NowPlayingModalProps {
   onShare?: () => void;
 }
 
+const ModalTimeline: React.FC<{ duration: number; onSeek: (seconds: number) => void }> = ({ duration, onSeek }) => {
+  const position = usePlaybackPosition();
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', width: '100%' }}>
+      <FlatScrubber
+        value={position}
+        max={duration}
+        height={6}
+        ariaLabel="Seek track position"
+        onSeek={v => onSeek(v)}
+      />
+      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11.5px', color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>
+        <span>{formatTime(position)}</span>
+        <span>{formatTime(duration)}</span>
+      </div>
+    </div>
+  );
+};
+
 export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
   isOpen,
   onClose,
   currentTrack,
   isPlaying,
   isLoading = false,
-  position,
   duration,
   audioMode,
   isShuffle,
@@ -101,12 +119,66 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
   const [showLyrics, setShowLyrics] = useState(false);
   const [showQueue, setShowQueue] = useState(false);
   const [showSleep, setShowSleep] = useState(false);
+  const [canvasOn, setCanvasOn] = useState(false);
+  const [canvasUrl, setCanvasUrl] = useState<string | null>(null);
+  const [canvasLoading, setCanvasLoading] = useState(false);
+  const [canvasFailed, setCanvasFailed] = useState(false);
+  const [canvasReady, setCanvasReady] = useState(false);
+  const canvasVideoRef = useRef<HTMLVideoElement>(null);
+  const canvasLoopRef = useRef<{ start: number; end: number }>({ start: 0, end: 10 });
   const [lyrics, setLyrics] = useState<TrackLyrics | null>(null);
   const [isLyricsLoading, setIsLyricsLoading] = useState(false);
-  const lyricsContainerRef = useRef<HTMLDivElement>(null);
-  const activeLyricRef = useRef<HTMLDivElement>(null);
-  const lastLyricScrollRef = useRef(-1);
 
+  // Fetch / clear looping video canvas in background when enabled via clicking thumbnail.
+  useEffect(() => {
+    if (!isOpen || showLyrics || !canvasOn || !currentTrack) {
+      return;
+    }
+    let alive = true;
+    setCanvasLoading(true);
+    setCanvasFailed(false);
+    setCanvasReady(false);
+    setCanvasUrl(null);
+    window.electronAPI?.getCanvasVideo?.({
+      videoId: currentTrack.id,
+      title: currentTrack.title,
+      artist: currentTrack.artist,
+    }).then(res => {
+      if (!alive) return;
+      if (res?.videoUrl) {
+        setCanvasUrl(res.videoUrl);
+        setCanvasFailed(false);
+      } else {
+        setCanvasUrl(null);
+        setCanvasFailed(true);
+      }
+      setCanvasLoading(false);
+    }).catch(() => {
+      if (!alive) return;
+      setCanvasUrl(null);
+      setCanvasFailed(true);
+      setCanvasLoading(false);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [isOpen, showLyrics, canvasOn, currentTrack?.id]);
+
+  // Keep canvas video synchronized with playback & window visibility (0 idle decode CPU).
+  useEffect(() => {
+    const vid = canvasVideoRef.current;
+    if (!vid || !canvasOn || !canvasUrl || showLyrics || !isOpen) return;
+    const sync = () => {
+      if (isPlaying && !document.hidden) {
+        vid.play().catch(() => {});
+      } else {
+        vid.pause();
+      }
+    };
+    sync();
+    document.addEventListener('visibilitychange', sync);
+    return () => document.removeEventListener('visibilitychange', sync);
+  }, [isPlaying, canvasOn, canvasUrl, showLyrics, isOpen]);
   const lyricsLookupRef = useRef<{ trackId: string; dur: number }>({ trackId: '', dur: 0 });
 
   // Fetch lyrics on track change, and re-match if real audio duration arrives (>6s off initial metadata).
@@ -150,47 +222,9 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
     };
   }, [currentTrack?.id, duration]);
 
-  // Auto-scroll synced lyrics only when the active line changes. The clock
-  // fires 10x/sec, and re-triggering smooth scroll every tick fights itself.
-  useEffect(() => {
-    if (!showLyrics || !lyrics?.synced?.length) {
-      lastLyricScrollRef.current = -1;
-      return;
-    }
-    const ms = position * 1000;
-    let index = -1;
-    for (let i = 0; i < lyrics.synced.length; i++) {
-      if (ms >= lyrics.synced[i].timeMs) index = i;
-      else break;
-    }
-    if (index === lastLyricScrollRef.current) return;
-    lastLyricScrollRef.current = index;
-    if (activeLyricRef.current && lyricsContainerRef.current) {
-      activeLyricRef.current.scrollIntoView({
-        behavior: 'smooth',
-        block: 'center',
-      });
-    }
-  }, [position, showLyrics, lyrics]);
-
-
   const { visible: modalVisible, closing: modalClosing } = useExitTransition(isOpen, 220);
   const { visible: panelVisible, closing: panelClosing } = useExitTransition(showQueue, 240);
   if (!modalVisible || !currentTrack) return null;
-
-  const currentMs = position * 1000;
-
-  // Find active synced lyric index
-  let activeLyricIndex = -1;
-  if (lyrics?.synced && lyrics.synced.length > 0) {
-    for (let i = 0; i < lyrics.synced.length; i++) {
-      if (currentMs >= lyrics.synced[i].timeMs) {
-        activeLyricIndex = i;
-      } else {
-        break;
-      }
-    }
-  }
 
   const upcoming = queue.slice(queueIndex + 1);
 
@@ -202,8 +236,6 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
     alignItems: 'center',
     justifyContent: 'center',
     background: 'linear-gradient(165deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.04) 48%, rgba(255, 255, 255, 0.08) 100%)',
-    backdropFilter: 'blur(14px) saturate(160%)',
-    WebkitBackdropFilter: 'blur(14px) saturate(160%)',
     border: '1px solid rgba(255, 255, 255, 0.18)',
     boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.28), inset 0 -1px 0 rgba(0, 0, 0, 0.28), 0 6px 18px rgba(0, 0, 0, 0.24)',
     color: 'var(--text-secondary)',
@@ -261,7 +293,6 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
           lyrics={lyrics}
           isLyricsLoading={isLyricsLoading}
           isPlaying={isPlaying}
-          position={position}
           duration={duration}
           onPlayPause={onPlayPause}
           onPrev={onPrev}
@@ -272,7 +303,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
         />
       ) : (
       <>
-      {/* 1. Dynamic blurred artwork atmosphere */}
+      {/* 1. Blurred artwork atmosphere (always underneath so seeking into the 10s slice never flashes black) */}
       {currentTrack.artworkUrl && (
         <div
           className="np-atmosphere"
@@ -293,14 +324,73 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
         />
       )}
 
+      {/* Looping 10-second middle segment Video Canvas */}
+      {canvasOn && canvasUrl && (
+        <video
+          ref={canvasVideoRef}
+          key={canvasUrl}
+          src={canvasUrl}
+          autoPlay
+          loop
+          muted
+          playsInline
+          onLoadedMetadata={e => {
+            const vid = e.currentTarget;
+            const dur = vid.duration;
+            if (Number.isFinite(dur) && dur > 10.5) {
+              const start = Math.max(0, Math.min(dur - 10.5, dur * 0.42));
+              canvasLoopRef.current = { start, end: start + 10 };
+              if (Math.abs(vid.currentTime - start) > 0.3) {
+                vid.currentTime = start;
+              } else {
+                setCanvasReady(true);
+              }
+            } else {
+              canvasLoopRef.current = { start: 0, end: Number.isFinite(dur) ? dur : 10 };
+              setCanvasReady(true);
+            }
+          }}
+          onSeeked={() => setCanvasReady(true)}
+          onTimeUpdate={e => {
+            const vid = e.currentTarget;
+            const { start, end } = canvasLoopRef.current;
+            if (Number.isFinite(vid.duration) && vid.duration > 10.5 && vid.currentTime >= end) {
+              vid.currentTime = start;
+              if (isPlaying && !document.hidden && vid.paused) {
+                vid.play().catch(() => {});
+              }
+            }
+          }}
+          onError={() => {
+            setCanvasUrl(null);
+            setCanvasReady(false);
+            setCanvasFailed(true);
+          }}
+          style={{
+            position: 'absolute',
+            inset: 0,
+            width: '100%',
+            height: '100%',
+            objectFit: 'cover',
+            filter: 'brightness(0.62) saturate(1.18)',
+            transform: 'scale(1.04)',
+            opacity: canvasReady ? 1 : 0,
+            transition: 'opacity 0.45s ease',
+            zIndex: 2,
+            pointerEvents: 'none',
+          }}
+        />
+      )}
+
       {/* Fine grain + vignette */}
       <div
         style={{
           position: 'absolute',
           inset: 0,
-          background:
-            'radial-gradient(120% 90% at 50% 0%, rgba(255,255,255,0.06), transparent 62%), radial-gradient(100% 100% at 50% 100%, rgba(0,0,0,0.42), transparent 62%)',
-          zIndex: 2,
+          background: canvasOn && canvasUrl
+            ? 'linear-gradient(180deg, rgba(6,6,10,0.52) 0%, rgba(6,6,10,0.22) 45%, rgba(6,6,10,0.72) 100%)'
+            : 'radial-gradient(120% 90% at 50% 0%, rgba(255,255,255,0.06), transparent 62%), radial-gradient(100% 100% at 50% 100%, rgba(0,0,0,0.42), transparent 62%)',
+          zIndex: 3,
           pointerEvents: 'none',
         }}
       />
@@ -310,10 +400,10 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
         style={{
           position: 'absolute',
           inset: 0,
-          backgroundColor: 'rgba(7, 7, 10, 0.28)',
-          backdropFilter: 'blur(6px)',
-          WebkitBackdropFilter: 'blur(6px)',
-          zIndex: 3,
+          backgroundColor: canvasOn && canvasUrl ? 'rgba(7, 7, 10, 0.14)' : 'rgba(7, 7, 10, 0.28)',
+          backdropFilter: canvasOn && canvasUrl ? 'none' : 'blur(6px)',
+          WebkitBackdropFilter: canvasOn && canvasUrl ? 'none' : 'blur(6px)',
+          zIndex: 4,
           pointerEvents: 'none',
         }}
       />
@@ -416,10 +506,12 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
         {/* Body */}
         <div className="np-body">
           <div className="np-left">
-            {/* Artwork / lyrics */}
+            {/* Artwork (click thumbnail to toggle looping Video Canvas background) */}
             <div
               key={currentTrack.id + (showLyrics ? '-lyrics' : '')}
               className={showLyrics ? 'np-lyrics' : undefined}
+              onClick={showLyrics ? undefined : () => setCanvasOn(v => !v)}
+              title={showLyrics ? undefined : (canvasOn ? 'Hide video canvas (click thumbnail)' : 'Show video canvas in background (click thumbnail)')}
               style={showLyrics ? {
                 width: 'clamp(260px, 42vh, 400px)',
                 height: 'clamp(260px, 42vh, 400px)',
@@ -432,67 +524,16 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
                 borderRadius: '18px',
                 overflow: 'hidden',
                 position: 'relative',
-                boxShadow: '0 26px 64px rgba(0, 0, 0, 0.7)',
+                cursor: 'pointer',
+                boxShadow: canvasOn && canvasUrl
+                  ? '0 26px 72px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(var(--accent-rgb), 0.35)'
+                  : '0 26px 64px rgba(0, 0, 0, 0.7)',
                 border: '1px solid rgba(255, 255, 255, 0.14)',
                 backgroundColor: '#101015',
                 animation: 'freqArtIn 0.35s cubic-bezier(0.16, 1, 0.3, 1)',
               }}
             >
-              {showLyrics ? (
-                <>
-                  <div className="np-lyrics-head">
-                    <span className="fq-kicker" style={{ fontSize: '9px', color: 'var(--text-muted)' }}>
-                      {lyrics?.synced && lyrics.synced.length > 0 ? 'Synchronized lyrics' : 'Lyrics'}
-                    </span>
-                  </div>
-                  <div
-                    ref={lyricsContainerRef}
-                    className="np-lyrics-scroll no-scrollbar"
-                  >
-                    {isLyricsLoading ? (
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 1, color: 'var(--text-muted)', fontSize: '13px', minHeight: '120px' }}>
-                        <span>Finding lyrics…</span>
-                      </div>
-                    ) : lyrics && lyrics.synced && lyrics.synced.length > 0 ? (
-                      lyrics.synced.map((cue, idx) => {
-                        const isActive = idx === activeLyricIndex;
-                        return (
-                          <div
-                            key={idx}
-                            ref={isActive ? activeLyricRef : null}
-                            onClick={() => onSeek(cue.timeMs / 1000)}
-                            style={{
-                              fontFamily: isActive ? 'var(--font-serif)' : 'inherit',
-                              fontSize: isActive ? '21px' : '14px',
-                              fontWeight: isActive ? 400 : 500,
-                              color: isActive ? '#fff' : 'var(--text-secondary)',
-                              opacity: isActive ? 1 : 0.72,
-                              lineHeight: 1.35,
-                              letterSpacing: isActive ? '-0.01em' : '0',
-                              textAlign: 'center',
-                              cursor: 'pointer',
-                              transition: 'all 0.25s ease',
-                              textShadow: isActive ? '0 0 24px rgba(var(--accent-rgb), 0.16)' : 'none',
-                            }}
-                          >
-                            {cue.text}
-                          </div>
-                        );
-                      })
-                    ) : lyrics && lyrics.lines && lyrics.lines.length > 0 ? (
-                      lyrics.lines.map((line, idx) => (
-                        <p key={idx} style={{ fontSize: '14px', lineHeight: 1.65, color: 'var(--text-secondary)', textAlign: 'center' }}>
-                          {line}
-                        </p>
-                      ))
-                    ) : (
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 1, color: 'var(--text-muted)', fontSize: '13px', minHeight: '120px' }}>
-                        <span>No lyrics available for this song</span>
-                      </div>
-                    )}
-                  </div>
-                </>
-              ) : currentTrack.artworkUrl ? (
+              {currentTrack.artworkUrl ? (
                 <>
                   <SafeArtwork src={currentTrack.artworkUrl} videoId={currentTrack.id} alt="" style={{
                       position: 'absolute',
@@ -513,6 +554,45 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
                   style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                 />
               )}
+              {!showLyrics && (
+                <span
+                  style={{
+                    position: 'absolute',
+                    right: '10px',
+                    bottom: '10px',
+                    zIndex: 4,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    height: '24px',
+                    padding: '0 9px',
+                    borderRadius: '999px',
+                    backgroundColor: 'rgba(8, 8, 12, 0.72)',
+                    border: canvasOn ? '1px solid rgba(var(--accent-rgb), 0.45)' : '1px solid rgba(255, 255, 255, 0.16)',
+                    color: canvasOn ? '#fff' : 'rgba(255, 255, 255, 0.78)',
+                    fontSize: '10px',
+                    fontWeight: 600,
+                    letterSpacing: '0.02em',
+                    pointerEvents: 'none',
+                  }}
+                >
+                  <span
+                    style={{
+                      width: '6px',
+                      height: '6px',
+                      borderRadius: '50%',
+                      backgroundColor: canvasLoading
+                        ? '#facc15'
+                        : canvasOn && canvasUrl
+                          ? 'var(--accent-cyan)'
+                          : canvasOn && canvasFailed
+                            ? '#f87171'
+                            : 'rgba(255, 255, 255, 0.45)',
+                    }}
+                  />
+                  {canvasLoading ? 'Loading canvas…' : canvasOn && canvasFailed ? 'Canvas unavailable' : canvasOn ? 'Canvas' : 'Tap for Canvas'}
+                </span>
+              )}
             </div>
 
             {/* Title + artist */}
@@ -526,19 +606,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
             </div>
 
             {/* Timeline */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', width: '100%' }}>
-              <FlatScrubber
-                value={position}
-                max={duration}
-                height={6}
-                ariaLabel="Seek track position"
-                onSeek={v => onSeek(v)}
-              />
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11.5px', color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>
-                <span>{formatTime(position)}</span>
-                <span>{formatTime(duration)}</span>
-              </div>
-            </div>
+            <ModalTimeline duration={duration} onSeek={onSeek} />
 
             {/* Primary controls — 1fr | auto | 1fr so the play button sits on
                 the exact horizontal centre of the panel regardless of how many

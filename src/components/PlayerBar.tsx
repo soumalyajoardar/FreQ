@@ -21,6 +21,7 @@ import { MediaTrack, RepeatMode } from '../types';
 import { FlatScrubber } from './FlatScrubber';
 import { SquareArt } from './SquareArt';
 import { audioEngine } from '../services/audioEngine';
+import { usePlaybackPosition } from '../services/playbackPosition';
 import { libraryStore } from '../services/libraryStore';
 import freqIcon from '../assets/freq-icon.png';
 
@@ -47,7 +48,6 @@ interface PlayerBarProps {
   currentTrack: MediaTrack | null;
   isPlaying: boolean;
   isLoading?: boolean;
-  position: number;
   duration: number;
   volume: number;
   isMuted: boolean;
@@ -83,11 +83,48 @@ export function formatTime(seconds: number): string {
   return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
 }
 
+const PlayerTimeline: React.FC<{
+  duration: number;
+  lock: boolean;
+  onSeek: (seconds: number) => void;
+}> = ({ duration, lock, onSeek }) => {
+  const position = usePlaybackPosition();
+  const [isSeeking, setIsSeeking] = useState(false);
+  const [seekVal, setSeekVal] = useState(0);
+  const displayPosition = isSeeking ? seekVal : position;
+
+  return (
+    <div className="fq-timeline">
+      <span
+        className="fq-time fq-mono"
+        style={{ fontSize: '10.5px', color: 'var(--text-muted)', width: '34px', textAlign: 'right' }}
+      >
+        {formatTime(displayPosition)}
+      </span>
+      <FlatScrubber
+        value={displayPosition}
+        max={duration}
+        disabled={lock}
+        ariaLabel="Seek track position"
+        onSeek={lock ? () => {} : onSeek}
+        onScrub={lock ? undefined : v => setSeekVal(v)}
+        onScrubStart={lock ? undefined : () => { setIsSeeking(true); setSeekVal(position); }}
+        onScrubEnd={lock ? undefined : v => { setIsSeeking(false); onSeek(v); }}
+      />
+      <span
+        className="fq-time fq-mono"
+        style={{ fontSize: '10.5px', color: 'var(--text-muted)', width: '34px', textAlign: 'left' }}
+      >
+        {formatTime(duration)}
+      </span>
+    </div>
+  );
+};
+
 export const PlayerBar: React.FC<PlayerBarProps> = ({
   currentTrack,
   isPlaying,
   isLoading = false,
-  position,
   duration,
   volume,
   isMuted,
@@ -115,8 +152,6 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
   isPartyGuest = false,
   onOpenMiniPlayer,
 }) => {
-  const [isSeeking, setIsSeeking] = useState(false);
-  const [seekVal, setSeekVal] = useState(0);
   const [isQhd, setIsQhd] = useState<boolean>(() => {
     try {
       return localStorage.getItem(QUALITY_KEY) === 'QHD';
@@ -144,7 +179,6 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
     applyQualityPreset(next ? 'QHD' : 'HD');
   };
 
-  const displayPosition = isSeeking ? seekVal : position;
   const lock = isPartyGuest;
 
   const art = currentTrack?.artworkUrl;
@@ -305,30 +339,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
             </div>
           </div>
 
-          <div className="fq-timeline">
-            <span
-              className="fq-time fq-mono"
-              style={{ fontSize: '10.5px', color: 'var(--text-muted)', width: '34px', textAlign: 'right' }}
-            >
-              {formatTime(displayPosition)}
-            </span>
-            <FlatScrubber
-              value={displayPosition}
-              max={duration}
-              disabled={lock}
-              ariaLabel="Seek track position"
-              onSeek={lock ? () => {} : onSeek}
-              onScrub={lock ? undefined : v => setSeekVal(v)}
-              onScrubStart={lock ? undefined : () => { setIsSeeking(true); setSeekVal(position); }}
-              onScrubEnd={lock ? undefined : v => { setIsSeeking(false); onSeek(v); }}
-            />
-            <span
-              className="fq-time fq-mono"
-              style={{ fontSize: '10.5px', color: 'var(--text-muted)', width: '34px', textAlign: 'left' }}
-            >
-              {formatTime(duration)}
-            </span>
-          </div>
+          <PlayerTimeline duration={duration} lock={lock} onSeek={onSeek} />
         </div>
 
         {/* Utilities */}

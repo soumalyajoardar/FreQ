@@ -81,7 +81,7 @@ const LibraryViewComponent: React.FC<LibraryViewProps> = ({
           <h1 className="fq-h1">Your Library</h1>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <button className="fq-btn" onClick={() => setShowImportLink(true)} title="Import a YouTube playlist link">
+          <button className="fq-btn" onClick={() => setShowImportLink(true)} title="Import a Spotify, YouTube Music, or SoundCloud playlist link">
             <Link2 size={13} />
             Import link
           </button>

@@ -20,15 +20,20 @@ import {
 import { partyService, PartyMember, PartyPrivacy, PartyReaction, RecentParty } from '../services/partyService';
 import { MediaTrack } from '../types';
 import { formatTime } from '../components/PlayerBar';
+import { playbackPosition, usePlaybackPosition } from '../services/playbackPosition';
 import { SquareArt } from '../components/SquareArt';
 
 interface PartyViewProps {
   currentTrack: MediaTrack | null;
   isPlaying: boolean;
-  position: number;
   duration: number;
   onNavigate?: (view: string) => void;
 }
+
+const PartyElapsedTime: React.FC<{ duration: number }> = ({ duration }) => {
+  const position = usePlaybackPosition();
+  return <>{formatTime(position)} / {formatTime(duration)}</>;
+};
 
 const QUICK_EMOJIS = ['🔥', '❤️', '🎵', '👏', '⚡', '🎉'];
 
@@ -45,7 +50,6 @@ type FloatingReaction = PartyReaction & {
 export const PartyView: React.FC<PartyViewProps> = ({
   currentTrack,
   isPlaying,
-  position,
   duration,
   onNavigate,
 }) => {
@@ -141,7 +145,7 @@ export const PartyView: React.FC<PartyViewProps> = ({
     setIsSubmitting(true);
     setErrorMsg(null);
     try {
-      await partyService.createParty(currentTrack, isPlaying, position);
+      await partyService.createParty(currentTrack, isPlaying, playbackPosition.get());
     } catch (err: any) {
       setErrorMsg(err.message || 'Failed to create party.');
     } finally {
@@ -481,7 +485,7 @@ export const PartyView: React.FC<PartyViewProps> = ({
                   ) : (
                     <Pause size={12} fill="#e9b872" color="#e9b872" />
                   )}
-                  {formatTime(position)} / {formatTime(duration)}
+                  <PartyElapsedTime duration={duration} />
                 </span>
 
                 <span className={`fq-chip${isHost ? ' fq-chip-accent' : ''}`}>

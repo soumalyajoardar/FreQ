@@ -311,15 +311,15 @@ export class LibraryStore {
     return [...this.userPlaylists];
   }
 
-  public createPlaylist(title: string, description: string = ''): UserPlaylist {
+  public createPlaylist(title: string, description: string = '', coverUrl: string | null = null): UserPlaylist {
     const newPlaylist: UserPlaylist = {
       id: `playlist_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
       title: title.trim() || 'My Playlist',
       description: description.trim(),
       createdAt: Date.now(),
       tracks: [],
-      artworkUrl: null,
-      coverUrl: null,
+      artworkUrl: coverUrl || null,
+      coverUrl: coverUrl || null,
     };
     this.userPlaylists.unshift(newPlaylist);
     this.persist();
@@ -339,6 +339,28 @@ export class LibraryStore {
       const t = newTitle.trim();
       if (t) pl.title = t;
       if (newDescription !== undefined) pl.description = newDescription.trim();
+      this.persist();
+      this.notify();
+    }
+  }
+
+  /** Marks or clears a track as unavailable across saved user playlists when playback/resolution fails. */
+  public markTrackUnavailable(trackId: string, unavailable: boolean, reason = 'Song unavailable') {
+    if (!trackId) return;
+    let changed = false;
+    for (const pl of this.userPlaylists) {
+      for (const t of pl.tracks) {
+        if (t.id === trackId) {
+          const nextReason = unavailable ? reason : undefined;
+          if (!!t.unavailable !== unavailable || t.unavailableReason !== nextReason) {
+            t.unavailable = unavailable || undefined;
+            t.unavailableReason = nextReason;
+            changed = true;
+          }
+        }
+      }
+    }
+    if (changed) {
       this.persist();
       this.notify();
     }

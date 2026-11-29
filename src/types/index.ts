@@ -7,6 +7,8 @@ export interface MediaTrack {
   artworkUrl: string | null;
   mediaUri?: string | null;
   provider?: string;
+  unavailable?: boolean;
+  unavailableReason?: string;
 }
 
 export type AudioMode = 'NORMAL' | 'SNR' | 'NIGHTCORE';

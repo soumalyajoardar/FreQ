@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Home,
   Library,
@@ -14,6 +14,8 @@ import {
   ChevronsLeft,
   ChevronsRight,
   Crown,
+  Pencil,
+  Trash2,
 } from 'lucide-react';
 import { AudioMode, UserPlaylist } from '../types';
 import freqIcon from '../assets/freq-icon.png';
@@ -21,12 +23,15 @@ import { SquareArt } from './SquareArt';
 
 interface SidebarProps {
   currentView: string;
+  activeParam?: string | null;
   onNavigate: (view: string, param?: string) => void;
   audioMode: AudioMode;
   onAudioModeChange: (mode: AudioMode) => void;
   playlists: UserPlaylist[];
   likedCount: number;
   onCreatePlaylist: () => void;
+  onRenamePlaylist?: (playlistId: string) => void;
+  onDeletePlaylist?: (playlistId: string) => void;
   hasUpdate?: boolean;
   onOpenParty?: () => void;
   isInParty?: boolean;
@@ -44,18 +49,33 @@ const FLAVORS: { id: AudioMode; label: string; short: string; title: string }[] 
 
 const SidebarComponent: React.FC<SidebarProps> = ({
   currentView,
+  activeParam,
   onNavigate,
   audioMode,
   onAudioModeChange,
   playlists,
   likedCount,
   onCreatePlaylist,
+  onRenamePlaylist,
+  onDeletePlaylist,
   hasUpdate,
   onOpenParty,
   isInParty,
   partyMembersCount = 0,
   isPremium = false,
 }) => {
+  const [playlistMenu, setPlaylistMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  useEffect(() => {
+    if (!playlistMenu) return;
+    const close = () => setPlaylistMenu(null);
+    window.addEventListener('mousedown', close);
+    window.addEventListener('scroll', close, true);
+    return () => {
+      window.removeEventListener('mousedown', close);
+      window.removeEventListener('scroll', close, true);
+    };
+  }, [playlistMenu]);
+
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     try {
       return localStorage.getItem(COLLAPSE_KEY) === '1';
@@ -309,10 +329,15 @@ const SidebarComponent: React.FC<SidebarProps> = ({
               <button
                 key={pl.id}
                 onClick={() => onNavigate('playlist', pl.id)}
+                onContextMenu={e => {
+                  if (!onRenamePlaylist && !onDeletePlaylist) return;
+                  e.preventDefault();
+                  setPlaylistMenu({ id: pl.id, x: e.clientX, y: e.clientY });
+                }}
                 className={`fq-playlist-row${
-                  currentView === 'playlist' && pl.id ? ' is-active' : ''
+                  currentView === 'playlist' && pl.id === activeParam ? ' is-active' : ''
                 }`}
-                title={pl.title}
+                title={`${pl.title} (right-click for options)`}
               >
                 {cover ? (
                   <SquareArt
@@ -394,6 +419,58 @@ const SidebarComponent: React.FC<SidebarProps> = ({
           )}
         </button>
       </div>
+      {playlistMenu && (
+        <div
+          onMouseDown={e => e.stopPropagation()}
+          style={{
+            position: 'fixed',
+            top: Math.max(12, Math.min(playlistMenu.y, window.innerHeight - 108)),
+            left: Math.min(playlistMenu.x, window.innerWidth - 188),
+            width: '180px',
+            backgroundColor: 'rgba(12, 12, 17, 0.97)',
+            backdropFilter: 'blur(24px) saturate(150%)',
+            WebkitBackdropFilter: 'blur(24px) saturate(150%)',
+            border: '1px solid var(--line-strong)',
+            borderRadius: '12px',
+            boxShadow: '0 24px 60px rgba(0, 0, 0, 0.7)',
+            padding: '5px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '2px',
+            zIndex: 99999,
+            animation: 'freqPopIn 0.14s cubic-bezier(0.16, 1, 0.3, 1)',
+          }}
+        >
+          {onRenamePlaylist && (
+            <button
+              onClick={() => {
+                const targetId = playlistMenu.id;
+                setPlaylistMenu(null);
+                onRenamePlaylist(targetId);
+              }}
+              className="fq-nav"
+              style={{ height: '32px', fontSize: '12.5px', padding: '0 10px' }}
+            >
+              <Pencil size={13} />
+              <span>Rename playlist</span>
+            </button>
+          )}
+          {onDeletePlaylist && (
+            <button
+              onClick={() => {
+                const targetId = playlistMenu.id;
+                setPlaylistMenu(null);
+                onDeletePlaylist(targetId);
+              }}
+              className="fq-nav"
+              style={{ height: '32px', fontSize: '12.5px', padding: '0 10px', color: '#f87171' }}
+            >
+              <Trash2 size={13} />
+              <span>Delete playlist</span>
+            </button>
+          )}
+        </div>
+      )}
     </aside>
   );
 };

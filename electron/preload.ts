@@ -53,11 +53,17 @@ export interface ElectronAPI {
   onOpenCommandPalette: (callback: () => void) => () => void;
   onLaunchAction: (callback: (action: DesktopLaunchAction) => void) => () => void;
   getStreamUrl: (videoId: string) => Promise<{ streamUrl: string; fromCache: boolean; expiresAtMs?: number | null }>;
+  getCanvasVideo: (payload: { videoId?: string; title?: string; artist?: string }) => Promise<{ videoUrl: string | null; fromCache: boolean }>;
   invalidateStreamUrl: (videoId: string) => Promise<void>;
   downloadTrack: (videoId: string) => Promise<{ path: string; sizeBytes: number; fromCache: boolean }>;
   deleteDownloadedFile: (filePath: string) => Promise<{ success: boolean }>;
   fileExists: (filePath: string) => Promise<boolean>;
-  importPlaylistLink: (url: string) => Promise<{ title: string; tracks: any[] }>;
+  importPlaylistLink: (url: string) => Promise<{
+    source: 'youtube' | 'spotify' | 'soundcloud';
+    title: string;
+    thumbnailUrl: string | null;
+    tracks: any[];
+  }>;
   onDownloadProgress: (callback: (data: { videoId: string; pct: number }) => void) => () => void;
   searchTracks: (query: string) => Promise<any[]>;
   saavnSearch: (query: string, limit?: number) => Promise<any[]>;
@@ -136,6 +142,8 @@ const api: ElectronAPI = {
     };
   },
   getStreamUrl: (videoId: string) => ipcRenderer.invoke('get-stream-url', videoId),
+  getCanvasVideo: (payload: { videoId?: string; title?: string; artist?: string }) =>
+    ipcRenderer.invoke('get-canvas-video', payload),
   invalidateStreamUrl: (videoId: string) => ipcRenderer.invoke('invalidate-stream', videoId),
   downloadTrack: (videoId: string) => ipcRenderer.invoke('download-track', videoId),
   deleteDownloadedFile: (filePath: string) => ipcRenderer.invoke('delete-downloaded-file', filePath),

@@ -104,14 +104,14 @@ export const ImportPlaylistDialog: React.FC<ImportPlaylistDialogProps> = ({
         </div>
 
         <p style={{ fontSize: '12.5px', color: 'var(--text-secondary)', lineHeight: 1.6 }}>
-          Paste a YouTube or YouTube Music playlist link. FreQ scrapes the songs into a new playlist with the same name.
+          Paste a Spotify, YouTube Music, or SoundCloud playlist link. FreQ imports all songs into a new playlist with the same cover artwork.
         </p>
 
         <input
           value={url}
           onChange={e => setUrl(e.target.value)}
           onKeyDown={e => { if (e.key === 'Enter') submit(); }}
-          placeholder="https://music.youtube.com/playlist?list=…"
+          placeholder="https://open.spotify.com/playlist/… or music.youtube.com / soundcloud.com"
           spellCheck={false}
           autoFocus
           style={{
@@ -148,7 +148,7 @@ export const ImportPlaylistDialog: React.FC<ImportPlaylistDialogProps> = ({
             className={`fq-btn${busy || !url.trim() ? '' : ' fq-btn-primary'}`}
             style={{ opacity: busy || !url.trim() ? 0.55 : 1 }}
           >
-            {busy ? 'Scraping songs…' : 'Import playlist'}
+            {busy ? 'Fetching songs…' : 'Import playlist'}
           </button>
         </div>
       </div>

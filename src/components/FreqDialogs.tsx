@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { X, AlertTriangle, CheckCircle2, Info, DownloadCloud } from 'lucide-react';
+import { X, AlertTriangle, CheckCircle2, Info, DownloadCloud, Link2, Plus } from 'lucide-react';
 import { useExitTransition } from './useExitTransition';
 
 export interface ToastItem {
@@ -68,70 +68,197 @@ export const CreatePlaylistDialog: React.FC<{
   mode?: 'create' | 'rename';
   onClose: () => void;
   onSubmit: (title: string, description: string) => void;
-}> = ({ isOpen, initialTitle = '', initialDescription = '', mode = 'create', onClose, onSubmit }) => {
+  onImportLink?: (url: string, customTitle?: string) => Promise<{ title: string; count: number } | null>;
+}> = ({ isOpen, initialTitle = '', initialDescription = '', mode = 'create', onClose, onSubmit, onImportLink }) => {
   const { visible, closing } = useExitTransition(isOpen, 180);
+  const [tab, setTab] = useState<'blank' | 'link'>('blank');
   const [title, setTitle] = useState(initialTitle);
   const [description, setDescription] = useState(initialDescription);
+  const [linkUrl, setLinkUrl] = useState('');
+  const [linkBusy, setLinkBusy] = useState(false);
+  const [linkError, setLinkError] = useState<string | null>(null);
   useEffect(() => {
     if (isOpen) {
+      setTab('blank');
       setTitle(initialTitle);
       setDescription(initialDescription);
+      setLinkUrl('');
+      setLinkBusy(false);
+      setLinkError(null);
     }
   }, [isOpen, initialTitle, initialDescription]);
   if (!visible) return null;
-  const valid = title.trim().length > 0;
+  const valid = tab === 'link' ? linkUrl.trim().length > 0 && !linkBusy : title.trim().length > 0;
+
+  const handleFormSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!valid) return;
+    if (tab === 'link' && onImportLink && mode === 'create') {
+      setLinkBusy(true);
+      setLinkError(null);
+      try {
+        const res = await onImportLink(linkUrl.trim(), title.trim() || undefined);
+        if (!res) {
+          setLinkError('No songs found in that link.');
+          return;
+        }
+        onClose();
+      } catch (err: any) {
+        setLinkError(err?.message || 'Failed to import playlist — check that the link is public.');
+      } finally {
+        setLinkBusy(false);
+      }
+      return;
+    }
+    onSubmit(title.trim(), description.trim());
+    onClose();
+  };
+
   return (
-    <GlassModal onClose={onClose} closing={closing}>
+    <GlassModal onClose={linkBusy ? () => {} : onClose} closing={closing}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         <h3 style={{ fontFamily: 'var(--font-serif)', fontSize: '24px', fontWeight: 400, color: '#fff', letterSpacing: '-0.02em' }}>
           {mode === 'rename' ? 'Rename playlist' : 'New playlist'}
         </h3>
-        <button onClick={onClose} className="fq-icon-btn" style={{ width: '28px', height: '28px', borderRadius: '8px' }}>
+        <button onClick={linkBusy ? undefined : onClose} disabled={linkBusy} className="fq-icon-btn" style={{ width: '28px', height: '28px', borderRadius: '8px', opacity: linkBusy ? 0.4 : 1 }}>
           <X size={16} />
         </button>
       </div>
-      <form
-        onSubmit={e => {
-          e.preventDefault();
-          if (!valid) return;
-          onSubmit(title.trim(), description.trim());
-          onClose();
-        }}
-        style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
-      >
-        <input
-          autoFocus
-          value={title}
-          onChange={e => setTitle(e.target.value)}
-          placeholder="Playlist title…"
-          maxLength={60}
+
+      {mode === 'create' && onImportLink && (
+        <div
           style={{
-            padding: '12px 14px',
-            borderRadius: 12,
-            background: 'rgba(255,255,255,0.05)',
-            border: '1px solid var(--line-strong)',
-            color: '#fff',
-            fontSize: 13.5,
-            outline: 'none',
-          }}
-        />
-        <input
-          value={description}
-          onChange={e => setDescription(e.target.value)}
-          placeholder="Description (optional)…"
-          maxLength={140}
-          style={{
-            padding: '12px 14px',
+            display: 'grid',
+            gridTemplateColumns: '1fr 1fr',
+            gap: 6,
+            padding: 4,
             borderRadius: 12,
             background: 'rgba(255,255,255,0.04)',
             border: '1px solid var(--line)',
-            color: '#fff',
-            fontSize: 12.5,
-            outline: 'none',
           }}
-        />
+        >
+          <button
+            type="button"
+            disabled={linkBusy}
+            onClick={() => { setTab('blank'); setLinkError(null); }}
+            className="fq-btn"
+            style={{
+              height: 32,
+              justifyContent: 'center',
+              fontSize: 12,
+              borderRadius: 9,
+              background: tab === 'blank' ? 'rgba(255,255,255,0.12)' : 'transparent',
+              borderColor: tab === 'blank' ? 'rgba(255,255,255,0.22)' : 'transparent',
+              boxShadow: 'none',
+            }}
+          >
+            <Plus size={13} />
+            Blank playlist
+          </button>
+          <button
+            type="button"
+            disabled={linkBusy}
+            onClick={() => { setTab('link'); setLinkError(null); }}
+            className="fq-btn"
+            style={{
+              height: 32,
+              justifyContent: 'center',
+              fontSize: 12,
+              borderRadius: 9,
+              background: tab === 'link' ? 'rgba(var(--accent-rgb), 0.22)' : 'transparent',
+              borderColor: tab === 'link' ? 'rgba(var(--accent-rgb), 0.4)' : 'transparent',
+              boxShadow: 'none',
+            }}
+          >
+            <Link2 size={13} />
+            From link
+          </button>
+        </div>
+      )}
+
+      <form
+        onSubmit={handleFormSubmit}
+        style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+      >
+        {tab === 'link' && mode === 'create' ? (
+          <>
+            <p style={{ fontSize: '12px', color: 'var(--text-secondary)', lineHeight: 1.55, margin: 0 }}>
+              Paste a <strong>Spotify</strong>, <strong>YouTube Music</strong>, or <strong>SoundCloud</strong> playlist link. FreQ imports all songs and saves the playlist with its original cover.
+            </p>
+            <input
+              autoFocus
+              value={linkUrl}
+              onChange={e => setLinkUrl(e.target.value)}
+              disabled={linkBusy}
+              placeholder="https://open.spotify.com/playlist/… · music.youtube.com · soundcloud.com"
+              spellCheck={false}
+              style={{
+                padding: '12px 14px',
+                borderRadius: 12,
+                background: 'rgba(255,255,255,0.05)',
+                border: '1px solid var(--line-strong)',
+                color: '#fff',
+                fontSize: 12.5,
+                outline: 'none',
+              }}
+            />
+            <input
+              value={title}
+              onChange={e => setTitle(e.target.value)}
+              disabled={linkBusy}
+              placeholder="Custom title (optional — uses playlist name)"
+              maxLength={60}
+              style={{
+                padding: '12px 14px',
+                borderRadius: 12,
+                background: 'rgba(255,255,255,0.04)',
+                border: '1px solid var(--line)',
+                color: '#fff',
+                fontSize: 12.5,
+                outline: 'none',
+              }}
+            />
+            {linkError && (
+              <span style={{ fontSize: 12, color: '#f87171', lineHeight: 1.4 }}>{linkError}</span>
+            )}
+          </>
+        ) : (
+          <>
+            <input
+              autoFocus
+              value={title}
+              onChange={e => setTitle(e.target.value)}
+              placeholder="Playlist title…"
+              maxLength={60}
+              style={{
+                padding: '12px 14px',
+                borderRadius: 12,
+                background: 'rgba(255,255,255,0.05)',
+                border: '1px solid var(--line-strong)',
+                color: '#fff',
+                fontSize: 13.5,
+                outline: 'none',
+              }}
+            />
+            <input
+              value={description}
+              onChange={e => setDescription(e.target.value)}
+              placeholder="Description (optional)…"
+              maxLength={140}
+              style={{
+                padding: '12px 14px',
+                borderRadius: 12,
+                background: 'rgba(255,255,255,0.04)',
+                border: '1px solid var(--line)',
+                color: '#fff',
+                fontSize: 12.5,
+                outline: 'none',
+              }}
+            />
+          </>
+        )}
         <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', marginTop: 4 }}>
-          <button type="button" onClick={onClose} className="fq-btn">
+          <button type="button" onClick={onClose} disabled={linkBusy} className="fq-btn" style={{ opacity: linkBusy ? 0.5 : 1 }}>
             Cancel
           </button>
           <button
@@ -140,7 +267,11 @@ export const CreatePlaylistDialog: React.FC<{
             className={`fq-btn${valid ? ' fq-btn-primary' : ''}`}
             style={{ cursor: valid ? 'pointer' : 'default', opacity: valid ? 1 : 0.55 }}
           >
-            {mode === 'rename' ? 'Save' : 'Create'}
+            {mode === 'rename'
+              ? 'Save'
+              : tab === 'link'
+                ? (linkBusy ? 'Fetching songs…' : 'Import playlist')
+                : 'Create'}
           </button>
         </div>
       </form>

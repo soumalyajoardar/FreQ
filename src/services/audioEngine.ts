@@ -74,6 +74,8 @@ class AudioEngine {
   private spatialWetGain: GainNode | null = null;
   private spatialOutGain: GainNode | null = null;
   private spatialPanner: PannerNode | null = null;
+  private spatialConnected: boolean = false;
+  private spatialBypassTimer: number | null = null;
 
   private currentTrack: MediaTrack | null = null;
   private audioMode: AudioMode = 'SNR';
@@ -334,10 +336,8 @@ class AudioEngine {
       this.spatialPanner.coneOuterAngle = 360;
 
       this.analyserNode.connect(this.spatialDryGain);
-      this.analyserNode.connect(this.spatialPanner);
-      this.spatialPanner.connect(this.spatialWetGain);
       this.spatialDryGain.connect(this.spatialOutGain);
-      this.spatialWetGain.connect(this.spatialOutGain);
+      this.spatialConnected = false;
 
       let outNode: AudioNode = this.spatialOutGain;
       try {
@@ -772,9 +772,28 @@ class AudioEngine {
   }
 
   private applySpatial() {
-    if (!this.audioCtx || !this.spatialPanner) return;
+    if (!this.audioCtx || !this.spatialPanner || !this.analyserNode || !this.spatialWetGain || !this.spatialOutGain) return;
     const t = this.audioCtx.currentTime;
     const panner = this.spatialPanner;
+
+    const on = this.spatialEnabled && this.spatialIntensity > 0.001;
+    const amount = on ? this.spatialIntensity : 0;
+
+    if (this.spatialBypassTimer !== null) {
+      window.clearTimeout(this.spatialBypassTimer);
+      this.spatialBypassTimer = null;
+    }
+
+    if (on && !this.spatialConnected) {
+      try {
+        this.analyserNode.connect(this.spatialPanner);
+        this.spatialPanner.connect(this.spatialWetGain);
+        this.spatialWetGain.connect(this.spatialOutGain);
+        this.spatialConnected = true;
+      } catch {
+        // Already wired
+      }
+    }
 
     // Web Audio's listener faces -Z with +X to the right and +Y up. A small
     // amount of elevation gives the mix an "in the room" externalisation.
@@ -791,16 +810,30 @@ class AudioEngine {
       (panner as any).setPosition?.(x, y, z);
     }
 
-    const on = this.spatialEnabled;
-    const amount = on ? this.spatialIntensity : 0;
     // Keep the dry stereo as the anchor and fold in the HRTF copy as intensity
     // rises. The output trim compensates the panner's distance attenuation so
     // enabling Atmos never reads as a volume drop.
     const wet = on ? 0.18 + 0.72 * Math.pow(amount, 0.85) : 0;
     const dry = 1 - 0.58 * amount;
-    this.spatialWetGain?.gain.setTargetAtTime(wet, t, 0.06);
+    this.spatialWetGain.gain.setTargetAtTime(wet, t, 0.06);
     this.spatialDryGain?.gain.setTargetAtTime(dry, t, 0.06);
-    this.spatialOutGain?.gain.setTargetAtTime(1 + 0.18 * amount, t, 0.06);
+    this.spatialOutGain.gain.setTargetAtTime(1 + 0.18 * amount, t, 0.06);
+
+    // Disconnect the HRTF panner node completely once wet gain settles at 0 so idle playback skips binaural convolution.
+    if (!on && this.spatialConnected) {
+      this.spatialBypassTimer = window.setTimeout(() => {
+        this.spatialBypassTimer = null;
+        if (this.spatialEnabled && this.spatialIntensity > 0.001) return;
+        try {
+          if (this.spatialPanner) this.analyserNode?.disconnect(this.spatialPanner);
+          this.spatialPanner?.disconnect();
+          this.spatialWetGain?.disconnect();
+        } catch {
+          // Safe disconnect guard
+        }
+        this.spatialConnected = false;
+      }, 280);
+    }
   }
 
   // 5-band EQ gains in dB. Heard in SnR/Nightcore — Normal stays flat.

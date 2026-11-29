@@ -131,7 +131,8 @@ export function normalizeTrack(raw: any): MediaTrack {
     album,
     durationSeconds,
     artworkUrl,
-    provider: 'youtube_music',
+    provider: typeof raw.provider === 'string' && raw.provider ? raw.provider : 'youtube_music',
+    ...(raw.unavailable ? { unavailable: true, unavailableReason: raw.unavailableReason || 'Song unavailable' } : {}),
   };
 }
 
@@ -320,26 +321,157 @@ class YtMusicService {
     }
   }
 
-  // Playlist link import: scrape a YouTube / YT Music playlist URL
-  // into a titled track list (metadata only, capped at 200).
-  async importPlaylistLink(url: string): Promise<{ title: string; tracks: MediaTrack[] } | null> {
+  // Multi-platform playlist link import: Spotify, YouTube / YT Music, and SoundCloud.
+  // Preserves playlist cover thumbnail and keeps unplayable entries flagged as `unavailable`.
+  async importPlaylistLink(url: string): Promise<{
+    title: string;
+    thumbnailUrl: string | null;
+    tracks: MediaTrack[];
+    unavailableCount: number;
+  } | null> {
     if (!window.electronAPI?.importPlaylistLink) return null;
     const data = await window.electronAPI.importPlaylistLink(url);
-    if (!data) return null;
-    const tracks = (data.tracks || [])
-      .map((raw: any) => normalizeTrack({
-        id: raw.id,
-        title: raw.title,
-        artist: raw.artist,
-        duration: raw.durationSeconds,
-        thumbnails: raw.thumbnails,
-      }))
-      .filter(t => t.id);
-    if (tracks.length === 0) return null;
+    if (!data || !Array.isArray(data.tracks) || data.tracks.length === 0) return null;
+
     const title = typeof data.title === 'string' && data.title.trim()
       ? data.title.trim()
       : 'Imported Playlist';
-    return { title, tracks };
+    const thumbnailUrl = typeof data.thumbnailUrl === 'string' && data.thumbnailUrl ? data.thumbnailUrl : null;
+
+    const normWords = (s: string) =>
+      s.toLowerCase().replace(/[^\p{L}\p{N}\s]+/gu, ' ').split(/\s+/).filter(w => w.length >= 2);
+    const stripDecor = (s: string) =>
+      s
+        .replace(/[\(\[].*?(official|video|audio|lyrics|Visualizer|NCS Release|Remix|feat\.|ft\.|prod\.).*?[\)\]]/gi, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    const toUnavailable = (raw: any, idx: number): MediaTrack => ({
+      id: raw.id || `unavail_${Date.now()}_${idx}`,
+      title: raw.title && raw.title.trim() ? raw.title.trim() : 'Song unavailable',
+      artist: raw.artist && raw.artist.trim() ? raw.artist.trim() : 'Unknown Artist',
+      album: raw.album || title,
+      durationSeconds: typeof raw.durationSeconds === 'number' ? raw.durationSeconds : 0,
+      artworkUrl: raw.artworkUrl || thumbnailUrl,
+      provider: raw.provider,
+      unavailable: true,
+      unavailableReason: raw.unavailableReason || 'Song unavailable',
+    });
+
+    if (data.source === 'youtube') {
+      const tracks = data.tracks
+        .map((raw: any, idx: number) =>
+          raw?.unavailable
+            ? toUnavailable(raw, idx)
+            : normalizeTrack({
+                id: raw.id,
+                title: raw.title,
+                artist: raw.artist,
+                album: raw.album || title,
+                duration: raw.durationSeconds,
+                thumbnails: raw.thumbnails,
+                artworkUrl: raw.artworkUrl,
+              }),
+        )
+        .filter((t: MediaTrack) => t.id);
+      if (tracks.length === 0) return null;
+      return {
+        title,
+        thumbnailUrl: thumbnailUrl || tracks.find(t => !t.unavailable && t.artworkUrl)?.artworkUrl || null,
+        tracks,
+        unavailableCount: tracks.filter(t => t.unavailable).length,
+      };
+    }
+
+    // Spotify & SoundCloud: resolve playable matches concurrently against YTM / JioSaavn.
+    const resolveExternalTrack = async (raw: any, idx: number): Promise<MediaTrack> => {
+      if (raw?.unavailable) return toUnavailable(raw, idx);
+
+      const cleanTitle = stripDecor(String(raw.title || ''));
+      const primaryArtist = String(raw.artist || '')
+        .split(/[,&]|feat\.|ft\./i)[0]
+        .trim();
+      const query = primaryArtist && !cleanTitle.toLowerCase().includes(primaryArtist.toLowerCase())
+        ? `${cleanTitle} ${primaryArtist}`.trim()
+        : cleanTitle || `${raw.title || ''} ${raw.artist || ''}`.trim();
+      if (!query || query.length < 2) return toUnavailable(raw, idx);
+
+      let candidates: MediaTrack[] = [];
+      try {
+        candidates = await this.search(query);
+      } catch {}
+      if (candidates.length === 0) {
+        try {
+          candidates = await jioSaavnService.search(query, 5);
+        } catch {}
+      }
+
+      const targetTitleWords = normWords(cleanTitle || String(raw.title || ''));
+      const targetArtistWords = normWords(String(raw.artist || ''));
+      const targetDur = typeof raw.durationSeconds === 'number' ? raw.durationSeconds : 0;
+
+      let best: MediaTrack | null = null;
+      let bestScore = -Infinity;
+      for (const c of candidates.slice(0, 5)) {
+        if (!c.id) continue;
+        const candTitleWords = normWords(stripDecor(c.title));
+        const titleOverlap = targetTitleWords.filter(w => candTitleWords.includes(w)).length;
+        const titleContains =
+          targetTitleWords.length > 0 &&
+          (c.title.toLowerCase().includes(cleanTitle.toLowerCase()) ||
+            cleanTitle.toLowerCase().includes(stripDecor(c.title).toLowerCase()));
+        if (targetTitleWords.length > 0 && titleOverlap === 0 && !titleContains) continue;
+
+        let score = titleOverlap * 2 + (titleContains ? 2 : 0);
+        const candArtistWords = normWords(c.artist);
+        score += targetArtistWords.filter(w => candArtistWords.includes(w)).length * 2;
+        if (targetDur > 15 && c.durationSeconds > 15) {
+          const diff = Math.abs(c.durationSeconds - targetDur);
+          if (diff <= 8) score += 4;
+          else if (diff <= 20) score += 2;
+          else if (diff > 90) score -= 6;
+        }
+        if (score > bestScore) {
+          bestScore = score;
+          best = c;
+        }
+      }
+
+      if (!best || bestScore < 1) {
+        return toUnavailable(raw, idx);
+      }
+
+      return {
+        id: best.id,
+        title: String(raw.title || best.title),
+        artist: String(raw.artist || best.artist),
+        album: String(raw.album || best.album || title),
+        durationSeconds: targetDur > 0 ? targetDur : best.durationSeconds,
+        artworkUrl: best.artworkUrl || raw.artworkUrl || thumbnailUrl,
+        provider: best.provider || 'youtube_music',
+      };
+    };
+
+    const tracks: MediaTrack[] = new Array(data.tracks.length);
+    const concurrency = 6;
+    let cursor = 0;
+    await Promise.all(
+      Array.from({ length: Math.min(concurrency, data.tracks.length) }, async () => {
+        while (cursor < data.tracks.length) {
+          const myIdx = cursor++;
+          tracks[myIdx] = await resolveExternalTrack(data.tracks[myIdx], myIdx);
+        }
+      }),
+    );
+
+    const filtered = tracks.filter(Boolean);
+    if (filtered.length === 0) return null;
+    return {
+      title,
+      thumbnailUrl: thumbnailUrl || filtered.find(t => !t.unavailable && t.artworkUrl)?.artworkUrl || null,
+      tracks: filtered,
+      unavailableCount: filtered.filter(t => t.unavailable).length,
+    };
   }
 }
 

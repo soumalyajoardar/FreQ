@@ -86,6 +86,11 @@ function wordWeight(token: string, lang: KineticLine['lang']): number {
   if (!letters) return 0.3;
   if (lang === 'ja' || lang === 'ko') return letters.length;
   if (lang === 'hi') return Math.max(1, (letters.match(/[\u0900-\u0939\u0958-\u0961]/g) ?? []).length * 0.8);
+  // Count Indic syllables (Tamil/Malayalam/Telugu/Kannada/Bengali/Gurmukhi/Gujarati) accurately.
+  if (/[\u0980-\u0D7F]/.test(letters)) {
+    const indicSyllables = letters.match(/[\u0985-\u09B9\u0A05-\u0A39\u0A85-\u0AB9\u0B85-\u0BB9\u0C05-\u0C39\u0C85-\u0CB9\u0D05-\u0D3A]/g)?.length ?? 1;
+    return Math.max(1, indicSyllables * 0.8);
+  }
   const syllables = letters.toLowerCase().match(/[aeiouy]+/g)?.length ?? 1;
   return Math.max(1, syllables);
 }

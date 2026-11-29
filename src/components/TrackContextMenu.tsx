@@ -81,7 +81,7 @@ export const TrackContextMenu: React.FC<TrackContextMenuProps> = ({
   const divider = <div style={{ height: '1px', backgroundColor: 'var(--line)', margin: '5px 8px' }} />;
 
   return (
-    <div ref={ref} style={style} onContextMenu={e => { e.preventDefault(); e.stopPropagation(); }}>
+    <div ref={ref} data-track-context-menu="true" style={style} onContextMenu={e => { e.preventDefault(); e.stopPropagation(); }}>
       <div style={{ padding: '8px 10px 9px', display: 'flex', flexDirection: 'column', gap: '3px', minWidth: 0 }}>
         <span
           style={{

@@ -90,14 +90,14 @@ const LEXICON: Record<string, string> = {
 
 const INDEPENDENT_VOWELS: Record<string, string> = {
   अ: 'a', आ: 'aa', इ: 'i', ई: 'ee', उ: 'u', ऊ: 'oo',
-  ऋ: 'ri', ए: 'e', ऐ: 'ai', ओ: 'o', औ: 'au',
+  ऋ: 'ri', ए: 'e', ऎ: 'e', ऐ: 'ai', ओ: 'o', ऒ: 'o', औ: 'au',
   अं: 'an', अः: 'ah', ऑ: 'o', ॲ: 'e', ॐ: 'om',
 };
 
 const MATRAS: Record<string, string> = {
   '\u093E': 'aa', '\u093F': 'i', '\u0940': 'ee', '\u0941': 'u',
-  '\u0942': 'oo', '\u0943': 'ri', '\u0947': 'e', '\u0948': 'ai',
-  '\u094B': 'o', '\u094C': 'au', '\u0949': 'o', '\u0945': 'e',
+  '\u0942': 'oo', '\u0943': 'ri', '\u0946': 'e', '\u0947': 'e', '\u0948': 'ai',
+  '\u094A': 'o', '\u094B': 'o', '\u094C': 'au', '\u0949': 'o', '\u0945': 'e',
 };
 
 const CONSONANTS: Record<string, string> = {
@@ -128,10 +128,13 @@ type Aksara =
   | { type: 'other'; text: string };
 
 /** Transliterate Devanagari into conversational Hinglish using Choudhury schwa deletion. */
-function transliterateDevanagariWord(rawWord: string): string {
-  if (LEXICON[rawWord]) return LEXICON[rawWord];
+function transliterateDevanagariWord(rawWord: string, deleteFinalSchwa = true): string {
+  if (deleteFinalSchwa) {
+    if (LEXICON[rawWord]) return LEXICON[rawWord];
+    const cleanLookup = rawWord.normalize('NFC');
+    if (LEXICON[cleanLookup]) return LEXICON[cleanLookup];
+  }
   const clean = rawWord.normalize('NFC');
-  if (LEXICON[clean]) return LEXICON[clean];
 
   const aksaras: Aksara[] = [];
   let i = 0;
@@ -230,8 +233,8 @@ function transliterateDevanagariWord(rawWord: string): string {
     } else {
       const isLast = syllableIndex === numSyllables - 1;
       if (isLast) {
-        vowel = numSyllables > 1 ? '' : 'a';
-      } else {
+        vowel = deleteFinalSchwa && numSyllables > 1 ? '' : 'a';
+      } else if (deleteFinalSchwa) {
         const nextAksara = aksaras.slice(idx + 1).find(x => x.type === 'consonant' || x.type === 'vowel');
         const prevAksara = aksaras.slice(0, idx).reverse().find(x => x.type === 'consonant' || x.type === 'vowel');
         if (nextAksara && prevAksara) {
@@ -251,7 +254,13 @@ function transliterateDevanagariWord(rawWord: string): string {
     let syl = a.cluster + vowel;
     if (a.isNasal) {
       if (vowel === 'ee') syl = a.cluster + 'i';
-      syl += 'n';
+      if (!deleteFinalSchwa) {
+        const nextCons = aksaras.slice(idx + 1).find(x => x.type === 'consonant');
+        const nextStart = nextCons?.type === 'consonant' ? nextCons.cluster : '';
+        syl += !nextStart || /^[pbm]/.test(nextStart) ? 'm' : 'n';
+      } else {
+        syl += 'n';
+      }
     }
     result += syl;
     syllableIndex++;
@@ -314,6 +323,244 @@ function gujaratiToDevanagari(text: string): string {
   });
 }
 
+function indicOffsetToDevanagari(text: string, minCode: number, maxCode: number, offset: number, extra?: Record<string, string>): string {
+  let out = '';
+  for (const ch of text) {
+    if (extra && extra[ch] !== undefined) {
+      out += extra[ch];
+      continue;
+    }
+    const code = ch.charCodeAt(0);
+    if (code >= minCode && code <= maxCode) out += String.fromCharCode(code - offset);
+    else out += ch;
+  }
+  return out;
+}
+
+const BENGALI_EXTRA: Record<string, string> = {
+  '\u0981': '\u0901', '\u0982': '\u0919\u094D', '\u0983': '\u0903',
+  '\u09DC': '\u095C', '\u09DD': '\u095D', '\u09DF': '\u092F',
+  '\u09CE': '\u0924\u094D', '\u09F0': '\u0930', '\u09F1': '\u0935',
+};
+
+// Tamil (U+0B80..U+0BFF) -> Conversational Tanglish
+const TA_VOWELS: Record<string, string> = {
+  'அ': 'a', 'ஆ': 'aa', 'இ': 'i', 'ஈ': 'ee', 'உ': 'u', 'ஊ': 'oo',
+  'எ': 'e', 'ஏ': 'e', 'ஐ': 'ai', 'ஒ': 'o', 'ஓ': 'o', 'ஔ': 'au',
+};
+const TA_CONS: Record<string, string> = {
+  'க': 'k', 'ங': 'ng', 'ச': 'ch', 'ஞ': 'nj', 'ட': 't', 'ண': 'n',
+  'த': 'th', 'ந': 'n', 'ப': 'p', 'ம': 'm', 'ய': 'y', 'ர': 'r',
+  'ல': 'l', 'வ': 'v', 'ழ': 'zh', 'ள': 'l', 'ற': 'r', 'ன': 'n',
+  'ஜ': 'j', 'ஷ': 'sh', 'ஸ': 's', 'ஹ': 'h', 'ஶ': 'sh',
+};
+const TA_MATRAS: Record<string, string> = {
+  '\u0BBE': 'aa', '\u0BBF': 'i', '\u0BC0': 'ee', '\u0BC1': 'u', '\u0BC2': 'oo',
+  '\u0BC6': 'e', '\u0BC7': 'e', '\u0BC8': 'ai', '\u0BCA': 'o', '\u0BCB': 'o',
+  '\u0BCC': 'au', '\u0BD7': 'au',
+};
+const TA_PULLI = '\u0BCD';
+const TA_VOICED: Record<string, string> = { 'க': 'g', 'ட': 'd', 'த': 'dh', 'ச': 's', 'ப': 'b' };
+
+function transliterateTamilWord(raw: string): string {
+  const s = raw.normalize('NFC');
+  const chars = Array.from(s);
+  let out = '';
+  for (let i = 0; i < chars.length; i++) {
+    const ch = chars[i];
+    if (TA_VOWELS[ch]) {
+      out += TA_VOWELS[ch];
+      continue;
+    }
+    if (ch === '\u0B83') { // ஃ aytham
+      out += 'k';
+      continue;
+    }
+    if (ch === '\u0B82') { // ஂ anusvara
+      out += 'm';
+      continue;
+    }
+    if (TA_CONS[ch]) {
+      // Special Tamil conjuncts
+      if (ch === 'க' && chars[i + 1] === TA_PULLI && chars[i + 2] === 'ஷ') {
+        const nextM = chars[i + 3];
+        if (nextM === TA_PULLI) { out += 'ksh'; i += 3; }
+        else if (TA_MATRAS[nextM]) { out += 'ksh' + TA_MATRAS[nextM]; i += 3; }
+        else { out += 'ksha'; i += 2; }
+        continue;
+      }
+      if ((ch === 'ன' || ch === 'ந') && chars[i + 1] === TA_PULLI && chars[i + 2] === 'ற') {
+        const nextM = chars[i + 3];
+        if (nextM === TA_PULLI) { out += 'ndr'; i += 3; }
+        else if (TA_MATRAS[nextM]) { out += 'ndr' + TA_MATRAS[nextM]; i += 3; }
+        else { out += 'ndra'; i += 2; }
+        continue;
+      }
+
+      const isPulli = chars[i + 1] === TA_PULLI;
+      const matra = TA_MATRAS[chars[i + 1]] ?? '';
+      const hasMatra = matra.length > 0;
+      const prev = i > 0 ? chars[i - 1] : '';
+      const prevWasPulli = i >= 2 && chars[i - 1] === TA_PULLI;
+      const prevCons = prevWasPulli ? chars[i - 2] : '';
+
+      let sound = TA_CONS[ch];
+      if (isPulli) {
+        if (ch === 'ச' && chars[i + 2] === 'ச') sound = 'c';
+        else if (ch === 'ச') sound = 's';
+        else if (ch === 'ற' && chars[i + 2] === 'ற') sound = 't';
+        else if (ch === 'ங' && chars[i + 2] === 'க') sound = 'n';
+        else if (ch === 'ஞ' && chars[i + 2] === 'ச') sound = 'n';
+      } else if (i === 0) {
+        if (ch === 'ச') sound = 's';
+      } else if (prevWasPulli) {
+        if (prevCons === ch) {
+          if (ch === 'ற') sound = 'r';
+        } else if (prevCons === 'ங' && ch === 'க') {
+          sound = 'g';
+        } else if (prevCons === 'ஞ' && ch === 'ச') {
+          sound = 'j';
+        } else if ((prevCons === 'ண' || prevCons === 'ன') && ch === 'ட') {
+          sound = 'd';
+        } else if (prevCons === 'ந' && ch === 'த') {
+          sound = 'dh';
+        } else if ((prevCons === 'ம' || prevCons === 'ன' || prevCons === 'ண') && ch === 'ப') {
+          sound = 'b';
+        } else if (ch === 'ச') {
+          sound = 's';
+        }
+      } else if (prev && TA_VOICED[ch]) {
+        // Intervocalic softening in natural Tamil speech
+        sound = TA_VOICED[ch];
+      }
+
+      if (isPulli) {
+        out += sound;
+        i++;
+      } else if (hasMatra) {
+        out += sound + matra;
+        i++;
+      } else {
+        out += sound + 'a';
+      }
+      continue;
+    }
+    if (!TA_MATRAS[ch] && ch !== TA_PULLI && !/\p{M}/u.test(ch)) {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+// Malayalam (U+0D00..U+0D7F) -> Conversational Manglish
+const ML_VOWELS: Record<string, string> = {
+  'അ': 'a', 'ആ': 'aa', 'ഇ': 'i', 'ഈ': 'ee', 'ഉ': 'u', 'ഊ': 'oo',
+  'ഋ': 'ri', 'ഌ': 'lri', 'എ': 'e', 'ഏ': 'e', 'ഐ': 'ai', 'ഒ': 'o', 'ഓ': 'o', 'ഔ': 'au',
+};
+const ML_CONS: Record<string, string> = {
+  'ക': 'k', 'ഖ': 'kh', 'ഗ': 'g', 'ഘ': 'gh', 'ങ': 'ng',
+  'ച': 'ch', 'ഛ': 'chh', 'ജ': 'j', 'ഝ': 'jh', 'ഞ': 'nj',
+  'ട': 't', 'ഠ': 'th', 'ഡ': 'd', 'ഢ': 'dh', 'ണ': 'n',
+  'ത': 'th', 'ഥ': 'th', 'ദ': 'd', 'ധ': 'dh', 'ന': 'n', 'ഩ': 'n',
+  'പ': 'p', 'ഫ': 'ph', 'ബ': 'b', 'ഭ': 'bh', 'മ': 'm',
+  'യ': 'y', 'ര': 'r', 'റ': 'r', 'ല': 'l', 'ള': 'l', 'ഴ': 'zh', 'വ': 'v',
+  'ശ': 'sh', 'ഷ': 'sh', 'സ': 's', 'ഹ': 'h',
+};
+const ML_MATRAS: Record<string, string> = {
+  '\u0D3E': 'aa', '\u0D3F': 'i', '\u0D40': 'ee', '\u0D41': 'u', '\u0D42': 'oo', '\u0D43': 'ri',
+  '\u0D46': 'e', '\u0D47': 'e', '\u0D48': 'ai', '\u0D4A': 'o', '\u0D4B': 'o', '\u0D4C': 'au', '\u0D57': 'au',
+};
+const ML_CHILLU: Record<string, string> = {
+  '\u0D7A': 'n', '\u0D7B': 'n', '\u0D7C': 'r', '\u0D7D': 'l', '\u0D7E': 'l', '\u0D7F': 'k',
+};
+const ML_VIRAMA = '\u0D4D';
+
+function transliterateMalayalamWord(raw: string): string {
+  const s = raw.normalize('NFC');
+  const chars = Array.from(s);
+  let out = '';
+  for (let i = 0; i < chars.length; i++) {
+    const ch = chars[i];
+    if (ML_CHILLU[ch]) {
+      out += ML_CHILLU[ch];
+      continue;
+    }
+    if (ML_VOWELS[ch]) {
+      out += ML_VOWELS[ch];
+      continue;
+    }
+    if (ch === '\u0D02') { // ം anusvara
+      const next = chars[i + 1] || '';
+      out += ['ക', 'ഖ', 'ഗ', 'ഘ', 'ച', 'ജ', 'ട', 'ഡ', 'ത', 'ദ'].includes(next) ? 'n' : 'm';
+      continue;
+    }
+    if (ch === '\u0D03') { // ഃ visarga
+      out += 'h';
+      continue;
+    }
+    if (ML_CONS[ch]) {
+      // ന്റ -> nt (ente, ninte), റ്റ -> tt (kaatte)
+      if ((ch === 'ന' || ch === 'ഩ') && chars[i + 1] === ML_VIRAMA && chars[i + 2] === 'റ') {
+        const after = chars[i + 3];
+        if (after === ML_VIRAMA) { out += 'nt'; i += 3; }
+        else if (ML_MATRAS[after]) { out += 'nt' + ML_MATRAS[after]; i += 3; }
+        else { out += 'nta'; i += 2; }
+        continue;
+      }
+      if (ch === 'റ' && chars[i + 1] === ML_VIRAMA && chars[i + 2] === 'റ') {
+        const after = chars[i + 3];
+        if (after === ML_VIRAMA) { out += 'tt'; i += 3; }
+        else if (ML_MATRAS[after]) { out += 'tt' + ML_MATRAS[after]; i += 3; }
+        else { out += 'tta'; i += 2; }
+        continue;
+      }
+
+      const isVirama = chars[i + 1] === ML_VIRAMA;
+      const matra = ML_MATRAS[chars[i + 1]] ?? '';
+      const prevWasVirama = i >= 2 && chars[i - 1] === ML_VIRAMA;
+      const prevCons = prevWasVirama ? chars[i - 2] : '';
+
+      let sound = ML_CONS[ch];
+      if (prevWasVirama) {
+        if (prevCons === 'ങ' && ch === 'ങ') sound = ''; // ങ്ങ -> ng
+        else if (prevCons === 'ഞ' && ch === 'ച') sound = 'j'; // ഞ്ച -> nj
+        else if (prevCons === 'ണ' && ch === 'ട') sound = 'd'; // ണ്ട -> nd
+        else if (prevCons === 'ന' && ch === 'ത') sound = 'dh'; // ന്ത -> ndh
+        else if (prevCons === 'മ' && ch === 'പ') sound = 'b'; // മ്പ -> mb
+      } else if (ch === 'ങ' && isVirama && chars[i + 2] === 'ങ') {
+        sound = 'ng';
+      } else if (ch === 'ഞ' && isVirama && chars[i + 2] === 'ച') {
+        sound = 'n';
+      } else if (ch === 'ണ' && isVirama && chars[i + 2] === 'ട') {
+        sound = 'n';
+      } else if (ch === 'ന' && isVirama && chars[i + 2] === 'ത') {
+        sound = 'n';
+      }
+
+      if (isVirama) {
+        // Ignore zero-width joiner right after virama (used in older Unicode chillu encodings)
+        if (chars[i + 2] === '\u200D') {
+          out += sound;
+          i += 2;
+        } else {
+          out += sound;
+          i++;
+        }
+      } else if (matra) {
+        out += sound + matra;
+        i++;
+      } else {
+        out += sound + 'a';
+      }
+      continue;
+    }
+    if (!ML_MATRAS[ch] && ch !== ML_VIRAMA && !/\p{M}/u.test(ch) && ch !== '\u200D' && ch !== '\u200C') {
+      out += ch;
+    }
+  }
+  return out;
+}
+
 const KANA_MAP: Record<string, string> = {
   きゃ: 'kya', きゅ: 'kyu', きょ: 'kyo', しゃ: 'sha', しゅ: 'shu', しょ: 'sho',
   ちゃ: 'cha', ちゅ: 'chu', ちょ: 'cho', にゃ: 'nya', にゅ: 'nyu', にょ: 'nyo',
@@ -371,8 +618,8 @@ function transliterateKanaWord(word: string): string {
   return out;
 }
 
-const NON_LATIN_REGEX = /[\u0600-\u06FF\u0750-\u077F\u0900-\u097F\u0A00-\u0A7F\u0A80-\u0AFF\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/;
-const TRANSLITERATE_SCRIPT_REGEX = /[\u0900-\u097F\u0600-\u06FF\u0A00-\u0A7F\u0A80-\u0AFF\u3040-\u30FF]/;
+const NON_LATIN_REGEX = /[\u0600-\u06FF\u0750-\u077F\u0900-\u0DFF\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]/;
+const TRANSLITERATE_SCRIPT_REGEX = /[\u0900-\u0DFF\u0600-\u06FF\u3040-\u30FF]/;
 
 export function hasNonLatin(text: string): boolean {
   return TRANSLITERATE_SCRIPT_REGEX.test(text);
@@ -394,10 +641,22 @@ export function transliterateWord(token: string): string {
 
   if (/[\u0900-\u097F]/.test(word)) {
     converted = transliterateDevanagariWord(word);
+  } else if (/[\u0980-\u09FF]/.test(word)) {
+    converted = transliterateDevanagariWord(indicOffsetToDevanagari(word, 0x0981, 0x09D7, 0x0080, BENGALI_EXTRA));
   } else if (/[\u0A00-\u0A7F]/.test(word)) {
     converted = transliterateDevanagariWord(gurmukhiToDevanagari(word));
   } else if (/[\u0A80-\u0AFF]/.test(word)) {
     converted = transliterateDevanagariWord(gujaratiToDevanagari(word));
+  } else if (/[\u0B00-\u0B7F]/.test(word)) {
+    converted = transliterateDevanagariWord(indicOffsetToDevanagari(word, 0x0B01, 0x0B4D, 0x0200));
+  } else if (/[\u0B80-\u0BFF]/.test(word)) {
+    converted = transliterateTamilWord(word);
+  } else if (/[\u0C00-\u0C7F]/.test(word)) {
+    converted = transliterateDevanagariWord(indicOffsetToDevanagari(word, 0x0C01, 0x0C4D, 0x0300), false);
+  } else if (/[\u0C80-\u0CFF]/.test(word)) {
+    converted = transliterateDevanagariWord(indicOffsetToDevanagari(word, 0x0C81, 0x0CCD, 0x0380), false);
+  } else if (/[\u0D00-\u0D7F]/.test(word)) {
+    converted = transliterateMalayalamWord(word);
   } else if (/[\u0600-\u06FF]/.test(word)) {
     converted = transliterateUrduWord(word);
   } else if (/[\u3040-\u30FF]/.test(word)) {

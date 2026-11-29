@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Search, ArrowRight, Play, User, Sparkles, Headphones, Volume2, Tv, ChevronDown, Check } from 'lucide-react';
+import { Search, ArrowRight, Play, User, Headphones, Volume2, Tv, ChevronDown, Check } from 'lucide-react';
 import { MediaTrack } from '../types';
 import { ytMusicService } from '../services/ytmusic';
 import { audioEngine } from '../services/audioEngine';
@@ -29,6 +29,7 @@ export const GlobalSearch: React.FC<GlobalSearchProps> = ({
   const [outputDevices, setOutputDevices] = useState<MediaDeviceInfo[]>([]);
   const [outputId, setOutputId] = useState(() => audioEngine.getOutputDeviceId());
   const inputRef = useRef<HTMLInputElement>(null);
+  const searchFormRef = useRef<HTMLFormElement>(null);
   const outputRef = useRef<HTMLDivElement>(null);
 
   const refreshOutputs = async () => {
@@ -128,6 +129,21 @@ export const GlobalSearch: React.FC<GlobalSearchProps> = ({
     return () => clearTimeout(timeout);
   }, [query]);
 
+  // Close quick-search dropdown only when clicking outside BOTH the search form
+  // and any open TrackContextMenu so right-clicking a result keeps the list visible.
+  useEffect(() => {
+    if (!open) return;
+    const onDocDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      if (searchFormRef.current?.contains(target)) return;
+      if (target.closest('[data-track-context-menu="true"]')) return;
+      setOpen(false);
+    };
+    document.addEventListener('mousedown', onDocDown);
+    return () => document.removeEventListener('mousedown', onDocDown);
+  }, [open]);
+
   // "/" focuses search from anywhere, Escape leaves it.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -165,6 +181,7 @@ export const GlobalSearch: React.FC<GlobalSearchProps> = ({
   return (
     <div className="fq-topbar">
       <form
+        ref={searchFormRef}
         className="fq-search"
         onSubmit={e => {
           e.preventDefault();
@@ -185,7 +202,6 @@ export const GlobalSearch: React.FC<GlobalSearchProps> = ({
             setOpen(true);
           }}
           onFocus={() => setOpen(true)}
-          onBlur={() => setTimeout(() => setOpen(false), 150)}
           onKeyDown={e => {
             if (e.key === 'Escape') {
               setOpen(false);
@@ -198,7 +214,6 @@ export const GlobalSearch: React.FC<GlobalSearchProps> = ({
 
         <div className="fq-search-tail">
           <span className="fq-atmos-badge" style={{ height: '24px', pointerEvents: 'none' }} title="POWERED BY ORIGIN SOUNDS">
-            <Sparkles size={10} color="#e2e8f0" />
             <span>POWERED BY ORIGIN SOUNDS</span>
           </span>
           <button type="submit" className="fq-search-go" title="Search">
@@ -249,11 +264,15 @@ export const GlobalSearch: React.FC<GlobalSearchProps> = ({
                 <button
                   key={t.id}
                   type="button"
+                  onMouseDown={e => { if (e.button === 2) e.preventDefault(); }}
                   onClick={() => {
                     setOpen(false);
                     onPlayTrack(t);
                   }}
-                  onContextMenu={e => onTrackContextMenu?.(e, t)}
+                  onContextMenu={e => {
+                    e.preventDefault();
+                    onTrackContextMenu?.(e, t);
+                  }}
                   className="fq-suggest-row"
                 >
                   <SquareArt

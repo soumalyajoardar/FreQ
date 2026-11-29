@@ -4,28 +4,26 @@ import { MediaTrack, TrackLyrics } from '../types';
 import { fetchLyrics } from '../services/lyrics';
 import { LyricsIcon } from './LyricsIcon';
 import { useExitTransition } from './useExitTransition';
+import { usePlaybackPosition } from '../services/playbackPosition';
 
 interface HomeLyricsRailProps {
   isOpen: boolean;
   track: MediaTrack | null;
-  position: number;
   onSeek: (seconds: number) => void;
   onClose: () => void;
 }
 
-// Lyrics slider for Home's right slot: swaps in where Up Next lives.
-export const HomeLyricsRail: React.FC<HomeLyricsRailProps> = ({
-  isOpen,
-  track,
-  position,
-  onSeek,
-  onClose,
-}) => {
+const HomeLyricsRailInner: React.FC<{
+  track: MediaTrack | null;
+  closing: boolean;
+  onSeek: (seconds: number) => void;
+  onClose: () => void;
+}> = ({ track, closing, onSeek, onClose }) => {
+  const position = usePlaybackPosition();
   const [lyrics, setLyrics] = useState<TrackLyrics | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const activeRef = useRef<HTMLDivElement>(null);
-  const { visible, closing } = useExitTransition(isOpen, 240);
 
   useEffect(() => {
     if (!track) {
@@ -45,12 +43,6 @@ export const HomeLyricsRail: React.FC<HomeLyricsRailProps> = ({
     };
   }, [track?.id]);
 
-  useEffect(() => {
-    if (activeRef.current && containerRef.current) {
-      activeRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }
-  }, [position]);
-
   const currentMs = position * 1000;
   let activeIndex = -1;
   if (lyrics?.synced && lyrics.synced.length > 0) {
@@ -60,7 +52,11 @@ export const HomeLyricsRail: React.FC<HomeLyricsRailProps> = ({
     }
   }
 
-  if (!visible) return null;
+  useEffect(() => {
+    if (activeRef.current && containerRef.current) {
+      activeRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [activeIndex]);
 
   return (
     <aside
@@ -167,4 +163,16 @@ export const HomeLyricsRail: React.FC<HomeLyricsRailProps> = ({
       </div>
     </aside>
   );
+};
+
+// Lyrics slider for Home's right slot: swaps in where Up Next lives.
+export const HomeLyricsRail: React.FC<HomeLyricsRailProps> = ({
+  isOpen,
+  track,
+  onSeek,
+  onClose,
+}) => {
+  const { visible, closing } = useExitTransition(isOpen, 240);
+  if (!visible) return null;
+  return <HomeLyricsRailInner track={track} closing={closing} onSeek={onSeek} onClose={onClose} />;
 };

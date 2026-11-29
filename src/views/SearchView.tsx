@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Search, X, Play, Heart, PlusCircle, Clock, Music, Disc, User, Sparkles } from 'lucide-react';
+import { Search, X, Play, Heart, PlusCircle, Clock, Music, Disc, User } from 'lucide-react';
 import { MediaTrack } from '../types';
 import { ytMusicService } from '../services/ytmusic';
 import { playbackManager } from '../services/playbackManager';
@@ -260,7 +260,6 @@ const SearchViewComponent: React.FC<SearchViewProps> = ({
           style={{ position: 'absolute', right: query ? '46px' : '12px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }}
           title="POWERED BY ORIGIN SOUNDS"
         >
-          <Sparkles size={10} color="#e2e8f0" />
           <span>POWERED BY ORIGIN SOUNDS</span>
         </div>
 

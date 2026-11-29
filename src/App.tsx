@@ -41,6 +41,7 @@ import { PremiumView } from './views/PremiumView';
 
 import { AudioMode, DuplicateGroup, MediaTrack, RepeatMode, SmartMix, UserPlaylist } from './types';
 import { audioEngine } from './services/audioEngine';
+import { playbackPosition } from './services/playbackPosition';
 import { partyService, PartyPrivacy } from './services/partyService';
 import { DownloadedTrack, libraryStore, LibraryStore, PlayStatEntry } from './services/libraryStore';
 import { formatBytes, withLocalFile } from './services/downloads';
@@ -234,7 +235,6 @@ export const App: React.FC = () => {
   // Playback State
   const [currentTrack, setCurrentTrack] = useState<MediaTrack | null>(null);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
-  const [position, setPosition] = useState<number>(0);
   const [duration, setDuration] = useState<number>(0);
   const [volume, setVolume] = useState<number>(0.85);
   const [isMuted, setIsMuted] = useState<boolean>(false);
@@ -471,9 +471,15 @@ export const App: React.FC = () => {
   useEffect(() => { queueRef.current = queue; }, [queue]);
   useEffect(() => { queueIndexRef.current = queueIndex; }, [queueIndex]);
   useEffect(() => { repeatModeRef.current = repeatMode; }, [repeatMode]);
-  // Live position mirror for session persistence inside mount-once listeners.
+  // Live position mirror for session persistence & child sync without root React re-renders.
   const positionRef = useRef<number>(0);
-  useEffect(() => { positionRef.current = position; }, [position]);
+  const durationRef = useRef<number>(0);
+  const lastPrefetchSecRef = useRef<number>(-1);
+  useEffect(() => { durationRef.current = duration; }, [duration]);
+  const setLivePosition = (pos: number) => {
+    positionRef.current = pos;
+    playbackPosition.set(pos);
+  };
   const isPlayingRef = useRef<boolean>(false);
   useEffect(() => { isPlayingRef.current = isPlaying; }, [isPlaying]);
   // True once the current media element holds a loaded source. Restored
@@ -557,8 +563,22 @@ export const App: React.FC = () => {
           return prevDur;
         });
       }
-      // Keep the timeline live in every state, including unfocused.
-      setPosition(pos);
+      // Keep the timeline live in every state, including unfocused, without re-rendering <App />.
+      setLivePosition(pos);
+      if (currentTrackRef.current && queueRef.current.length > 0 && Date.now() - lastPersistAtRef.current >= 10_000) {
+        lastPersistAtRef.current = Date.now();
+        persistSessionNow();
+      }
+      const effDur = (typeof dur === 'number' && Number.isFinite(dur) && dur > 0) ? dur : durationRef.current;
+      if (queueRef.current.length > 0 && effDur > 0 && Math.abs(pos - lastPrefetchSecRef.current) >= 1) {
+        lastPrefetchSecRef.current = pos;
+        playbackManager.maybePrefetchNext(
+          currentTrackRef.current,
+          queueRef.current[queueIndexRef.current + 1],
+          effDur,
+          pos,
+        );
+      }
     });
 
     const offEnd = audioEngine.onTrackEnd(() => {
@@ -630,35 +650,21 @@ export const App: React.FC = () => {
     setCurrentTrack(track);
     const posSec = snap.positionMs / 1000;
     pendingPositionRef.current = posSec;
-    setPosition(posSec);
+    setLivePosition(posSec);
     if (track) setDuration(track.durationSeconds || 0);
     setIsShuffle(snap.shuffle);
     setRepeatMode(snap.repeatMode);
     sourceLoadedRef.current = false;
   }, []);
 
-  // Throttled session persist while playing (10s) — pause/track edits
-  // persist immediately via persistSessionNow.
+  // Immediate session persist when queue/track/playback mode changes.
   useEffect(() => {
     if (!currentTrack || queue.length === 0) return;
     const now = Date.now();
     if (now - lastPersistAtRef.current < 10_000) return;
     lastPersistAtRef.current = now;
     persistSessionNow();
-  }, [currentTrack, queue, queueIndex, isShuffle, repeatMode, position]);
-
-  // Seamless-transition prefetch (Android maybePrefetchNext parity): warm
-  // the next track's URL as this one nears its end. Ref-only, no UI touch.
-  useEffect(() => {
-    const q = queueRef.current;
-    if (q.length === 0 || duration <= 0) return;
-    playbackManager.maybePrefetchNext(
-      currentTrackRef.current,
-      q[queueIndexRef.current + 1],
-      duration,
-      position,
-    );
-  }, [position, duration]);
+  }, [currentTrack, queue, queueIndex, isShuffle, repeatMode]);
 
   // Global Keyboard Shortcuts (remappable in Settings; Esc closes dialogs)
   useEffect(() => {
@@ -731,7 +737,7 @@ export const App: React.FC = () => {
       // Prefer the engine clock (authoritative); fall back to React state for
       // a restored-but-not-yet-loaded session.
       const enginePos = audioEngine.getCurrentTime();
-      const reportedPos = enginePos > 0 ? enginePos : position;
+      const reportedPos = enginePos > 0 ? enginePos : positionRef.current;
       const exactDuration = duration > 0 ? Math.round(duration) : (currentTrack.durationSeconds || 194);
       api.updateDiscordPresence({
         track: {
@@ -888,6 +894,17 @@ export const App: React.FC = () => {
   ) => {
     if (!track?.id) return;
 
+    if (track.unavailable) {
+      const nextPlayable = playlist?.find(t => !t.unavailable);
+      if (nextPlayable && playlist && playlist.length > 1) {
+        pushToast(`“${track.title}” is unavailable — skipping`, 'info');
+        handlePlayTrack(nextPlayable, playlist.filter(t => !t.unavailable), isExplicit, 0, fromPartySync);
+      } else {
+        pushToast('Song unavailable', 'danger');
+      }
+      return;
+    }
+
     // Party guard: non-host guest cannot play or switch tracks on their own unless they leave the party
     if (partyService.isInParty() && !partyService.getIsHost() && !fromPartySync) {
       pushToast('Only the host can choose songs in a party. Leave the party to play your own music.', 'info');
@@ -906,14 +923,16 @@ export const App: React.FC = () => {
     audioEngine.pause();
     loadingRef.current = true;
     setIsTrackLoading(true);
-    setPosition(0);
+    lastPrefetchSecRef.current = -1;
+    setLivePosition(0);
     setDuration(0);
     setCurrentTrack(track);
     libraryStore.recordPlayed(track);
     // Warm dynamic lyrics immediately in the background so opening Lyrics is instant.
     void fetchLyrics(track.id, track.title, track.artist, track.album, track.durationSeconds).catch(() => {});
 
-    let newQueue = playlist && playlist.length > 0 ? [...playlist] : [track];
+    const cleanPlaylist = playlist ? playlist.filter(t => !t.unavailable) : [];
+    let newQueue = cleanPlaylist.length > 0 ? [...cleanPlaylist] : [track];
     let newIndex = newQueue.findIndex(t => t.id === track.id);
     if (newIndex === -1) {
       newQueue = [track, ...newQueue];
@@ -973,7 +992,7 @@ export const App: React.FC = () => {
           const lag = expectedHostPos - currentGuestPos;
           if (lag > 0.25) {
             audioEngine.seek(expectedHostPos);
-            setPosition(expectedHostPos);
+            setLivePosition(expectedHostPos);
           }
           audioEngine.setSyncRateMultiplier(1.0);
         }
@@ -982,7 +1001,7 @@ export const App: React.FC = () => {
       libraryStore.recordTrackStart(activeTrack);
       listenMarkRef.current = { id: activeTrack.id, atSec: startAtSec };
       if (startAtSec > 0 && !partyService.isInParty()) {
-        setPosition(startAtSec);
+        setLivePosition(startAtSec);
       }
       if (token !== loadTokenRef.current) {
         audioEngine.pause();
@@ -1049,16 +1068,17 @@ export const App: React.FC = () => {
       if (token !== loadTokenRef.current) return;
       loadingRef.current = false;
       setIsTrackLoading(false);
+      libraryStore.markTrackUnavailable(track.id, true, 'Song unavailable');
       const q = queueRef.current.length ? queueRef.current : queue;
       if (q.length > 1 && resolveFailRef.current < 2) {
         // Move on to the next track instead of stranding the bar dead.
         resolveFailRef.current += 1;
-        pushToast(`Couldn't play “${track.title}” — skipping`, 'danger');
+        pushToast(`Song unavailable: “${track.title}” — skipping`, 'danger');
         setTimeout(() => {
           if (token === loadTokenRef.current) handleNextRef.current();
         }, 400);
       } else {
-        pushToast(`Couldn't play “${track.title}”`, 'danger');
+        pushToast(`Song unavailable: “${track.title}”`, 'danger');
       }
     }
   };
@@ -1081,12 +1101,12 @@ export const App: React.FC = () => {
     if (isPlaying) {
       audioEngine.pause();
       if (partyService.getIsHost() && partyService.isInParty()) {
-        partyService.broadcastPlayState(false, position);
+        partyService.broadcastPlayState(false, positionRef.current);
       }
     } else {
       audioEngine.play().then(() => {
         if (partyService.getIsHost() && partyService.isInParty()) {
-          partyService.broadcastPlayState(true, position);
+          partyService.broadcastPlayState(true, positionRef.current);
         }
       }).catch((e: any) => {
         console.error('Play toggle failed:', e);
@@ -1111,7 +1131,7 @@ export const App: React.FC = () => {
     setIsTrackLoading(false);
     audioEngine.pause();
     audioEngine.seek(0);
-    setPosition(0);
+    setLivePosition(0);
     setDuration(0);
     setCurrentTrack(null);
   };
@@ -1123,7 +1143,7 @@ export const App: React.FC = () => {
     }
     const q = queueRef.current.length ? queueRef.current : queue;
     const qi = queueRef.current.length ? queueIndexRef.current : queueIndex;
-    if (position > 3) {
+    if (positionRef.current > 3) {
       handleSeek(0);
       return;
     }
@@ -1226,7 +1246,7 @@ export const App: React.FC = () => {
       return;
     }
     audioEngine.seek(sec);
-    setPosition(sec);
+    setLivePosition(sec);
     if (partyService.getIsHost() && partyService.isInParty()) {
       partyService.broadcastSeek(sec);
     }
@@ -1570,13 +1590,19 @@ export const App: React.FC = () => {
     }
   };
 
-  // Playlist link import: scrape songs into a same-named playlist.
-  const handleImportPlaylistLink = async (url: string): Promise<{ title: string; count: number } | null> => {
+  // Playlist link import: scrape Spotify / YouTube Music / SoundCloud into a titled playlist keeping its artwork.
+  const handleImportPlaylistLink = async (
+    url: string,
+    customTitle?: string,
+  ): Promise<{ title: string; count: number } | null> => {
     const scraped = await ytMusicService.importPlaylistLink(url);
     if (!scraped || scraped.tracks.length === 0) return null;
-    const created = libraryStore.createPlaylist(scraped.title);
+    const finalTitle = customTitle?.trim() || scraped.title;
+    const created = libraryStore.createPlaylist(finalTitle, '', scraped.thumbnailUrl);
     const added = libraryStore.addTracksToPlaylist(created.id, scraped.tracks);
-    pushToast(`Saved ${added} songs to “${created.title}”`, 'success');
+    const unavailNote = scraped.unavailableCount > 0 ? ` (${scraped.unavailableCount} unavailable)` : '';
+    pushToast(`Saved ${added} songs to “${created.title}”${unavailNote}`, 'success');
+    handleNavigate('playlist', created.id);
     return { title: created.title, count: added };
   };
 
@@ -1743,7 +1769,7 @@ export const App: React.FC = () => {
             handlePlayTrackRef.current(ev.track, [ev.track], true, hostPosNow, true);
           } else if (ev.position !== undefined) {
             audioEngine.syncDrift(hostPosNow);
-            setPosition(audioEngine.getCurrentTime());
+            setLivePosition(audioEngine.getCurrentTime());
           }
           if (isPlaying && !isPlayingRef.current) {
             audioEngine.play().catch(() => {});
@@ -1765,7 +1791,7 @@ export const App: React.FC = () => {
               setIsPlaying(false);
               if (ev.position !== undefined) {
                 audioEngine.seek(ev.position);
-                setPosition(ev.position);
+                setLivePosition(ev.position);
               }
             } else {
               // Host resumed: align position with transit latency compensation
@@ -1774,7 +1800,7 @@ export const App: React.FC = () => {
               const targetPos = (ev.position || 0) + transitSec;
               if (Math.abs(audioEngine.getCurrentTime() - targetPos) > 0.4) {
                 audioEngine.seek(targetPos);
-                setPosition(targetPos);
+                setLivePosition(targetPos);
               }
               if (!isPlayingRef.current) {
                 audioEngine.play().catch(() => {});
@@ -1790,7 +1816,7 @@ export const App: React.FC = () => {
             const transitSec = Math.max(0, Math.min(2.0, (now - (ev.timestamp || now)) / 1000));
             const targetPos = ev.position + (ev.isPlaying ? transitSec : 0);
             audioEngine.seek(targetPos);
-            setPosition(targetPos);
+            setLivePosition(targetPos);
             audioEngine.setSyncRateMultiplier(1.0);
           }
           if (ev.isPlaying !== undefined) {
@@ -1821,7 +1847,7 @@ export const App: React.FC = () => {
           if (isPlayingRef.current && isPlaying && !isTrackLoading) {
             // High-precision smooth drift sync (Spotify Listen Together algorithm)
             audioEngine.syncDrift(targetHostPos);
-            setPosition(audioEngine.getCurrentTime());
+            setLivePosition(audioEngine.getCurrentTime());
           }
 
           if (ev.isPlaying !== undefined) {
@@ -2024,12 +2050,15 @@ export const App: React.FC = () => {
       <div className="fq-body">
         <Sidebar
           currentView={currentView}
+          activeParam={activeParam}
           onNavigate={handleNavigate}
           audioMode={audioMode}
           onAudioModeChange={handleAudioModeChange}
           playlists={userPlaylists}
           likedCount={likedTracks.length}
           onCreatePlaylist={() => setIsCreatePlaylistOpen(true)}
+          onRenamePlaylist={id => setRenamePlaylistId(id)}
+          onDeletePlaylist={id => setPendingDeletePlaylistId(id)}
           hasUpdate={updateVisible}
           onOpenParty={() => handleNavigate('party')}
           isInParty={isInParty}
@@ -2135,6 +2164,7 @@ export const App: React.FC = () => {
                   description={pl.description}
                   artworkUrl={pl.coverUrl || pl.artworkUrl}
                   hasCustomCover={!!pl.coverUrl}
+                  onRename={() => setRenamePlaylistId(pl.id)}
                   onChangeCover={dataUrl => {
                     libraryStore.setPlaylistCover(pl.id, dataUrl);
                     pushToast(dataUrl ? 'Playlist cover updated' : 'Cover removed', 'info');
@@ -2244,7 +2274,6 @@ export const App: React.FC = () => {
             <PartyView
               currentTrack={currentTrack}
               isPlaying={isPlaying}
-              position={position}
               duration={duration}
               onNavigate={handleNavigate}
             />
@@ -2259,7 +2288,6 @@ export const App: React.FC = () => {
               <HomeLyricsRail
                 isOpen={isHomeLyricsOpen && !!currentTrack}
                 track={currentTrack}
-                position={position}
                 onSeek={handleSeek}
                 onClose={() => setIsHomeLyricsOpen(false)}
               />
@@ -2274,7 +2302,6 @@ export const App: React.FC = () => {
         currentTrack={currentTrack}
         isPlaying={isPlaying}
         isLoading={isTrackLoading}
-        position={position}
         duration={duration}
         volume={volume}
         isMuted={isMuted}
@@ -2316,7 +2343,6 @@ export const App: React.FC = () => {
         currentTrack={currentTrack}
         isPlaying={isPlaying}
         isLoading={isTrackLoading}
-        position={position}
         duration={duration}
         audioMode={audioMode}
         isShuffle={isShuffle}
@@ -2410,6 +2436,7 @@ export const App: React.FC = () => {
       <CreatePlaylistDialog
         isOpen={isCreatePlaylistOpen}
         onClose={() => setIsCreatePlaylistOpen(false)}
+        onImportLink={handleImportPlaylistLink}
         onSubmit={(title, description) => {
           const pl = libraryStore.createPlaylist(title, description);
           pushToast(`Playlist “${pl.title}” created`, 'success');

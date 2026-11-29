@@ -1417,6 +1417,91 @@ ipcMain.handle('invalidate-stream', async (_event, videoId: string) => {
   }
 });
 
+// Background looping Canvas video extractor (yt-dlp H.264 mp4 video-only/muxed <=720p).
+const canvasCache = new Map<string, { url: string; expiresAt: number }>();
+const canvasInflight = new Map<string, Promise<{ videoUrl: string | null; fromCache: boolean }>>();
+
+async function resolveCanvasVideoUrl(payload: { videoId?: string; title?: string; artist?: string }): Promise<{ videoUrl: string | null; fromCache: boolean }> {
+  const ytdlp = resolveYtDlp();
+  const rawTitle = typeof payload?.title === 'string' ? payload.title : '';
+  const rawArtist = typeof payload?.artist === 'string' ? payload.artist : '';
+  const cleanTitle = rawTitle
+    .replace(/[\(\[].*?(official|video|audio|lyrics|visualizer|feat\.|ft\.|slowed|reverb|nightcore).*?[\)\]]/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const primaryArtist = rawArtist.split(/[,&]|feat\.|ft\./i)[0].trim();
+  const searchQuery = [cleanTitle || rawTitle, primaryArtist].filter(Boolean).join(' ').trim();
+
+  const fmt = 'bv*[height<=480][vcodec^=avc1][ext=mp4]/bv*[height<=720][vcodec^=avc1][ext=mp4]/b[height<=720][ext=mp4]';
+  const candidates: string[] = [];
+  if (searchQuery.length >= 2) {
+    candidates.push(`ytsearch1:${searchQuery} official music video`);
+    candidates.push(`ytsearch1:${searchQuery} canvas visualizer`);
+  }
+  if (typeof payload?.videoId === 'string' && /^[A-Za-z0-9_-]{11}$/.test(payload.videoId)) {
+    candidates.push(`https://www.youtube.com/watch?v=${payload.videoId}`);
+  }
+
+  for (const target of candidates) {
+    try {
+      const { stdout } = await execFileAsync(
+        ytdlp.cmd,
+        [
+          ...ytdlp.prefixArgs,
+          '--no-playlist',
+          '--no-warnings',
+          '--socket-timeout',
+          '6',
+          '-f',
+          fmt,
+          '-g',
+          target,
+        ],
+        { timeout: 15000 },
+      );
+      const line = stdout.split(/\r?\n/).map(l => l.trim()).find(l => isValidStreamUrl(l));
+      if (line) {
+        const expiresAt = parseStreamExpiryMs(line) || Date.now() + 3 * 60 * 60 * 1000;
+        return { videoUrl: line, expiresAt } as any;
+      }
+    } catch {
+      // Try next candidate
+    }
+  }
+  return { videoUrl: null, fromCache: false };
+}
+
+ipcMain.handle('get-canvas-video', async (_event, payload: { videoId?: string; title?: string; artist?: string }) => {
+  const key = `${payload?.videoId || ''}|${payload?.title || ''}|${payload?.artist || ''}`;
+  const cached = canvasCache.get(key);
+  if (cached && Date.now() + 60_000 < cached.expiresAt && isValidStreamUrl(cached.url)) {
+    canvasCache.delete(key);
+    canvasCache.set(key, cached);
+    return { videoUrl: cached.url, fromCache: true };
+  }
+  const existing = canvasInflight.get(key);
+  if (existing) return existing;
+
+  const job = resolveCanvasVideoUrl(payload || {})
+    .then((res: any) => {
+      if (res?.videoUrl && isValidStreamUrl(res.videoUrl)) {
+        const exp = typeof res.expiresAt === 'number' ? res.expiresAt : Date.now() + 3 * 60 * 60 * 1000;
+        canvasCache.set(key, { url: res.videoUrl, expiresAt: exp });
+        if (canvasCache.size > 60) {
+          const oldest = canvasCache.keys().next().value;
+          if (oldest) canvasCache.delete(oldest);
+        }
+        return { videoUrl: res.videoUrl, fromCache: false };
+      }
+      return { videoUrl: null, fromCache: false };
+    })
+    .finally(() => {
+      if (canvasInflight.get(key) === job) canvasInflight.delete(key);
+    });
+  canvasInflight.set(key, job);
+  return job;
+});
+
 // Offline downloads: best-audio → mp3 into userData/downloads, keyed by
 // videoId so repeats are free. Progress streams via 'download-progress'.
 function downloadsDir(): string {
@@ -1498,23 +1583,23 @@ ipcMain.handle('file-exists', async (_event, filePath: string) => {
   }
 });
 
-// Playlist link import: flat-scrape a YouTube / YT Music playlist URL
-// into { title, tracks[] } (capped). No downloads — metadata only.
-ipcMain.handle('import-playlist-link', async (_event, url: string) => {
-  if (typeof url !== 'string' || !url) throw new Error('Playlist URL is required');
-  let listId = '';
-  try {
-    const u = new URL(url);
-    const host = u.hostname.replace(/^www\./, '');
-    const okHost = host === 'youtube.com' || host === 'music.youtube.com' || host === 'youtu.be' || host === 'youtube-nocookie.com';
-    if (!okHost) throw new Error('not a YouTube URL');
-    listId = u.searchParams.get('list') || '';
-    if (!listId) throw new Error('no playlist id in URL');
-    if (!/^[A-Za-z0-9_-]{10,64}$/.test(listId)) throw new Error('no playlist id in URL');
-  } catch (e: any) {
-    throw new Error(e?.message === 'not a YouTube URL' || e?.message === 'no playlist id in URL' ? e.message : 'Invalid playlist URL');
+function pickPlaylistThumb(list: any): string | null {
+  if (!Array.isArray(list) || list.length === 0) return null;
+  const withUrl = list.filter((t: any) => t && typeof t.url === 'string' && /^https?:\/\//i.test(t.url));
+  if (withUrl.length === 0) return null;
+  const sq500 = withUrl.find((t: any) => t.id === 't500x500' || t.url.includes('-t500x500.'));
+  if (sq500) return sq500.url;
+  const withW = withUrl.filter((t: any) => typeof t.width === 'number');
+  if (withW.length > 0) {
+    return withW.reduce((a: any, b: any) => (b.width > a.width ? b : a)).url;
   }
+  return withUrl[withUrl.length - 1].url;
+}
 
+const IMPORT_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+
+async function importYouTubePlaylist(listId: string) {
   const ytdlp = resolveYtDlp();
   const { stdout } = await execFileAsync(
     ytdlp.cmd,
@@ -1523,26 +1608,262 @@ ipcMain.handle('import-playlist-link', async (_event, url: string) => {
       '--flat-playlist',
       '--dump-single-json',
       '--no-warnings',
+      '--ignore-errors',
       '--no-playlist-reverse',
-      `https://www.youtube.com/playlist?list=${listId}`,
+      `https://music.youtube.com/playlist?list=${listId}`,
     ],
     { timeout: 90000, maxBuffer: 32 * 1024 * 1024 },
   );
   const data: any = JSON.parse(stdout);
   const entries: any[] = Array.isArray(data?.entries) ? data.entries : [];
-  const tracks = entries.slice(0, 200).map((e: any) => ({
-    id: typeof e?.id === 'string' ? e.id : '',
-    title: typeof e?.title === 'string' ? e.title : 'Unknown Title',
-    artist: typeof e?.uploader === 'string' && e.uploader ? e.uploader
-      : typeof e?.channel === 'string' && e.channel ? e.channel : 'Unknown Artist',
-    durationSeconds: typeof e?.duration === 'number' && e.duration > 0 ? Math.round(e.duration) : 194,
-    thumbnails: Array.isArray(e?.thumbnails) ? e.thumbnails : [],
-  })).filter((t: any) => t.id);
-  if (tracks.length === 0) throw new Error('No playable songs found in that playlist');
+  const playlistThumb =
+    pickPlaylistThumb(data?.thumbnails) ||
+    (typeof data?.thumbnail === 'string' && data.thumbnail ? data.thumbnail : null);
+
+  const tracks = entries.slice(0, 300).map((e: any, idx: number) => {
+    const rawId = typeof e?.id === 'string' ? e.id : '';
+    const rawTitle = typeof e?.title === 'string' ? e.title.trim() : '';
+    const avail = typeof e?.availability === 'string' ? e.availability : '';
+    const isDeletedTitle = /^\[(deleted|private|unavailable)\s+(video|song)\]$/i.test(rawTitle);
+    const isBlockedAvail = ['private', 'needs_auth', 'premium_only', 'subscriber_only', 'unavailable'].includes(avail);
+    const unavailable = !rawId || !/^[A-Za-z0-9_-]{11}$/.test(rawId) || isDeletedTitle || isBlockedAvail;
+    const artist =
+      typeof e?.uploader === 'string' && e.uploader
+        ? e.uploader
+        : typeof e?.channel === 'string' && e.channel
+          ? e.channel
+          : unavailable
+            ? 'Unavailable on YouTube'
+            : 'Unknown Artist';
+    return {
+      id: rawId || `unavail_yt_${idx}_${Date.now()}`,
+      title: rawTitle && !isDeletedTitle ? rawTitle : 'Song unavailable',
+      artist,
+      album: typeof data?.title === 'string' && data.title ? data.title : 'Playlist',
+      durationSeconds: typeof e?.duration === 'number' && e.duration > 0 ? Math.round(e.duration) : 0,
+      thumbnails: Array.isArray(e?.thumbnails) ? e.thumbnails : [],
+      artworkUrl: pickPlaylistThumb(e?.thumbnails),
+      unavailable,
+      unavailableReason: unavailable ? 'Song unavailable' : undefined,
+      provider: 'youtube_music',
+    };
+  });
+
+  if (tracks.length === 0) throw new Error('No songs found in that YouTube playlist');
   return {
+    source: 'youtube' as const,
     title: typeof data?.title === 'string' && data.title ? data.title : 'Imported Playlist',
+    thumbnailUrl: playlistThumb || tracks.find(t => !t.unavailable && t.artworkUrl)?.artworkUrl || null,
     tracks,
   };
+}
+
+async function importSpotifyPlaylist(rawUrl: string) {
+  let targetUrl = rawUrl;
+  const host0 = new URL(rawUrl).hostname.replace(/^www\./, '').toLowerCase();
+  if (host0 === 'spotify.link' || host0 === 'spoti.fi') {
+    const redir = await fetch(rawUrl, { headers: { 'User-Agent': IMPORT_UA }, redirect: 'follow' });
+    if (redir.url) targetUrl = redir.url;
+  }
+  const u = new URL(targetUrl);
+  const match = u.pathname.match(/\/(?:embed\/|intl-[a-z-]+\/)?playlist\/([A-Za-z0-9]{10,40})/i);
+  const playlistId = match?.[1];
+  if (!playlistId) throw new Error('Could not find Spotify playlist ID in link');
+
+  const embedRes = await fetch(`https://open.spotify.com/embed/playlist/${playlistId}`, {
+    headers: { 'User-Agent': IMPORT_UA },
+  });
+  if (!embedRes.ok) {
+    throw new Error(embedRes.status === 404 ? 'Spotify playlist is private or does not exist' : `Spotify returned HTTP ${embedRes.status}`);
+  }
+  const html = await embedRes.text();
+  const nextMatch = html.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
+  const nextData = nextMatch ? JSON.parse(nextMatch[1]) : null;
+  const entity = nextData?.props?.pageProps?.state?.data?.entity;
+  if (!entity || !Array.isArray(entity.trackList)) {
+    throw new Error('Could not read tracks from Spotify playlist (make sure it is public)');
+  }
+
+  let thumbnailUrl = pickPlaylistThumb(entity?.coverArt?.sources);
+  let title = typeof entity.name === 'string' && entity.name.trim() ? entity.name.trim() : '';
+  if (!thumbnailUrl || !title) {
+    try {
+      const oe = await fetch(`https://open.spotify.com/oembed?url=${encodeURIComponent(`https://open.spotify.com/playlist/${playlistId}`)}`);
+      if (oe.ok) {
+        const oj: any = await oe.json();
+        if (!title && typeof oj?.title === 'string') title = oj.title.trim();
+        if (!thumbnailUrl && typeof oj?.thumbnail_url === 'string') thumbnailUrl = oj.thumbnail_url;
+      }
+    } catch {}
+  }
+
+  const tracks = entity.trackList.slice(0, 300).map((item: any, idx: number) => {
+    const tTitle = typeof item?.title === 'string' && item.title.trim() ? item.title.trim() : 'Song unavailable';
+    const tArtist = typeof item?.subtitle === 'string' && item.subtitle.trim()
+      ? item.subtitle.replace(/\u00a0/g, ' ').trim()
+      : 'Unknown Artist';
+    const durSec = typeof item?.duration === 'number' && item.duration > 0 ? Math.round(item.duration / 1000) : 0;
+    const unavail = item?.isPlayable === false || tTitle === 'Song unavailable';
+    return {
+      id: typeof item?.uri === 'string' && item.uri ? item.uri : `spotify_${playlistId}_${idx}`,
+      title: tTitle,
+      artist: tArtist,
+      album: title || 'Spotify Playlist',
+      durationSeconds: durSec,
+      artworkUrl: thumbnailUrl,
+      unavailable: unavail,
+      unavailableReason: unavail ? 'Song unavailable' : undefined,
+      provider: 'spotify',
+    };
+  });
+
+  if (tracks.length === 0) throw new Error('No songs found in that Spotify playlist');
+  return {
+    source: 'spotify' as const,
+    title: title || 'Spotify Playlist',
+    thumbnailUrl: thumbnailUrl || null,
+    tracks,
+  };
+}
+
+function upgradeSoundCloudArt(url: unknown): string | null {
+  if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return null;
+  return url.replace(/-large\.(jpg|jpeg|png)/i, '-t500x500.$1');
+}
+
+async function importSoundCloudPlaylist(rawUrl: string) {
+  let targetUrl = rawUrl;
+  const host0 = new URL(rawUrl).hostname.replace(/^www\./, '').toLowerCase();
+  if (host0 === 'on.soundcloud.com') {
+    const redir = await fetch(rawUrl, { headers: { 'User-Agent': IMPORT_UA }, redirect: 'follow' });
+    if (redir.url) targetUrl = redir.url;
+  }
+
+  // Fast path: parse hydrated SoundCloud playlist state (~700ms) when all tracks carry metadata.
+  try {
+    const htmlRes = await fetch(targetUrl, { headers: { 'User-Agent': IMPORT_UA }, redirect: 'follow' });
+    if (htmlRes.ok) {
+      const html = await htmlRes.text();
+      const m = html.match(/window\.__sc_hydration\s*=\s*(\[.*?\]);<\/script>/s);
+      if (m) {
+        const arr: any[] = JSON.parse(m[1]);
+        const plData = arr.find(x => x?.hydratable === 'playlist' || x?.hydratable === 'systemPlaylist')?.data;
+        const rawTracks: any[] = Array.isArray(plData?.tracks) ? plData.tracks : [];
+        const allHydrated = rawTracks.length > 0 && rawTracks.every(t => t && typeof t.title === 'string' && t.title.trim());
+        if (plData && allHydrated) {
+          const cover =
+            upgradeSoundCloudArt(plData.artwork_url) ||
+            upgradeSoundCloudArt(rawTracks.find(t => t?.artwork_url)?.artwork_url) ||
+            upgradeSoundCloudArt(plData.user?.avatar_url);
+          const plTitle = typeof plData.title === 'string' && plData.title.trim() ? plData.title.trim() : 'SoundCloud Playlist';
+          const tracks = rawTracks.slice(0, 300).map((t: any, idx: number) => {
+            const blocked =
+              t?.policy === 'BLOCK' ||
+              t?.policy === 'SNIP' ||
+              t?.streamable === false ||
+              !t?.title;
+            return {
+              id: t?.id ? `sc_${t.id}` : `unavail_sc_${idx}_${Date.now()}`,
+              title: typeof t?.title === 'string' && t.title.trim() ? t.title.trim() : 'Song unavailable',
+              artist: typeof t?.user?.username === 'string' && t.user.username ? t.user.username : 'SoundCloud',
+              album: plTitle,
+              durationSeconds: typeof t?.duration === 'number' && t.duration > 0 ? Math.round(t.duration / 1000) : 0,
+              artworkUrl: upgradeSoundCloudArt(t?.artwork_url) || cover,
+              unavailable: blocked,
+              unavailableReason: blocked ? 'Song unavailable' : undefined,
+              provider: 'soundcloud',
+            };
+          });
+          return {
+            source: 'soundcloud' as const,
+            title: plTitle,
+            thumbnailUrl: cover,
+            tracks,
+          };
+        }
+      }
+    }
+  } catch {
+    // Fall back to yt-dlp for stubbed large sets or non-standard SoundCloud pages
+  }
+
+  const ytdlp = resolveYtDlp();
+  const { stdout } = await execFileAsync(
+    ytdlp.cmd,
+    [
+      ...ytdlp.prefixArgs,
+      '--dump-single-json',
+      '--no-warnings',
+      '--ignore-errors',
+      targetUrl,
+    ],
+    { timeout: 120000, maxBuffer: 32 * 1024 * 1024 },
+  );
+  const data: any = JSON.parse(stdout);
+  const entries: any[] = Array.isArray(data?.entries) ? data.entries : [];
+  const plTitle = typeof data?.title === 'string' && data.title.trim() ? data.title.trim() : 'SoundCloud Playlist';
+  const cover =
+    pickPlaylistThumb(data?.thumbnails) ||
+    upgradeSoundCloudArt(data?.thumbnail) ||
+    null;
+
+  const tracks = entries.slice(0, 300).map((e: any, idx: number) => {
+    const blocked = !e || !e.title || e.availability === 'needs_auth' || e.availability === 'subscriber_only';
+    return {
+      id: e?.id ? `sc_${e.id}` : `unavail_sc_${idx}_${Date.now()}`,
+      title: typeof e?.title === 'string' && e.title.trim() ? e.title.trim() : 'Song unavailable',
+      artist: typeof e?.uploader === 'string' && e.uploader ? e.uploader : 'SoundCloud',
+      album: plTitle,
+      durationSeconds: typeof e?.duration === 'number' && e.duration > 0 ? Math.round(e.duration) : 0,
+      artworkUrl: pickPlaylistThumb(e?.thumbnails) || upgradeSoundCloudArt(e?.thumbnail) || cover,
+      unavailable: blocked,
+      unavailableReason: blocked ? 'Song unavailable' : undefined,
+      provider: 'soundcloud',
+    };
+  });
+  if (tracks.length === 0) throw new Error('No songs found in that SoundCloud playlist');
+  return {
+    source: 'soundcloud' as const,
+    title: plTitle,
+    thumbnailUrl: cover || tracks.find(t => t.artworkUrl)?.artworkUrl || null,
+    tracks,
+  };
+}
+
+// Multi-platform playlist link import: YouTube / YouTube Music, Spotify, and SoundCloud.
+ipcMain.handle('import-playlist-link', async (_event, url: string) => {
+  if (typeof url !== 'string' || !url.trim()) throw new Error('Playlist URL is required');
+  let parsed: URL;
+  try {
+    parsed = new URL(url.trim());
+  } catch {
+    throw new Error('Invalid playlist URL');
+  }
+  const host = parsed.hostname.replace(/^www\./, '').toLowerCase();
+
+  if (
+    host === 'youtube.com' ||
+    host === 'music.youtube.com' ||
+    host === 'm.youtube.com' ||
+    host === 'youtu.be' ||
+    host === 'youtube-nocookie.com'
+  ) {
+    const listId = parsed.searchParams.get('list') || '';
+    if (!listId || !/^[A-Za-z0-9_-]{10,64}$/.test(listId)) {
+      throw new Error('No playlist ID found in that YouTube URL');
+    }
+    return importYouTubePlaylist(listId);
+  }
+
+  if (host === 'open.spotify.com' || host === 'spotify.link' || host === 'spoti.fi') {
+    return importSpotifyPlaylist(parsed.toString());
+  }
+
+  if (host === 'soundcloud.com' || host === 'm.soundcloud.com' || host === 'on.soundcloud.com') {
+    return importSoundCloudPlaylist(parsed.toString());
+  }
+
+  throw new Error('Unsupported link — paste a Spotify, YouTube Music, or SoundCloud playlist URL');
 });
 
 // Local Library Storage IPC

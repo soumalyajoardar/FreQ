@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowLeft, Play, Shuffle, Heart, Trash2, Music, ChevronUp, ChevronDown, ListPlus, Camera, X } from 'lucide-react';
+import { ArrowLeft, Play, Shuffle, Heart, Trash2, Music, ChevronUp, ChevronDown, ListPlus, Camera, X, Ban, Pencil } from 'lucide-react';
 import { MediaTrack } from '../types';
 import { playbackManager } from '../services/playbackManager';
 import { formatTime } from '../components/PlayerBar';
@@ -24,6 +24,7 @@ interface PlaylistDetailViewProps {
   hasCustomCover?: boolean;
   /** Persist a compressed data URL, or null to clear the custom cover. */
   onChangeCover?: (dataUrl: string | null) => void;
+  onRename?: () => void;
 }
 
 /** Downscale an image file to a square JPEG data URL small enough for localStorage. */
@@ -62,7 +63,10 @@ export const PlaylistDetailView: React.FC<PlaylistDetailViewProps> = ({
   onTrackContextMenu,
   hasCustomCover = false,
   onChangeCover,
+  onRename,
 }) => {
+  const playableTracks = tracks.filter(t => !t.unavailable);
+  const unavailableCount = tracks.length - playableTracks.length;
   const totalSeconds = tracks.reduce((acc, t) => acc + (t.durationSeconds || 0), 0);
   const totalDurationStr = formatTime(totalSeconds);
   const empty = tracks.length === 0;
@@ -145,26 +149,39 @@ export const PlaylistDetailView: React.FC<PlaylistDetailViewProps> = ({
             </p>
           )}
           <div className="fq-detail-meta">
-            {tracks.length} {tracks.length === 1 ? 'track' : 'tracks'} · {totalDurationStr} total
+            {tracks.length} {tracks.length === 1 ? 'track' : 'tracks'}
+            {unavailableCount > 0 ? ` · ${unavailableCount} unavailable` : ''}
+            {' · '}
+            {totalDurationStr} total
           </div>
 
           <div className="fq-detail-actions">
             <button
               className="fq-btn fq-btn-primary"
-              onClick={() => tracks.length > 0 && onPlayTrack(tracks[0], tracks)}
-              disabled={empty}
+              onClick={() => playableTracks.length > 0 && onPlayTrack(playableTracks[0], playableTracks)}
+              disabled={playableTracks.length === 0}
             >
               <Play size={13} fill="currentColor" />
               {isLikedView ? 'Play liked' : 'Play all'}
             </button>
             <button
               className="fq-btn"
-              onClick={() => tracks.length > 0 && onShufflePlay(tracks)}
-              disabled={empty}
+              onClick={() => playableTracks.length > 0 && onShufflePlay(playableTracks)}
+              disabled={playableTracks.length === 0}
             >
               <Shuffle size={13} />
               Shuffle
             </button>
+            {onRename && !isLikedView && (
+              <button
+                className="fq-btn"
+                onClick={onRename}
+                title="Rename playlist"
+              >
+                <Pencil size={13} />
+                Rename
+              </button>
+            )}
             {hasCustomCover && onChangeCover && (
               <button
                 className="fq-btn fq-btn-ghost"
@@ -195,30 +212,65 @@ export const PlaylistDetailView: React.FC<PlaylistDetailViewProps> = ({
             key={`${track.id}-${idx}`}
             className="fq-trow"
             onContextMenu={e => onTrackContextMenu?.(e, track)}
-            onMouseEnter={() => playbackManager.scheduleHoverPrefetch(track)}
-            onMouseLeave={() => playbackManager.cancelHoverPrefetch(track.id)}
+            onMouseEnter={() => { if (!track.unavailable) playbackManager.scheduleHoverPrefetch(track); }}
+            onMouseLeave={() => { if (!track.unavailable) playbackManager.cancelHoverPrefetch(track.id); }}
+            style={track.unavailable ? { opacity: 0.56 } : undefined}
           >
             <span className="fq-tnum">{String(idx + 1).padStart(2, '0')}</span>
 
             <div
               className="fq-tmain"
-              onClick={() => onPlayTrack(track, tracks)}
-              style={{ cursor: 'pointer' }}
+              onClick={() => onPlayTrack(track, playableTracks.length > 0 ? playableTracks : tracks)}
+              style={{ cursor: track.unavailable ? 'not-allowed' : 'pointer' }}
             >
               <SquareArt
                 src={track.artworkUrl}
                 videoId={track.id}
                 alt={track.title}
-                style={{ width: '38px', height: '38px', borderRadius: '8px', objectFit: 'cover', flexShrink: 0 }}
+                style={{
+                  width: '38px',
+                  height: '38px',
+                  borderRadius: '8px',
+                  objectFit: 'cover',
+                  flexShrink: 0,
+                  filter: track.unavailable ? 'grayscale(0.9) brightness(0.65)' : undefined,
+                }}
               />
               <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-                <span className="fq-ttitle">{track.title}</span>
-                <span className="fq-tsub">{track.artist}</span>
+                <span className="fq-ttitle" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {track.title}
+                  </span>
+                  {track.unavailable && (
+                    <span
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '4px',
+                        padding: '1px 7px',
+                        borderRadius: '999px',
+                        fontSize: '10px',
+                        fontWeight: 600,
+                        letterSpacing: '0.01em',
+                        color: '#fca5a5',
+                        backgroundColor: 'rgba(239, 68, 68, 0.16)',
+                        border: '1px solid rgba(239, 68, 68, 0.34)',
+                        flexShrink: 0,
+                      }}
+                    >
+                      <Ban size={10} />
+                      Song unavailable
+                    </span>
+                  )}
+                </span>
+                <span className="fq-tsub">
+                  {track.unavailable ? `${track.artist} · ${track.unavailableReason || 'Song unavailable'}` : track.artist}
+                </span>
               </div>
             </div>
 
             <span className="fq-talbum" title={track.album}>{track.album}</span>
-            <span className="fq-tdur">{formatTime(track.durationSeconds)}</span>
+            <span className="fq-tdur">{track.durationSeconds > 0 ? formatTime(track.durationSeconds) : '--:--'}</span>
 
             <div className="fq-tact">
               {onMoveTrack && (
@@ -243,7 +295,7 @@ export const PlaylistDetailView: React.FC<PlaylistDetailViewProps> = ({
                   </button>
                 </>
               )}
-              {onPlayNext && (
+              {onPlayNext && !track.unavailable && (
                 <button
                   onClick={() => onPlayNext(track)}
                   title="Play next"

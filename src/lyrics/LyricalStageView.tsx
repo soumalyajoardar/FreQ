@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import { ChevronDown, Pause, Play, SkipBack, SkipForward, X } from 'lucide-react';
 import { MediaTrack, TrackLyrics } from '../types';
 import { audioEngine } from '../services/audioEngine';
+import { playbackPosition, usePlaybackPosition } from '../services/playbackPosition';
 import { getLyricsOffsetMs, setLyricsOffsetMs } from '../services/lyrics';
 import { formatTime } from '../components/PlayerBar';
 import { FlatScrubber } from '../components/FlatScrubber';
@@ -121,7 +122,6 @@ interface LyricalStageViewProps {
   lyrics: TrackLyrics | null;
   isLyricsLoading: boolean;
   isPlaying: boolean;
-  position: number;
   duration: number;
   onPlayPause: () => void;
   onPrev: () => void;
@@ -130,6 +130,21 @@ interface LyricalStageViewProps {
   onCloseLyrics: () => void;
   onCollapsePlayer: () => void;
 }
+
+const StageScrubber: React.FC<{ duration: number; onSeek: (seconds: number) => void }> = ({ duration, onSeek }) => {
+  const position = usePlaybackPosition();
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, minWidth: 180 }}>
+      <span style={{ fontSize: 11, color: 'rgba(235,235,245,0.65)', fontVariantNumeric: 'tabular-nums' }}>
+        {formatTime(position)}
+      </span>
+      <FlatScrubber value={position} max={duration} height={4} ariaLabel="Seek" onSeek={onSeek} />
+      <span style={{ fontSize: 11, color: 'rgba(235,235,245,0.65)', fontVariantNumeric: 'tabular-nums' }}>
+        {formatTime(duration)}
+      </span>
+    </div>
+  );
+};
 
 /**
  * Full-screen kinetic lyrics stage modeled directly on LyricalStudio (MIT).
@@ -140,7 +155,6 @@ export const LyricalStageView: React.FC<LyricalStageViewProps> = ({
   lyrics,
   isLyricsLoading,
   isPlaying,
-  position,
   duration,
   onPlayPause,
   onPrev,
@@ -185,8 +199,6 @@ export const LyricalStageView: React.FC<LyricalStageViewProps> = ({
   const [idleUi, setIdleUi] = useState(false);
 
   const posRef = useRef(pos);
-  const positionRef = useRef(position);
-  positionRef.current = position;
   const clockRef = useRef<{ trackId: string; lastRaw: number; smooth: number }>({
     trackId: '',
     lastRaw: 0,
@@ -224,12 +236,12 @@ export const LyricalStageView: React.FC<LyricalStageViewProps> = ({
     [rawLines, romanize]
   );
 
-  // 60fps word-by-word sync loop with monotonic anti-jitter guard (snaps on seek, ignores tiny backward buffer noise).
+  // 60fps word-by-word sync loop while actively playing & visible; idle otherwise.
   useEffect(() => {
     let raf = 0;
-    const tick = () => {
+    const syncOnce = () => {
       const engineTrack = audioEngine.getCurrentTrack();
-      const rawTime = engineTrack?.id === track.id ? audioEngine.getCurrentTime() : positionRef.current;
+      const rawTime = engineTrack?.id === track.id ? audioEngine.getCurrentTime() : playbackPosition.get();
       const clk = clockRef.current;
       if (clk.trackId !== track.id || Math.abs(rawTime - clk.lastRaw) > 0.35) {
         clk.trackId = track.id;
@@ -260,11 +272,38 @@ export const LyricalStageView: React.FC<LyricalStageViewProps> = ({
         posRef.current = next;
         setPos(next);
       }
+    };
+
+    const tick = () => {
+      raf = 0;
+      if (!isPlaying || document.hidden) return;
+      syncOnce();
       raf = requestAnimationFrame(tick);
     };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [lines, offsetSec, track.id]);
+
+    syncOnce();
+    if (isPlaying && !document.hidden) {
+      raf = requestAnimationFrame(tick);
+    }
+
+    const onVisibility = () => {
+      if (!document.hidden && isPlaying && !raf) {
+        syncOnce();
+        raf = requestAnimationFrame(tick);
+      } else if (document.hidden && raf) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    const offPos = !isPlaying ? playbackPosition.subscribe(syncOnce) : undefined;
+
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      document.removeEventListener('visibilitychange', onVisibility);
+      offPos?.();
+    };
+  }, [lines, offsetSec, track.id, isPlaying]);
 
   // Trigger WebGL glass ripples on every word
   useEffect(() => {
@@ -592,15 +631,7 @@ export const LyricalStageView: React.FC<LyricalStageViewProps> = ({
           </div>
 
           {/* Scrubber */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, minWidth: 180 }}>
-            <span style={{ fontSize: 11, color: 'rgba(235,235,245,0.65)', fontVariantNumeric: 'tabular-nums' }}>
-              {formatTime(position)}
-            </span>
-            <FlatScrubber value={position} max={duration} height={4} ariaLabel="Seek" onSeek={onSeek} />
-            <span style={{ fontSize: 11, color: 'rgba(235,235,245,0.65)', fontVariantNumeric: 'tabular-nums' }}>
-              {formatTime(duration)}
-            </span>
-          </div>
+          <StageScrubber duration={duration} onSeek={onSeek} />
 
           {/* Template Picker */}
           <select
