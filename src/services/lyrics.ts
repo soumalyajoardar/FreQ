@@ -10,6 +10,13 @@ const WORD_TAG_GLOBAL = /<(\d+):(\d+(?:\.\d+)?)>/g;
 const OFFSET_STORAGE_KEY = 'freq_lyrics_offsets_v1';
 
 const lyricsCache = new Map<string, TrackLyrics | null>();
+const lyricsInFlight = new Map<string, Promise<TrackLyrics | null>>();
+
+async function fetchWithTimeout(url: string, options: RequestInit = {}, timeoutMs = 4500): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  return fetch(url, { ...options, signal: controller.signal }).finally(() => clearTimeout(timer));
+}
 
 function toMs(minStr: string, secStr: string): number {
   const m = parseInt(minStr, 10);
@@ -459,51 +466,67 @@ export async function fetchLyrics(
   const roundedDur = durationSeconds && durationSeconds > 0 ? Math.round(durationSeconds) : undefined;
   const cacheKey = `${trackId}:${roundedDur ? Math.round(roundedDur / 2) : 0}`;
   if (lyricsCache.has(cacheKey)) {
-    return lyricsCache.get(cacheKey) || null;
+    const cached = lyricsCache.get(cacheKey) || null;
+    if (cached) onFastLyrics?.(cached);
+    return cached;
+  }
+
+  const running = lyricsInFlight.get(cacheKey);
+  if (running) {
+    const res = await running;
+    if (res) onFastLyrics?.(res);
+    return res;
   }
 
   const cleanTitle = cleanTitleForLyrics(title);
   const cleanArtist = artist.trim();
   const primaryArtist = extractFirstArtist(cleanArtist) || cleanArtist;
 
-  let lrcmuxSettled = false;
+  const job = (async (): Promise<TrackLyrics | null> => {
+    let lrcmuxSettled = false;
 
-  // Query LRCLIB (/get with exact duration first, then search) and lrcmux (2.2s cap) in parallel.
-  const lrcLibPromise = (async () => {
-    const exact = await getLrcLib(cleanTitle, primaryArtist, album, roundedDur);
-    if (exact && (exact.synced.length > 0 || exact.instrumental)) {
-      if (!lrcmuxSettled) onFastLyrics?.(exact);
-      return exact;
+    // Query LRCLIB (/get with exact duration first, then search) and lrcmux (2.2s cap) in parallel.
+    const lrcLibPromise = (async () => {
+      const exact = await getLrcLib(cleanTitle, primaryArtist, album, roundedDur);
+      if (exact && (exact.synced.length > 0 || exact.instrumental)) {
+        if (!lrcmuxSettled) onFastLyrics?.(exact);
+        return exact;
+      }
+
+      let res = await searchLrcLib(cleanTitle, primaryArtist, undefined, roundedDur);
+      if (!res && primaryArtist.toLowerCase() !== cleanArtist.toLowerCase()) {
+        res = await searchLrcLib(cleanTitle, cleanArtist, undefined, roundedDur);
+      }
+      const chosenFast = res ?? exact;
+      if (chosenFast && !lrcmuxSettled) onFastLyrics?.(chosenFast);
+      return chosenFast;
+    })();
+
+    const lrcmuxPromise = fetchLrcmuxWordSynced(cleanTitle, primaryArtist, album, roundedDur).finally(() => {
+      lrcmuxSettled = true;
+    });
+
+    const [lrclibResult, lrcmuxResult] = await Promise.all([lrcLibPromise, lrcmuxPromise]);
+
+    let chosen: TrackLyrics | null = null;
+    if (
+      lrcmuxResult &&
+      (!lrclibResult?.synced.length || timingAgrees(lrcmuxResult.synced, lrclibResult.synced))
+    ) {
+      chosen = lrcmuxResult;
+    } else if (lrclibResult) {
+      chosen = lrclibResult;
     }
 
-    let res = await searchLrcLib(cleanTitle, primaryArtist, undefined, roundedDur);
-    if (!res && primaryArtist.toLowerCase() !== cleanArtist.toLowerCase()) {
-      res = await searchLrcLib(cleanTitle, cleanArtist, undefined, roundedDur);
-    }
-    const chosenFast = res ?? exact;
-    if (chosenFast && !lrcmuxSettled) onFastLyrics?.(chosenFast);
-    return chosenFast;
-  })();
-
-  const lrcmuxPromise = fetchLrcmuxWordSynced(cleanTitle, primaryArtist, album, roundedDur).finally(() => {
-    lrcmuxSettled = true;
+    // Keep original script intact; UI's En toggle handles Romanization cleanly per line.
+    lyricsCache.set(cacheKey, chosen);
+    return chosen;
+  })().finally(() => {
+    if (lyricsInFlight.get(cacheKey) === job) lyricsInFlight.delete(cacheKey);
   });
 
-  const [lrclibResult, lrcmuxResult] = await Promise.all([lrcLibPromise, lrcmuxPromise]);
-
-  let chosen: TrackLyrics | null = null;
-  if (
-    lrcmuxResult &&
-    (!lrclibResult?.synced.length || timingAgrees(lrcmuxResult.synced, lrclibResult.synced))
-  ) {
-    chosen = lrcmuxResult;
-  } else if (lrclibResult) {
-    chosen = lrclibResult;
-  }
-
-  // Keep original script intact; UI's En toggle handles Romanization cleanly per line.
-  lyricsCache.set(cacheKey, chosen);
-  return chosen;
+  lyricsInFlight.set(cacheKey, job);
+  return job;
 }
 
 export function getLyricsOffsetMs(trackId: string): number {
@@ -560,9 +583,9 @@ async function searchLrcLib(
   durationSeconds?: number
 ): Promise<TrackLyrics | null> {
   try {
-    const res = await fetch(`${LRCLIB_SEARCH}?${buildParams(title, artist, album).toString()}`, {
+    const res = await fetchWithTimeout(`${LRCLIB_SEARCH}?${buildParams(title, artist, album).toString()}`, {
       headers: { 'User-Agent': USER_AGENT },
-    });
+    }, 4500);
     if (!res.ok) return null;
     const data = await res.json();
     if (!Array.isArray(data) || data.length === 0) return null;
@@ -580,9 +603,9 @@ async function getLrcLib(
   durationSeconds?: number
 ): Promise<TrackLyrics | null> {
   try {
-    const res = await fetch(`${LRCLIB_GET}?${buildParams(title, artist, album, durationSeconds).toString()}`, {
+    const res = await fetchWithTimeout(`${LRCLIB_GET}?${buildParams(title, artist, album, durationSeconds).toString()}`, {
       headers: { 'User-Agent': USER_AGENT },
-    });
+    }, 4500);
     if (res.status === 404 || !res.ok) return null;
     const data = await res.json();
     return toTrackLyrics(data, durationSeconds);

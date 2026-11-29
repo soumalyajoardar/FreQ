@@ -29,6 +29,7 @@ import { SafeArtwork } from './SafeArtwork';
 import freqIcon from '../assets/freq-icon.png';
 import { useExitTransition } from './useExitTransition';
 import { LyricalStageView } from '../lyrics/LyricalStageView';
+import { CanvasBackdrop, useTrackCanvas } from './CanvasBackdrop';
 
 interface NowPlayingModalProps {
   isOpen: boolean;
@@ -119,72 +120,29 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
   const [showLyrics, setShowLyrics] = useState(false);
   const [showQueue, setShowQueue] = useState(false);
   const [showSleep, setShowSleep] = useState(false);
-  const [canvasOn, setCanvasOn] = useState(false);
-  const [canvasUrl, setCanvasUrl] = useState<string | null>(null);
-  const [canvasLoading, setCanvasLoading] = useState(false);
-  const [canvasFailed, setCanvasFailed] = useState(false);
-  const [canvasReady, setCanvasReady] = useState(false);
-  const canvasVideoRef = useRef<HTMLVideoElement>(null);
-  const canvasLoopRef = useRef<{ start: number; end: number }>({ start: 0, end: 10 });
+  const {
+    canvasOn,
+    toggleCanvas,
+    canvasUrl,
+    canvasLoading,
+    canvasFailed,
+    canvasReady,
+    setCanvasReady,
+    setCanvasFailed,
+    setCanvasUrl,
+    lowPower,
+  } = useTrackCanvas(isOpen && !showLyrics, currentTrack);
   const [lyrics, setLyrics] = useState<TrackLyrics | null>(null);
   const [isLyricsLoading, setIsLyricsLoading] = useState(false);
-
-  // Fetch / clear looping video canvas in background when enabled via clicking thumbnail.
-  useEffect(() => {
-    if (!isOpen || showLyrics || !canvasOn || !currentTrack) {
-      return;
-    }
-    let alive = true;
-    setCanvasLoading(true);
-    setCanvasFailed(false);
-    setCanvasReady(false);
-    setCanvasUrl(null);
-    window.electronAPI?.getCanvasVideo?.({
-      videoId: currentTrack.id,
-      title: currentTrack.title,
-      artist: currentTrack.artist,
-    }).then(res => {
-      if (!alive) return;
-      if (res?.videoUrl) {
-        setCanvasUrl(res.videoUrl);
-        setCanvasFailed(false);
-      } else {
-        setCanvasUrl(null);
-        setCanvasFailed(true);
-      }
-      setCanvasLoading(false);
-    }).catch(() => {
-      if (!alive) return;
-      setCanvasUrl(null);
-      setCanvasFailed(true);
-      setCanvasLoading(false);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [isOpen, showLyrics, canvasOn, currentTrack?.id]);
-
-  // Keep canvas video synchronized with playback & window visibility (0 idle decode CPU).
-  useEffect(() => {
-    const vid = canvasVideoRef.current;
-    if (!vid || !canvasOn || !canvasUrl || showLyrics || !isOpen) return;
-    const sync = () => {
-      if (isPlaying && !document.hidden) {
-        vid.play().catch(() => {});
-      } else {
-        vid.pause();
-      }
-    };
-    sync();
-    document.addEventListener('visibilitychange', sync);
-    return () => document.removeEventListener('visibilitychange', sync);
-  }, [isPlaying, canvasOn, canvasUrl, showLyrics, isOpen]);
   const lyricsLookupRef = useRef<{ trackId: string; dur: number }>({ trackId: '', dur: 0 });
+  const lyricsReqIdRef = useRef(0);
 
   // Fetch lyrics on track change, and re-match if real audio duration arrives (>6s off initial metadata).
   useEffect(() => {
     if (!currentTrack) {
+      lyricsReqIdRef.current += 1;
       setLyrics(null);
+      setIsLyricsLoading(false);
       lyricsLookupRef.current = { trackId: '', dur: 0 };
       return;
     }
@@ -195,8 +153,17 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
     if (!trackChanged && !durationShifted) return;
 
     lyricsLookupRef.current = { trackId: currentTrack.id, dur: targetDur };
-    let isMounted = true;
-    if (trackChanged) setIsLyricsLoading(true);
+    const reqId = ++lyricsReqIdRef.current;
+    if (trackChanged) {
+      setLyrics(null);
+      setIsLyricsLoading(true);
+    }
+
+    // Hard fail-safe guard so UI can never stay stuck on "Finding lyrics…" if network hangs.
+    const safetyTimer = window.setTimeout(() => {
+      if (lyricsReqIdRef.current === reqId) setIsLyricsLoading(false);
+    }, 8000);
+
     fetchLyrics(
       currentTrack.id,
       currentTrack.title,
@@ -204,21 +171,24 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
       currentTrack.album,
       targetDur || undefined,
       fast => {
-        if (isMounted) {
+        if (lyricsReqIdRef.current === reqId) {
           setLyrics(fast);
           setIsLyricsLoading(false);
         }
       }
     ).then(res => {
-      if (isMounted) {
-        setLyrics(res);
+      if (lyricsReqIdRef.current === reqId) {
+        if (res || trackChanged) setLyrics(res);
         setIsLyricsLoading(false);
       }
     }).catch(() => {
-      if (isMounted) setIsLyricsLoading(false);
+      if (lyricsReqIdRef.current === reqId) setIsLyricsLoading(false);
+    }).finally(() => {
+      window.clearTimeout(safetyTimer);
     });
+
     return () => {
-      isMounted = false;
+      window.clearTimeout(safetyTimer);
     };
   }, [currentTrack?.id, duration]);
 
@@ -324,63 +294,21 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
         />
       )}
 
-      {/* Looping 10-second middle segment Video Canvas */}
-      {canvasOn && canvasUrl && (
-        <video
-          ref={canvasVideoRef}
-          key={canvasUrl}
-          src={canvasUrl}
-          autoPlay
-          loop
-          muted
-          playsInline
-          onLoadedMetadata={e => {
-            const vid = e.currentTarget;
-            const dur = vid.duration;
-            if (Number.isFinite(dur) && dur > 10.5) {
-              const start = Math.max(0, Math.min(dur - 10.5, dur * 0.42));
-              canvasLoopRef.current = { start, end: start + 10 };
-              if (Math.abs(vid.currentTime - start) > 0.3) {
-                vid.currentTime = start;
-              } else {
-                setCanvasReady(true);
-              }
-            } else {
-              canvasLoopRef.current = { start: 0, end: Number.isFinite(dur) ? dur : 10 };
-              setCanvasReady(true);
-            }
-          }}
-          onSeeked={() => setCanvasReady(true)}
-          onTimeUpdate={e => {
-            const vid = e.currentTarget;
-            const { start, end } = canvasLoopRef.current;
-            if (Number.isFinite(vid.duration) && vid.duration > 10.5 && vid.currentTime >= end) {
-              vid.currentTime = start;
-              if (isPlaying && !document.hidden && vid.paused) {
-                vid.play().catch(() => {});
-              }
-            }
-          }}
-          onError={() => {
-            setCanvasUrl(null);
-            setCanvasReady(false);
-            setCanvasFailed(true);
-          }}
-          style={{
-            position: 'absolute',
-            inset: 0,
-            width: '100%',
-            height: '100%',
-            objectFit: 'cover',
-            filter: 'brightness(0.62) saturate(1.18)',
-            transform: 'scale(1.04)',
-            opacity: canvasReady ? 1 : 0,
-            transition: 'opacity 0.45s ease',
-            zIndex: 2,
-            pointerEvents: 'none',
-          }}
-        />
-      )}
+      {/* Deterministic 10-second Video Canvas */}
+      <CanvasBackdrop
+        url={canvasUrl}
+        active={canvasOn && !showLyrics}
+        isPlaying={isPlaying}
+        lowPower={lowPower}
+        ready={canvasReady}
+        zIndex={2}
+        onReady={() => setCanvasReady(true)}
+        onError={() => {
+          setCanvasUrl(null);
+          setCanvasReady(false);
+          setCanvasFailed(true);
+        }}
+      />
 
       {/* Fine grain + vignette */}
       <div
@@ -510,7 +438,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
             <div
               key={currentTrack.id + (showLyrics ? '-lyrics' : '')}
               className={showLyrics ? 'np-lyrics' : undefined}
-              onClick={showLyrics ? undefined : () => setCanvasOn(v => !v)}
+              onClick={showLyrics ? undefined : toggleCanvas}
               title={showLyrics ? undefined : (canvasOn ? 'Hide video canvas (click thumbnail)' : 'Show video canvas in background (click thumbnail)')}
               style={showLyrics ? {
                 width: 'clamp(260px, 42vh, 400px)',

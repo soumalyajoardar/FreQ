@@ -688,8 +688,22 @@ function createWindow() {
     if (mainWindow?.isMaximized() || mainWindow?.isFullScreen()) applyPin();
   });
 
+  const applyWindowPowerMode = (lowPower: boolean) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    try {
+      mainWindow.webContents.setBackgroundThrottling(lowPower);
+    } catch {}
+    if (lowPower) {
+      try { canvasCache.clear(); } catch {}
+    }
+    try {
+      mainWindow.webContents.send('desktop-power-mode', lowPower);
+    } catch {}
+  };
+
   // Track window bounds on minimize/restore for frameless custom chrome
   mainWindow.on('minimize', () => {
+    applyWindowPowerMode(true);
     const bounds = mainWindow?.getBounds();
     if (bounds) mainWindow?.webContents.send('window-minimized', { bounds });
     // Minimize-to-tray: let the minimize animation finish, then hide the
@@ -702,9 +716,18 @@ function createWindow() {
       }, 80);
     }
   });
+  mainWindow.on('hide', () => {
+    applyWindowPowerMode(true);
+  });
   mainWindow.on('restore', () => {
+    applyWindowPowerMode(false);
     applyPin();
     mainWindow.webContents.send('window-restored');
+  });
+  mainWindow.on('show', () => {
+    if (mainWindow && !mainWindow.isMinimized()) {
+      applyWindowPowerMode(false);
+    }
   });
 
   // External links open in the default OS browser; never spawn an in-app window.
@@ -1426,23 +1449,15 @@ async function resolveCanvasVideoUrl(payload: { videoId?: string; title?: string
   const rawTitle = typeof payload?.title === 'string' ? payload.title : '';
   const rawArtist = typeof payload?.artist === 'string' ? payload.artist : '';
   const cleanTitle = rawTitle
-    .replace(/[\(\[].*?(official|video|audio|lyrics|visualizer|feat\.|ft\.|slowed|reverb|nightcore).*?[\)\]]/gi, ' ')
+    .replace(/[\(\[].*?(official|video|audio|lyrics|visualizer|feat\.|ft\.|slowed|reverb|nightcore|remix|lofi).*?[\)\]]/gi, ' ')
     .replace(/\s+/g, ' ')
     .trim();
   const primaryArtist = rawArtist.split(/[,&]|feat\.|ft\./i)[0].trim();
   const searchQuery = [cleanTitle || rawTitle, primaryArtist].filter(Boolean).join(' ').trim();
-
   const fmt = 'bv*[height<=480][vcodec^=avc1][ext=mp4]/bv*[height<=720][vcodec^=avc1][ext=mp4]/b[height<=720][ext=mp4]';
-  const candidates: string[] = [];
-  if (searchQuery.length >= 2) {
-    candidates.push(`ytsearch1:${searchQuery} official music video`);
-    candidates.push(`ytsearch1:${searchQuery} canvas visualizer`);
-  }
-  if (typeof payload?.videoId === 'string' && /^[A-Za-z0-9_-]{11}$/.test(payload.videoId)) {
-    candidates.push(`https://www.youtube.com/watch?v=${payload.videoId}`);
-  }
+  const hasYtId = typeof payload?.videoId === 'string' && /^[A-Za-z0-9_-]{11}$/.test(payload.videoId);
 
-  for (const target of candidates) {
+  const extractDirectVideoUrl = async (target: string): Promise<{ url: string; info?: any } | null> => {
     try {
       const { stdout } = await execFileAsync(
         ytdlp.cmd,
@@ -1454,19 +1469,105 @@ async function resolveCanvasVideoUrl(payload: { videoId?: string; title?: string
           '6',
           '-f',
           fmt,
-          '-g',
+          '--dump-single-json',
           target,
         ],
-        { timeout: 15000 },
+        { timeout: 15000, maxBuffer: 16 * 1024 * 1024 },
       );
-      const line = stdout.split(/\r?\n/).map(l => l.trim()).find(l => isValidStreamUrl(l));
-      if (line) {
-        const expiresAt = parseStreamExpiryMs(line) || Date.now() + 3 * 60 * 60 * 1000;
-        return { videoUrl: line, expiresAt } as any;
+      const info: any = JSON.parse(stdout);
+      const urlCandidate =
+        (typeof info?.url === 'string' && info.url) ||
+        (Array.isArray(info?.requested_formats) && typeof info.requested_formats[0]?.url === 'string'
+          ? info.requested_formats[0].url
+          : '');
+      if (urlCandidate && isValidStreamUrl(urlCandidate)) {
+        return { url: urlCandidate, info };
       }
-    } catch {
-      // Try next candidate
+    } catch {}
+    return null;
+  };
+
+  // 1. Prefer the playing track's own YouTube video first when it is NOT a static "- Topic" audio still-image.
+  let topicFallback: { url: string } | null = null;
+  if (hasYtId) {
+    const direct = await extractDirectVideoUrl(`https://www.youtube.com/watch?v=${payload.videoId}`);
+    if (direct) {
+      const ch = String(direct.info?.channel || direct.info?.uploader || '').trim();
+      const desc = String(direct.info?.description || '').trim();
+      const isTopicAudio = /\s-\sTopic$/i.test(ch) || /^Provided to YouTube by\b/i.test(desc);
+      if (!isTopicAudio) {
+        const expiresAt = parseStreamExpiryMs(direct.url) || Date.now() + 3 * 60 * 60 * 1000;
+        return { videoUrl: direct.url, expiresAt } as any;
+      }
+      topicFallback = { url: direct.url };
     }
+  }
+
+  // 2. For "- Topic" tracks (or JioSaavn tracks), strictly verify an Official Music Video / Visualizer matching BOTH title & artist.
+  if (searchQuery.length >= 2) {
+    const normWords = (s: string) =>
+      s.toLowerCase().replace(/[^\p{L}\p{N}\s]+/gu, ' ').split(/\s+/).filter(w => w.length >= 2);
+    const titleWords = normWords(cleanTitle || rawTitle);
+    const artistWords = normWords(rawArtist);
+
+    for (const suffix of ['official music video', 'official video']) {
+      try {
+        const { stdout } = await execFileAsync(
+          ytdlp.cmd,
+          [
+            ...ytdlp.prefixArgs,
+            '--flat-playlist',
+            '--dump-single-json',
+            '--no-warnings',
+            `ytsearch5:${searchQuery} ${suffix}`,
+          ],
+          { timeout: 12000, maxBuffer: 16 * 1024 * 1024 },
+        );
+        const searchData: any = JSON.parse(stdout);
+        const entries: any[] = Array.isArray(searchData?.entries) ? searchData.entries : [];
+
+        let bestId: string | null = null;
+        let bestScore = -Infinity;
+        for (const e of entries) {
+          const eid = typeof e?.id === 'string' ? e.id : '';
+          const etitle = String(e?.title || '');
+          const echan = String(e?.uploader || e?.channel || '');
+          const eurl = String(e?.url || '');
+          const edur = typeof e?.duration === 'number' ? e.duration : 0;
+          if (!eid || !/^[A-Za-z0-9_-]{11}$/.test(eid)) continue;
+          // Reject YouTube Shorts and unrelated >12m compilations
+          if (eurl.includes('/shorts/') || (edur > 0 && (edur < 60 || edur > 720))) continue;
+
+          const hay = `${etitle} ${echan}`.toLowerCase();
+          const etitleWords = normWords(etitle);
+          const titleMatches = titleWords.filter(w => etitleWords.includes(w) || etitle.toLowerCase().includes(w)).length;
+          if (titleWords.length > 0 && titleMatches === 0) continue;
+          const artistMatches = artistWords.filter(w => hay.includes(w)).length;
+          if (artistWords.length > 0 && artistMatches === 0) continue;
+
+          let score = titleMatches * 4 + artistMatches * 3;
+          if (/official\s*(music\s*)?video|visualizer/i.test(etitle)) score += 3;
+          if (/status|short|cat|meme|reaction|unboxing/i.test(etitle)) score -= 10;
+          if (score > bestScore) {
+            bestScore = score;
+            bestId = eid;
+          }
+        }
+
+        if (bestId && bestScore >= 4) {
+          const matched = await extractDirectVideoUrl(`https://www.youtube.com/watch?v=${bestId}`);
+          if (matched) {
+            const expiresAt = parseStreamExpiryMs(matched.url) || Date.now() + 3 * 60 * 60 * 1000;
+            return { videoUrl: matched.url, expiresAt } as any;
+          }
+        }
+      } catch {}
+    }
+  }
+
+  if (topicFallback) {
+    const expiresAt = parseStreamExpiryMs(topicFallback.url) || Date.now() + 3 * 60 * 60 * 1000;
+    return { videoUrl: topicFallback.url, expiresAt } as any;
   }
   return { videoUrl: null, fromCache: false };
 }

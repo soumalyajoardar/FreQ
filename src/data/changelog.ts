@@ -13,6 +13,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '3.2.1',
+    date: '2026-11-30',
+    title: 'Game/tray Low-Power mode, Canvas Tint slider & lyrics reliability',
+    items: [
+      'Added automatic Game / Low-Power mode when minimized or in the system tray — pauses WebGL, Video Canvas decoding, animations, and Liquid Glass blur passes so games like Valorant keep full FPS while audio keeps playing cleanly.',
+      'Added Video Canvas and a persisted Tint slider (0%–85%, default 30%) directly inside Dynamic Lyrics, sharing the exact same deterministic 10-second song clip between Play screen and Dynamic Lyrics.',
+      'Fixed Video Canvas track matching to prefer the playing song’s own video and strictly verify official music video results so unrelated clips never play.',
+      'Fixed Dynamic Lyrics occasionally staying stuck on "Finding lyrics…" by adding LRCLIB timeouts, in-flight deduplication, and fail-safe loading guards.',
+    ],
+  },
+  {
     version: '3.2.0',
     date: '2026-11-29',
     title: 'Multi-platform playlists, Video Canvas, Tamil/Malayalam En lyrics & performance',

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Palette } from './palette';
 import { parseColor } from './shared';
+import { useLowPowerMode } from '../services/powerMode';
 
 const MAX_RIPPLES = 8;
 
@@ -119,6 +120,14 @@ const MIN_FRAME_MS = 1000 / 60 - 2;
  * slow glass undulation, and ripples triggered by each sung word (`ls:word`).
  */
 export const AmbientBackground: React.FC<{ palette: Palette; artwork?: string | null }> = ({ palette, artwork }) => {
+  const lowPower = useLowPowerMode();
+  if (lowPower) {
+    return <div aria-hidden style={{ position: 'absolute', inset: 0, pointerEvents: 'none', background: palette.base, zIndex: 0 }} />;
+  }
+  return <AmbientWebGLCanvas palette={palette} artwork={artwork} />;
+};
+
+const AmbientWebGLCanvas: React.FC<{ palette: Palette; artwork?: string | null }> = ({ palette, artwork }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [failed, setFailed] = useState(false);
   const target = useRef({ colors: [...palette.accents, palette.base].map(toVec3) });

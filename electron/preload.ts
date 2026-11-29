@@ -49,6 +49,7 @@ export interface ElectronAPI {
   showTrackNotification: (payload: { title: string; artist: string }) => Promise<{ shown: boolean }>;
   updateJumpList: (tracks: JumpListTrack[]) => Promise<{ ok: boolean }>;
   onMiniModeChange: (callback: (isMini: boolean) => void) => () => void;
+  onPowerModeChange: (callback: (lowPower: boolean) => void) => () => void;
   onGlobalMediaCommand: (callback: (action: 'playPause' | 'next' | 'prev') => void) => () => void;
   onOpenCommandPalette: (callback: () => void) => () => void;
   onLaunchAction: (callback: (action: DesktopLaunchAction) => void) => () => void;
@@ -118,6 +119,13 @@ const api: ElectronAPI = {
     ipcRenderer.on('desktop-mini-mode', subscription);
     return () => {
       ipcRenderer.removeListener('desktop-mini-mode', subscription);
+    };
+  },
+  onPowerModeChange: (callback: (lowPower: boolean) => void) => {
+    const subscription = (_event: any, lowPower: boolean) => callback(!!lowPower);
+    ipcRenderer.on('desktop-power-mode', subscription);
+    return () => {
+      ipcRenderer.removeListener('desktop-power-mode', subscription);
     };
   },
   onGlobalMediaCommand: (callback: (action: 'playPause' | 'next' | 'prev') => void) => {

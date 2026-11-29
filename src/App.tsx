@@ -42,6 +42,7 @@ import { PremiumView } from './views/PremiumView';
 import { AudioMode, DuplicateGroup, MediaTrack, RepeatMode, SmartMix, UserPlaylist } from './types';
 import { audioEngine } from './services/audioEngine';
 import { playbackPosition } from './services/playbackPosition';
+import { initPowerMode } from './services/powerMode';
 import { partyService, PartyPrivacy } from './services/partyService';
 import { DownloadedTrack, libraryStore, LibraryStore, PlayStatEntry } from './services/libraryStore';
 import { formatBytes, withLocalFile } from './services/downloads';
@@ -529,6 +530,7 @@ export const App: React.FC = () => {
 
   // Setup Audio Engine Event Handlers — subscribe once with cleanup (fixes listener leak)
   useEffect(() => {
+    initPowerMode();
     partyService.setPositionGetter(() => audioEngine.getCurrentTime());
 
     const offPlay = audioEngine.onPlay(() => {

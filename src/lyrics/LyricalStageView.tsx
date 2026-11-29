@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, Pause, Play, SkipBack, SkipForward, X } from 'lucide-react';
+import { ChevronDown, Pause, Play, SkipBack, SkipForward, X, Film } from 'lucide-react';
+import { CanvasBackdrop, useCanvasTint, useTrackCanvas } from '../components/CanvasBackdrop';
 import { MediaTrack, TrackLyrics } from '../types';
 import { audioEngine } from '../services/audioEngine';
 import { playbackPosition, usePlaybackPosition } from '../services/playbackPosition';
@@ -197,6 +198,8 @@ export const LyricalStageView: React.FC<LyricalStageViewProps> = ({
   const [offsetSec, setOffsetSec] = useState<number>(() => getLyricsOffsetMs(track.id) / 1000);
   const [pos, setPos] = useState<Position>({ mode: 'intro', line: -1, revealed: 0 });
   const [idleUi, setIdleUi] = useState(false);
+  const canvas = useTrackCanvas(true, track);
+  const [canvasTint, setCanvasTint] = useCanvasTint();
 
   const posRef = useRef(pos);
   const clockRef = useRef<{ trackId: string; lastRaw: number; smooth: number }>({
@@ -276,34 +279,34 @@ export const LyricalStageView: React.FC<LyricalStageViewProps> = ({
 
     const tick = () => {
       raf = 0;
-      if (!isPlaying || document.hidden) return;
+      if (!isPlaying || document.hidden || canvas.lowPower) return;
       syncOnce();
       raf = requestAnimationFrame(tick);
     };
 
     syncOnce();
-    if (isPlaying && !document.hidden) {
+    if (isPlaying && !document.hidden && !canvas.lowPower) {
       raf = requestAnimationFrame(tick);
     }
 
     const onVisibility = () => {
-      if (!document.hidden && isPlaying && !raf) {
+      if (!document.hidden && isPlaying && !canvas.lowPower && !raf) {
         syncOnce();
         raf = requestAnimationFrame(tick);
-      } else if (document.hidden && raf) {
+      } else if ((document.hidden || canvas.lowPower) && raf) {
         cancelAnimationFrame(raf);
         raf = 0;
       }
     };
     document.addEventListener('visibilitychange', onVisibility);
-    const offPos = !isPlaying ? playbackPosition.subscribe(syncOnce) : undefined;
+    const offPos = (!isPlaying || canvas.lowPower) ? playbackPosition.subscribe(syncOnce) : undefined;
 
     return () => {
       if (raf) cancelAnimationFrame(raf);
       document.removeEventListener('visibilitychange', onVisibility);
       offPos?.();
     };
-  }, [lines, offsetSec, track.id, isPlaying]);
+  }, [lines, offsetSec, track.id, isPlaying, canvas.lowPower]);
 
   // Trigger WebGL glass ripples on every word
   useEffect(() => {
@@ -483,8 +486,37 @@ export const LyricalStageView: React.FC<LyricalStageViewProps> = ({
         cursor: idleUi ? 'none' : 'default',
       }}
     >
-      {/* 1. WebGL Liquid Glass shader background */}
-      <AmbientBackground palette={palette} artwork={track.artworkUrl} />
+      {/* 1. WebGL Liquid Glass shader OR deterministic 10s Video Canvas background */}
+      {!(canvas.canvasOn && canvas.canvasUrl && canvas.canvasReady && !canvas.lowPower) && (
+        <AmbientBackground palette={palette} artwork={track.artworkUrl} />
+      )}
+      <CanvasBackdrop
+        url={canvas.canvasUrl}
+        active={canvas.canvasOn}
+        isPlaying={isPlaying}
+        lowPower={canvas.lowPower}
+        ready={canvas.canvasReady}
+        filter="brightness(1) saturate(1.08)"
+        zIndex={1}
+        onReady={() => canvas.setCanvasReady(true)}
+        onError={() => {
+          canvas.setCanvasUrl(null);
+          canvas.setCanvasReady(false);
+          canvas.setCanvasFailed(true);
+        }}
+      />
+      {canvas.canvasOn && canvas.canvasUrl && !canvas.lowPower && (
+        <div
+          aria-hidden
+          style={{
+            position: 'absolute',
+            inset: 0,
+            backgroundColor: `rgba(0, 0, 0, ${(canvasTint / 100).toFixed(2)})`,
+            zIndex: 2,
+            pointerEvents: 'none',
+          }}
+        />
+      )}
 
       {/* 2. Top Floating Header */}
       <div
@@ -509,7 +541,12 @@ export const LyricalStageView: React.FC<LyricalStageViewProps> = ({
           <ChevronDown size={19} />
         </button>
 
-        <div className="ls-glass" style={{ display: 'inline-flex', alignItems: 'center', gap: 10, padding: '6px 14px', borderRadius: 999 }}>
+        <div
+          className="ls-glass"
+          onClick={canvas.toggleCanvas}
+          title={canvas.canvasOn ? 'Hide Video Canvas (using dynamic backdrop)' : 'Show Video Canvas behind Dynamic Lyrics'}
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 10, padding: '6px 14px', borderRadius: 999, cursor: 'pointer' }}
+        >
           <SquareArt
             src={track.artworkUrl || freqIcon}
             videoId={track.id}
@@ -592,7 +629,7 @@ export const LyricalStageView: React.FC<LyricalStageViewProps> = ({
           className="ls-glass"
           style={{
             width: '100%',
-            maxWidth: 880,
+            maxWidth: 980,
             borderRadius: 18,
             padding: '10px 16px',
             display: 'flex',
@@ -663,6 +700,88 @@ export const LyricalStageView: React.FC<LyricalStageViewProps> = ({
               </option>
             ))}
           </select>
+
+          {/* Video Canvas Toggle */}
+          <button
+            type="button"
+            onClick={canvas.toggleCanvas}
+            title={
+              canvas.canvasLoading
+                ? 'Loading Video Canvas…'
+                : canvas.canvasOn && canvas.canvasFailed
+                  ? 'Canvas unavailable for this song — click to turn off'
+                  : canvas.canvasOn
+                    ? 'Video Canvas ON (random 10s loop) — click to disable'
+                    : 'Enable looping 10s Video Canvas in background'
+            }
+            style={{
+              height: 34,
+              padding: '0 11px',
+              borderRadius: 999,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              fontSize: 12,
+              fontWeight: 650,
+              cursor: 'pointer',
+              color: '#ffffff',
+              background: canvas.canvasOn
+                ? `linear-gradient(145deg, ${vivid(palette.accents[0])}cc, ${vivid(palette.accents[0])}66)`
+                : 'linear-gradient(145deg, rgba(255,255,255,0.14), rgba(255,255,255,0.04))',
+              border: canvas.canvasOn
+                ? `1px solid ${vivid(palette.accents[0])}`
+                : '1px solid rgba(255,255,255,0.18)',
+              boxShadow: canvas.canvasOn
+                ? `inset 0 1px 0 rgba(255,255,255,0.45), 0 4px 16px ${vivid(palette.accents[0])}55`
+                : 'inset 0 1px 0 rgba(255,255,255,0.2)',
+              transition: 'all 0.15s ease',
+            }}
+          >
+            <Film size={13} />
+            <span>
+              {canvas.canvasLoading ? 'Canvas…' : canvas.canvasOn && canvas.canvasFailed ? 'No Canvas' : 'Canvas'}
+            </span>
+          </button>
+
+          {canvas.canvasOn && (
+            <label
+              title={`Background dark tint: ${canvasTint}%`}
+              style={{
+                height: 34,
+                padding: '0 11px',
+                borderRadius: 999,
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 7,
+                fontSize: 11.5,
+                fontWeight: 600,
+                color: 'rgba(255,255,255,0.88)',
+                background: 'linear-gradient(145deg, rgba(255,255,255,0.12), rgba(255,255,255,0.04))',
+                border: '1px solid rgba(255,255,255,0.16)',
+                boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.2)',
+                userSelect: 'none',
+              }}
+            >
+              <span>Tint</span>
+              <input
+                type="range"
+                aria-label="Canvas background tint"
+                min={0}
+                max={85}
+                step={5}
+                value={canvasTint}
+                onChange={e => setCanvasTint(Number(e.target.value))}
+                style={{
+                  width: 66,
+                  accentColor: vivid(palette.accents[0]),
+                  cursor: 'pointer',
+                }}
+              />
+              <span style={{ minWidth: 28, textAlign: 'right', fontVariantNumeric: 'tabular-nums', fontSize: 11, color: 'rgba(235,235,245,0.72)' }}>
+                {canvasTint}%
+              </span>
+            </label>
+          )}
 
           {/* Romanize / Only English Toggle */}
           <button

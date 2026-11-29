@@ -114,6 +114,16 @@ class PlaybackManager {
     this.hoverTargetId = null;
   }
 
+  /** Trim cached entries & cancel hover prefetch when minimized to free RAM while gaming. */
+  trimForBackground(): void {
+    this.cancelHoverPrefetch();
+    while (this.sourceCache.size > 4) {
+      const oldest = this.sourceCache.keys().next().value;
+      if (!oldest) break;
+      this.sourceCache.delete(oldest);
+    }
+  }
+
   /** Call when the current track changes — each boundary prefetches once. */
   resetPrefetch(): void {
     this.prefetchKey = null;
