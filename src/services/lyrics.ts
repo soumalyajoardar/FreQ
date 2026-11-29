@@ -46,7 +46,8 @@ function estimateLineWords(text: string, startMs: number, nextStartMs: number): 
 
 /**
  * Parse standard `[mm:ss.xx]` or enhanced `<mm:ss.xx>` word-level LRC text
- * into sorted synced lines with per-word timing ranges.
+ * into sorted synced lines, preserving instrumental break boundaries and
+ * merging duplicate timestamps into subtitle tracks.
  */
 export function parseLrc(lrcText: string, durationSeconds?: number): SyncedLyricLine[] {
   if (!lrcText || typeof lrcText !== 'string') return [];
@@ -73,7 +74,13 @@ export function parseLrc(lrcText: string, durationSeconds?: number): SyncedLyric
     if (WORD_TAG_GLOBAL.test(body)) {
       WORD_TAG_GLOBAL.lastIndex = 0;
       wordStarts = [];
+      const firstLineMs = times.length > 0 ? Math.max(0, toMs(times[0][1], times[0][2]) - globalOffsetMs) : 0;
       const parts = body.split(WORD_TAG_GLOBAL);
+      // Capture any leading word typed between [mm:ss.xx] and the first <mm:ss.xx> tag.
+      const leadingText = (parts[0] || '').trim();
+      if (leadingText) {
+        wordStarts.push({ startMs: firstLineMs, text: leadingText });
+      }
       for (let i = 1; i + 2 < parts.length; i += 3) {
         const wText = (parts[i + 2] || '').trim();
         if (wText) {
@@ -87,8 +94,7 @@ export function parseLrc(lrcText: string, durationSeconds?: number): SyncedLyric
     }
 
     const cleanText = body.replace(WORD_TAG_GLOBAL, '').replace(/\s+/g, ' ').trim();
-    if (!cleanText) continue;
-
+    // Preserve empty timestamped lines as instrumental break markers during line grouping.
     for (const t of times) {
       raw.push({
         timeMs: Math.max(0, toMs(t[1], t[2]) - globalOffsetMs),
@@ -99,20 +105,46 @@ export function parseLrc(lrcText: string, durationSeconds?: number): SyncedLyric
   }
 
   raw.sort((a, b) => a.timeMs - b.timeMs);
+
+  // Merge same-timestamp dual lines (original + translation/romanization).
+  const merged: (typeof raw[number] & { sub?: string })[] = [];
+  for (const r of raw) {
+    const prev = merged[merged.length - 1];
+    if (prev && r.text && prev.text && Math.abs(prev.timeMs - r.timeMs) < 50) {
+      prev.sub = prev.sub ? `${prev.sub} / ${r.text}` : r.text;
+    } else {
+      merged.push({ ...r });
+    }
+  }
+
   const fallbackEndMs =
     durationSeconds && durationSeconds > 0
       ? Math.round(durationSeconds * 1000)
-      : (raw[raw.length - 1]?.timeMs ?? 0) + 4500;
+      : (merged[merged.length - 1]?.timeMs ?? 0) + 4500;
 
-  return raw.map((line, i) => {
-    const nextMs = i + 1 < raw.length ? raw[i + 1].timeMs : Math.max(line.timeMs + 3500, fallbackEndMs);
-    let words: SyncedLyricWord[];
+  const out: SyncedLyricLine[] = [];
+  for (let i = 0; i < merged.length; i++) {
+    const line = merged[i];
+    if (!line.text) continue; // Empty timestamp marker: handled by preceding line's explicitBreak.
 
+    const nextRaw = merged[i + 1];
+    const explicitBreak = !!nextRaw && !nextRaw.text;
+    const nextRawMs = nextRaw ? nextRaw.timeMs : Math.max(line.timeMs + 3500, fallbackEndMs);
+
+    let nextSungMs = nextRawMs;
+    for (let k = i + 1; k < merged.length; k++) {
+      if (merged[k].text) {
+        nextSungMs = merged[k].timeMs;
+        break;
+      }
+    }
+
+    let words: SyncedLyricWord[] | undefined;
     if (line.wordStarts && line.wordStarts.length > 0) {
       const timed = line.wordStarts;
       let depth = 0;
       words = timed.map((w, wIdx) => {
-        const nextWordMs = wIdx + 1 < timed.length ? timed[wIdx + 1].startMs : Math.min(nextMs, w.startMs + 1400);
+        const nextWordMs = wIdx + 1 < timed.length ? timed[wIdx + 1].startMs : Math.min(nextRawMs, w.startMs + 1400);
         const endMs = Math.max(w.startMs + 80, nextWordMs);
         if (w.text.includes('(')) depth++;
         const backing = depth > 0;
@@ -125,17 +157,29 @@ export function parseLrc(lrcText: string, durationSeconds?: number): SyncedLyric
           w.emphasis = true;
         }
       }
-    } else {
-      words = estimateLineWords(line.text, line.timeMs, nextMs);
     }
 
-    return {
+    out.push({
       timeMs: line.timeMs,
-      endMs: nextMs,
+      endMs: explicitBreak && nextSungMs - nextRawMs >= 10_000 ? nextRawMs : nextSungMs,
       text: line.text,
       words,
-    };
-  });
+      sub: line.sub,
+      explicitBreak,
+    });
+  }
+
+  return out;
+}
+
+function cleanTitleForLyrics(title: string): string {
+  return (
+    title
+      .replace(/\s*[([](?:feat|ft|with|prod)\.?[^)\]]*[)\]]/gi, '')
+      .replace(/\s*[([][^)\]]*(?:remaster|version|official|lyric|audio|video|mv|live|edit)[^)\]]*[)\]]/gi, '')
+      .replace(/\s+-\s+.*(?:remaster|version|edit|mix).*$/i, '')
+      .trim() || title.trim()
+  );
 }
 
 function extractFirstArtist(artist: string): string {
@@ -255,6 +299,17 @@ function lyricLanguage(text: string): 0 | 1 | 2 {
 }
 
 function toTrackLyrics(data: any, durationSeconds?: number): TrackLyrics | null {
+  if (data?.instrumental) {
+    return {
+      lines: [],
+      synced: [],
+      wordSynced: false,
+      instrumental: true,
+      matchedDuration: typeof data.duration === 'number' ? data.duration : undefined,
+      source: 'LRCLIB',
+    };
+  }
+
   const plainLyrics = (data.plainLyrics || '')
     .split('\n')
     .map((l: string) => l.trim())
@@ -267,35 +322,50 @@ function toTrackLyrics(data: any, durationSeconds?: number): TrackLyrics | null 
     return null;
   }
 
+  WORD_TAG_GLOBAL.lastIndex = 0;
   return {
     lines: plainLyrics.length > 0 ? plainLyrics : syncedLyrics.map(s => s.text),
     synced: syncedLyrics,
     wordSynced: WORD_TAG_GLOBAL.test(rawSynced),
+    matchedDuration: typeof data.duration === 'number' ? data.duration : undefined,
     source: 'LRCLIB',
   };
 }
 
 function pickBest(candidates: any[], durationSeconds?: number): TrackLyrics | null {
-  let best: TrackLyrics | null = null;
-  let bestScore = Number.NEGATIVE_INFINITY;
-  for (const c of candidates) {
+  const dur = durationSeconds && durationSeconds > 0 ? Math.round(durationSeconds) : undefined;
+  // Reject synced lyrics whose duration differs by >10s (wrong cut/MV/slowed upload),
+  // falling back to plain lyrics rather than slapping misaligned timestamps on the track.
+  const syncedWindow = dur
+    ? candidates.filter(
+        c => !!c.syncedLyrics && (typeof c.duration !== 'number' || Math.abs(c.duration - dur) <= 10)
+      )
+    : candidates.filter(c => !!c.syncedLyrics);
+
+  syncedWindow.sort((a, b) => {
+    if (dur && typeof a.duration === 'number' && typeof b.duration === 'number') {
+      return Math.abs(a.duration - dur) - Math.abs(b.duration - dur);
+    }
+    return 0;
+  });
+
+  for (const c of syncedWindow) {
     const parsed = toTrackLyrics(c, durationSeconds);
-    if (!parsed) continue;
-    const sample = parsed.synced.length > 0
-      ? parsed.synced.slice(0, 8).map(s => s.text).join('\n')
-      : parsed.lines.slice(0, 8).join('\n');
-    const lang = lyricLanguage(sample);
-    let score = (2 - lang) * 1000;
-    if (durationSeconds && durationSeconds > 0 && typeof c.duration === 'number') {
-      score -= Math.min(Math.abs(c.duration - durationSeconds), 120);
-    }
-    if (parsed.synced.length > 0) score += 5;
-    if (score > bestScore) {
-      bestScore = score;
-      best = parsed;
-    }
+    if (parsed) return parsed;
   }
-  return best;
+
+  // Fallback to closest plain/instrumental candidate if no synced candidate matched duration.
+  const plainPool = [...candidates].sort((a, b) => {
+    if (dur && typeof a.duration === 'number' && typeof b.duration === 'number') {
+      return Math.abs(a.duration - dur) - Math.abs(b.duration - dur);
+    }
+    return 0;
+  });
+  for (const c of plainPool) {
+    const parsed = toTrackLyrics({ ...c, syncedLyrics: null }, durationSeconds);
+    if (parsed) return parsed;
+  }
+  return null;
 }
 
 /** Verify word-synced lrcmux lines match LRCLIB's line timestamps closely. */
@@ -329,7 +399,7 @@ async function fetchLrcmuxWordSynced(
     }
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 7000);
+    const timer = setTimeout(() => controller.abort(), 2200);
     const res = await fetch(`${LRCMUX_GET}?${params.toString()}`, {
       headers: { 'User-Agent': USER_AGENT },
       signal: controller.signal,
@@ -344,6 +414,11 @@ async function fetchLrcmuxWordSynced(
 
     const synced = parseLrc(raw, durationSeconds);
     if (synced.length === 0) return null;
+    // Sanity check: reject lrcmux matches whose final cue overshoots known audio length.
+    if (durationSeconds && durationSeconds > 30) {
+      const lastSec = synced[synced.length - 1].timeMs / 1000;
+      if (lastSec > durationSeconds + 15) return null;
+    }
 
     const provider = res.headers.get('x-source');
     const source = provider
@@ -378,29 +453,41 @@ export async function fetchLyrics(
   title: string,
   artist: string,
   album?: string,
-  durationSeconds?: number
+  durationSeconds?: number,
+  onFastLyrics?: (fast: TrackLyrics) => void
 ): Promise<TrackLyrics | null> {
-  if (lyricsCache.has(trackId)) {
-    return lyricsCache.get(trackId) || null;
+  const roundedDur = durationSeconds && durationSeconds > 0 ? Math.round(durationSeconds) : undefined;
+  const cacheKey = `${trackId}:${roundedDur ? Math.round(roundedDur / 2) : 0}`;
+  if (lyricsCache.has(cacheKey)) {
+    return lyricsCache.get(cacheKey) || null;
   }
 
-  const cleanTitle = title.replace(/\([^)]*\)|\[[^\]]*\]/g, '').trim() || title.trim();
+  const cleanTitle = cleanTitleForLyrics(title);
   const cleanArtist = artist.trim();
   const primaryArtist = extractFirstArtist(cleanArtist) || cleanArtist;
 
-  // Query LRCLIB and lrcmux (word-by-word) in parallel.
+  let lrcmuxSettled = false;
+
+  // Query LRCLIB (/get with exact duration first, then search) and lrcmux (2.2s cap) in parallel.
   const lrcLibPromise = (async () => {
-    let res = await searchLrcLib(cleanTitle, cleanArtist, album, durationSeconds);
+    const exact = await getLrcLib(cleanTitle, primaryArtist, album, roundedDur);
+    if (exact && (exact.synced.length > 0 || exact.instrumental)) {
+      if (!lrcmuxSettled) onFastLyrics?.(exact);
+      return exact;
+    }
+
+    let res = await searchLrcLib(cleanTitle, primaryArtist, undefined, roundedDur);
     if (!res && primaryArtist.toLowerCase() !== cleanArtist.toLowerCase()) {
-      res = await searchLrcLib(cleanTitle, primaryArtist, album, durationSeconds);
+      res = await searchLrcLib(cleanTitle, cleanArtist, undefined, roundedDur);
     }
-    if (!res) {
-      res = await getLrcLib(cleanTitle, cleanArtist, album, durationSeconds);
-    }
-    return res;
+    const chosenFast = res ?? exact;
+    if (chosenFast && !lrcmuxSettled) onFastLyrics?.(chosenFast);
+    return chosenFast;
   })();
 
-  const lrcmuxPromise = fetchLrcmuxWordSynced(cleanTitle, primaryArtist, album, durationSeconds);
+  const lrcmuxPromise = fetchLrcmuxWordSynced(cleanTitle, primaryArtist, album, roundedDur).finally(() => {
+    lrcmuxSettled = true;
+  });
 
   const [lrclibResult, lrcmuxResult] = await Promise.all([lrcLibPromise, lrcmuxPromise]);
 
@@ -414,11 +501,8 @@ export async function fetchLyrics(
     chosen = lrclibResult;
   }
 
-  if (chosen) {
-    chosen = romanizeTrackLyrics(chosen);
-  }
-
-  lyricsCache.set(trackId, chosen);
+  // Keep original script intact; UI's En toggle handles Romanization cleanly per line.
+  lyricsCache.set(cacheKey, chosen);
   return chosen;
 }
 

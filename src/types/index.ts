@@ -26,6 +26,8 @@ export interface SyncedLyricLine {
   endMs?: number;
   text: string;
   words?: SyncedLyricWord[];
+  sub?: string;
+  explicitBreak?: boolean;
 }
 
 export interface TrackLyrics {
@@ -33,6 +35,8 @@ export interface TrackLyrics {
   synced: SyncedLyricLine[];
   wordSynced?: boolean;
   source?: string;
+  instrumental?: boolean;
+  matchedDuration?: number;
 }
 
 export type LyricsStyleId =

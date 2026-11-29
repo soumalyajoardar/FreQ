@@ -129,6 +129,8 @@ const TrackCard: React.FC<{
   </div>
 );
 
+const moodTracksCache = new Map<string, MediaTrack[]>();
+
 const HomeViewComponent: React.FC<HomeViewProps> = ({
   onPlayTrack,
   recentlyPlayed,
@@ -142,6 +144,7 @@ const HomeViewComponent: React.FC<HomeViewProps> = ({
   const [sections, setSections] = useState<CatalogSection[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [moodIdx, setMoodIdx] = useState(() => Math.floor(Math.random() * 4));
+  const [moodTracks, setMoodTracks] = useState<MediaTrack[]>([]);
 
   const getAtmosphericBackground = () => {
     const h = new Date().getHours();
@@ -178,6 +181,30 @@ const HomeViewComponent: React.FC<HomeViewProps> = ({
     query: line.query,
     Icon: MOOD_ICONS[part][moodIdx % MOOD_ICONS[part].length],
   };
+
+  // Load real thumbnails/tracks for the active mood banner so the hero art reflects
+  // that specific mood (e.g. "Midday energy?"), rather than unrelated recent history.
+  useEffect(() => {
+    const cached = moodTracksCache.get(mood.query);
+    if (cached) {
+      setMoodTracks(cached);
+      return;
+    }
+    let alive = true;
+    ytMusicService
+      .search(mood.query)
+      .then(res => {
+        const usable = res.filter(t => !!t.id && !!t.artworkUrl).slice(0, 20);
+        moodTracksCache.set(mood.query, usable);
+        if (alive) setMoodTracks(usable);
+      })
+      .catch(() => {
+        if (alive) setMoodTracks([]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [mood.query]);
 
   // Album groups from every rail plus your own history.
   const albumSource: MediaTrack[] = [
@@ -217,10 +244,11 @@ const HomeViewComponent: React.FC<HomeViewProps> = ({
     .sort((a, b) => b.tracks.length - a.tracks.length)
     .slice(0, 14);
 
-  // Collage art for the hero: recent history first, then catalog art.
+  // Collage art for the hero: active mood's own songs first, regional catalog while loading.
+  const moodArtPool = moodTracks.length > 0 ? moodTracks : albumSource;
   const collage = Array.from(
     new Map(
-      [...recentlyPlayed, ...albumSource]
+      moodArtPool
         .filter(t => !!t.artworkUrl)
         .map(t => [t.id, t.artworkUrl as string])
     ).values()
@@ -283,7 +311,11 @@ const HomeViewComponent: React.FC<HomeViewProps> = ({
               className="fq-btn fq-btn-primary"
               onClick={e => {
                 e.stopPropagation();
-                onSearchSubmit(mood.query);
+                if (moodTracks.length > 0) {
+                  onPlayTrack(moodTracks[0], moodTracks);
+                } else {
+                  onSearchSubmit(mood.query);
+                }
               }}
             >
               <Play size={13} fill="currentColor" />
@@ -294,11 +326,6 @@ const HomeViewComponent: React.FC<HomeViewProps> = ({
               onClick={e => {
                 e.stopPropagation();
                 shuffleSomething();
-              }}
-              style={{
-                background: 'rgba(255,255,255,0.08)',
-                borderColor: 'rgba(255,255,255,0.14)',
-                backdropFilter: 'blur(10px)',
               }}
             >
               <Shuffle size={13} />
@@ -381,6 +408,7 @@ const HomeViewComponent: React.FC<HomeViewProps> = ({
                 key={alb.title}
                 className="fq-card"
                 onClick={() => alb.tracks.length > 0 && onPlayTrack(alb.tracks[0], alb.tracks)}
+                onContextMenu={e => alb.tracks[0] && onTrackContextMenu?.(e, alb.tracks[0])}
                 onMouseEnter={() => alb.tracks.length > 0 && playbackManager.scheduleHoverPrefetch(alb.tracks[0])}
                 onMouseLeave={() => alb.tracks.length > 0 && playbackManager.cancelHoverPrefetch(alb.tracks[0].id)}
               >

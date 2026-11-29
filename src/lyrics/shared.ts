@@ -14,8 +14,9 @@ export type KineticLine = {
   start: number;
   end: number;
   words: KineticWordItem[];
-  lang: 'en' | 'ja' | 'hi' | 'other';
+  lang: 'en' | 'ja' | 'hi' | 'ko' | 'other';
   repeats: number;
+  sub?: string;
 };
 
 export type TemplateProps = {
@@ -32,8 +33,10 @@ export const spring = { type: 'spring', stiffness: 150, damping: 24.5, mass: 1 }
 export const softSpring = { type: 'spring', stiffness: 80, damping: 18, mass: 1 } as const;
 
 export function detectLang(text: string): KineticLine['lang'] {
-  if (/[\u3040-\u30ff\u4e00-\u9fff]/.test(text)) return 'ja';
+  if (/[\u3040-\u30ff\u31f0-\u31ff]/.test(text)) return 'ja';
+  if (/[\u4e00-\u9fff]/.test(text)) return 'ja';
   if (/[\u0900-\u097f]/.test(text)) return 'hi';
+  if (/[\uac00-\ud7af\u1100-\u11ff]/.test(text)) return 'ko';
   if (/[a-z]/i.test(text)) return 'en';
   return 'other';
 }
@@ -42,82 +45,201 @@ export const langAttr = (lang: KineticLine['lang']) => (lang === 'other' ? undef
 
 const normText = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 
+const jaWordSegmenter =
+  typeof Intl !== 'undefined' && 'Segmenter' in Intl
+    ? new (Intl as any).Segmenter('ja', { granularity: 'word' })
+    : null;
+
+const isKanaParticle = (s: string) => /^[\u3040-\u309f]{1,2}$/.test(s);
+const isPunctOnly = (s: string) => /^[\p{P}\p{S}\s]+$/u.test(s);
+
+function splitJapanese(text: string): string[] {
+  const chunks: string[] = [];
+  for (const part of text.split(/\s+/).filter(Boolean)) {
+    if (!jaWordSegmenter || !/[\u3040-\u30ff\u4e00-\u9fff]/.test(part)) {
+      chunks.push(part);
+      continue;
+    }
+    const segs: string[] = Array.from(jaWordSegmenter.segment(part), (s: any) => s.segment);
+    let current = '';
+    for (const seg of segs) {
+      const attach = current && (isPunctOnly(seg) || isKanaParticle(seg) || current.length < 2);
+      if (attach && current.length + seg.length <= 7) current += seg;
+      else {
+        if (current) chunks.push(current);
+        current = seg;
+      }
+    }
+    if (current) chunks.push(current);
+  }
+  return chunks;
+}
+
+function tokenizeLine(text: string, lang: KineticLine['lang']): string[] {
+  if (lang === 'ja') return splitJapanese(text);
+  return text.split(/\s+/).filter(Boolean);
+}
+
+/** Syllable/akshara singing duration weight per token (LyricalStudio parity). */
+function wordWeight(token: string, lang: KineticLine['lang']): number {
+  const letters = token.replace(/[\p{P}\p{S}]/gu, '');
+  if (!letters) return 0.3;
+  if (lang === 'ja' || lang === 'ko') return letters.length;
+  if (lang === 'hi') return Math.max(1, (letters.match(/[\u0900-\u0939\u0958-\u0961]/g) ?? []).length * 0.8);
+  const syllables = letters.toLowerCase().match(/[aeiouy]+/g)?.length ?? 1;
+  return Math.max(1, syllables);
+}
+
+const SEC_PER_WEIGHT: Record<KineticLine['lang'], number> = {
+  en: 0.32,
+  ja: 0.16,
+  ko: 0.2,
+  hi: 0.3,
+  other: 0.3,
+};
+
 export function toKineticLines(lyrics: TrackLyrics | null, durationSeconds = 180): KineticLine[] {
-  if (!lyrics) return [];
+  if (!lyrics || lyrics.instrumental) return [];
 
   if (lyrics.synced.length > 0) {
+    const raw = lyrics.synced;
     const counts = new Map<string, number>();
-    for (const s of lyrics.synced) {
+    for (const s of raw) {
       const k = normText(s.text);
       counts.set(k, (counts.get(k) ?? 0) + 1);
     }
 
-    return lyrics.synced.map((cue, idx) => {
+    // Learn this song's singing pace from closely adjacent lines (handles slow Hindi ballads vs rapid rap).
+    const paces: number[] = [];
+    for (let i = 0; i < raw.length - 1; i++) {
+      const r = raw[i];
+      if (!r.text || !raw[i + 1].text) continue;
+      const lang = detectLang(r.text);
+      const total = tokenizeLine(r.text, lang).reduce((a, t) => a + wordWeight(t, lang), 0);
+      const gap = (raw[i + 1].timeMs - r.timeMs) / 1000;
+      if (total > 0 && gap > 0.5 && gap < 12) paces.push(gap / total / SEC_PER_WEIGHT[lang]);
+    }
+    paces.sort((a, b) => a - b);
+    const paceFactor = paces.length >= 4 ? Math.min(4.5, Math.max(0.42, paces[paces.length >> 1] * 0.85)) : 1;
+
+    return raw.map((cue, idx) => {
       const start = cue.timeMs / 1000;
-      const nextRaw = lyrics.synced[idx + 1];
+      const nextRaw = raw[idx + 1];
       const nextStart = nextRaw ? nextRaw.timeMs / 1000 : Math.max(start + 4, durationSeconds);
-      const words: KineticWordItem[] =
-        cue.words && cue.words.length > 0
-          ? cue.words.map(w => ({
-              text: w.text,
-              start: w.startMs / 1000,
-              end: w.endMs / 1000,
-              backing: w.backing,
-              emphasis: w.emphasis,
-            }))
-          : cue.text
-              .split(/\s+/)
-              .filter(Boolean)
-              .map((t, wi, arr) => {
-                const span = Math.max(0.6, Math.min(nextStart - start, arr.length * 0.42));
-                const step = span / arr.length;
-                return { text: t, start: start + wi * step, end: start + (wi + 1) * step };
-              });
+      const cueEnd = cue.endMs ? cue.endMs / 1000 : nextStart;
+      const gap = Math.max(0.3, cueEnd - start);
+      const lang = detectLang(cue.text);
+
+      let words: KineticWordItem[];
+      if (cue.words && cue.words.length > 0) {
+        let timed = cue.words.map(w => ({
+          text: w.text,
+          start: w.startMs / 1000,
+          end: w.endMs / 1000,
+        }));
+        if (lang === 'ja') {
+          const chunks = tokenizeLine(cue.text, lang);
+          if (timed.length > chunks.length) {
+            const charStarts: number[] = [];
+            for (const w of timed) for (const ch of w.text) if (!/\s/.test(ch)) charStarts.push(w.start);
+            let cursor = 0;
+            timed = chunks.map(text => {
+              const wStart = charStarts[Math.min(cursor, charStarts.length - 1)] ?? start;
+              cursor += [...text].filter(ch => !/\s/.test(ch)).length;
+              return { text, start: wStart, end: wStart + 0.5 };
+            });
+          }
+        }
+        // Keep per-word starts monotonic so minor LRC tag ordering glitches cannot invert progression.
+        let monoStart = start;
+        words = timed.map((w, wi) => {
+          const s = Math.max(monoStart, w.start);
+          monoStart = s;
+          const e = timed[wi + 1] ? Math.max(s + 0.06, timed[wi + 1].start) : Math.min(nextStart, s + 1.2);
+          return { text: w.text, start: s, end: e };
+        });
+      } else {
+        const tokens = tokenizeLine(cue.text, lang);
+        const weights = tokens.map(t => wordWeight(t, lang));
+        const total = weights.reduce((a, b) => a + b, 0) || 1;
+        const estimated = total * SEC_PER_WEIGHT[lang] * paceFactor;
+        const span = Math.min(gap * 0.92, Math.max(gap * 0.58, estimated * 1.15));
+        let cursor = start;
+        words = tokens.map((text, wi) => {
+          const d = (weights[wi] / total) * span;
+          const w = { text, start: cursor, end: cursor + d };
+          cursor += d;
+          return w;
+        });
+      }
+
+      let depth = 0;
+      const mean = words.reduce((a, w) => a + (w.end - w.start), 0) / Math.max(1, words.length);
+      for (const w of words) {
+        if (w.text.includes('(')) depth++;
+        w.backing = depth > 0;
+        if (w.text.includes(')')) depth = Math.max(0, depth - 1);
+        w.emphasis = words.length >= 3 && w.end - w.start > mean * 1.7;
+      }
 
       const lastWordEnd = words[words.length - 1]?.end ?? start + 1;
-      const end =
-        !nextRaw || nextStart - lastWordEnd > 14
-          ? Math.min(nextStart, Math.max(lastWordEnd + 5, start + 9))
-          : nextStart;
+      let end = nextStart;
+      if (!nextRaw || nextStart - lastWordEnd > 14) {
+        end = Math.min(nextStart, Math.max(lastWordEnd + 5, start + 9));
+      } else if (cue.explicitBreak && cue.endMs && nextStart - cue.endMs / 1000 >= 10) {
+        end = cue.endMs / 1000;
+      }
 
       return {
         text: cue.text,
         start,
         end,
         words,
-        lang: detectLang(cue.text),
+        lang,
         repeats: counts.get(normText(cue.text)) ?? 1,
+        sub: cue.sub,
       };
     });
   }
 
-  // Plain (unsynced) fallback: distribute evenly across track duration
+  // Plain (unsynced) fallback: weight lines by syllable count so Hindi/English flow matches tempo.
   const rows = lyrics.lines.filter(l => l.trim() && !/^\[[^\]]*\]$/.test(l.trim()));
   if (rows.length === 0) return [];
-  const intro = Math.min(8, durationSeconds * 0.06);
-  const outro = Math.min(8, durationSeconds * 0.05);
-  const usable = Math.max(12, durationSeconds - intro - outro);
-  const step = usable / rows.length;
+  const intro = Math.min(12, durationSeconds * 0.07);
+  const outro = Math.min(10, durationSeconds * 0.05);
+  const usable = Math.max(10, durationSeconds - intro - outro);
+  const lineWeights = rows.map(text => {
+    const lang = detectLang(text);
+    return tokenizeLine(text, lang).reduce((a, t) => a + wordWeight(t, lang), 0) + 1.5;
+  });
+  const totalWeight = lineWeights.reduce((a, b) => a + b, 0) || 1;
   const counts = new Map<string, number>();
   for (const r of rows) {
     const k = normText(r);
     counts.set(k, (counts.get(k) ?? 0) + 1);
   }
+  let cursor = intro;
   return rows.map((text, idx) => {
-    const start = intro + idx * step;
-    const end = start + step;
-    const tokens = text.split(/\s+/).filter(Boolean);
-    const wStep = Math.max(0.2, (step * 0.9) / Math.max(1, tokens.length));
+    const lang = detectLang(text);
+    const span = (lineWeights[idx] / totalWeight) * usable;
+    const start = cursor;
+    cursor += span;
+    const end = cursor;
+    const tokens = tokenizeLine(text, lang);
+    const weights = tokens.map(t => wordWeight(t, lang));
+    const wt = weights.reduce((a, b) => a + b, 0) || 1;
+    let wc = start;
     return {
       text,
       start,
       end,
-      words: tokens.map((t, wi) => ({
-        text: t,
-        start: start + wi * wStep,
-        end: start + (wi + 1) * wStep,
-      })),
-      lang: detectLang(text),
+      words: tokens.map((t, wi) => {
+        const d = (weights[wi] / wt) * (span * 0.9);
+        const w = { text: t, start: wc, end: wc + d };
+        wc += d;
+        return w;
+      }),
+      lang,
       repeats: counts.get(normText(text)) ?? 1,
     };
   });

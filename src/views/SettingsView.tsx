@@ -6,6 +6,7 @@ import { REGIONS, regionDef } from '../services/regions';
 import { libraryStore, SHORTCUT_ACTIONS, prettyShortcut, ShortcutAction } from '../services/libraryStore';
 import { audioEngine } from '../services/audioEngine';
 import { THEME_PRESETS, applyTheme, getThemeId, getThemePreset } from '../services/theme';
+import { isPremiumActive } from '../services/premiumStore';
 import freqIcon from '../assets/freq-icon.png';
 import { FlatScrubber } from '../components/FlatScrubber';
 import { QUALITY_PRESET_EVENT } from '../components/PlayerBar';
@@ -592,7 +593,7 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
           </div>
 
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px' }}>
-            {THEME_PRESETS.map(t => {
+            {THEME_PRESETS.filter(t => t.id !== 'gold' || isPremiumActive()).map(t => {
               const active = t.id === themeId;
               return (
                 <button

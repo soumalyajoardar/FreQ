@@ -258,10 +258,10 @@ const SearchViewComponent: React.FC<SearchViewProps> = ({
         <div
           className="fq-atmos-badge"
           style={{ position: 'absolute', right: query ? '46px' : '12px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }}
-          title="Origin Sounds spatial audio"
+          title="POWERED BY ORIGIN SOUNDS"
         >
-          <Sparkles size={10} color="#c4b5fd" />
-          <span>Powered by Origin Sounds</span>
+          <Sparkles size={10} color="#e2e8f0" />
+          <span>POWERED BY ORIGIN SOUNDS</span>
         </div>
 
         {query && (
@@ -410,6 +410,7 @@ const SearchViewComponent: React.FC<SearchViewProps> = ({
                   key={idx}
                   className="fq-card"
                   onClick={() => alb.tracks.length > 0 && handlePlayCollectionFromSearch(alb.tracks[0], alb.tracks)}
+                  onContextMenu={e => alb.tracks[0] && onTrackContextMenu?.(e, alb.tracks[0])}
                 >
                   <div className="fq-card-media">
                     {alb.artworkUrl ? (
@@ -442,6 +443,7 @@ const SearchViewComponent: React.FC<SearchViewProps> = ({
               <h2 className="fq-kicker" style={{ color: 'var(--text-muted)' }}>Top result</h2>
               <div
                 onClick={() => handlePlayFromSearch(topResult)}
+                onContextMenu={e => onTrackContextMenu?.(e, topResult)}
                 style={{
                   position: 'relative',
                   overflow: 'hidden',

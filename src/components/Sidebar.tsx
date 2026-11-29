@@ -13,6 +13,7 @@ import {
   Sparkles,
   ChevronsLeft,
   ChevronsRight,
+  Crown,
 } from 'lucide-react';
 import { AudioMode, UserPlaylist } from '../types';
 import freqIcon from '../assets/freq-icon.png';
@@ -30,6 +31,7 @@ interface SidebarProps {
   onOpenParty?: () => void;
   isInParty?: boolean;
   partyMembersCount?: number;
+  isPremium?: boolean;
 }
 
 const COLLAPSE_KEY = 'freq_sidebar_collapsed';
@@ -52,6 +54,7 @@ const SidebarComponent: React.FC<SidebarProps> = ({
   onOpenParty,
   isInParty,
   partyMembersCount = 0,
+  isPremium = false,
 }) => {
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     try {
@@ -173,6 +176,58 @@ const SidebarComponent: React.FC<SidebarProps> = ({
             )}
           </button>
         )}
+
+        <button
+          onClick={() => onNavigate('premium')}
+          className={`fq-nav${currentView === 'premium' ? ' is-active' : ''}`}
+          title={isPremium ? 'FreQ Premium' : 'Go Premium'}
+        >
+          <Crown size={17} strokeWidth={2} color={isPremium ? '#fbbf24' : 'currentColor'} />
+          <span
+            className="fq-label"
+            style={
+              isPremium
+                ? {
+                    fontWeight: 750,
+                    background: 'linear-gradient(95deg, #fef08a 0%, #fbbf24 55%, #f59e0b 100%)',
+                    WebkitBackgroundClip: 'text',
+                    backgroundClip: 'text',
+                    WebkitTextFillColor: 'transparent',
+                    color: '#fbbf24',
+                  }
+                : undefined
+            }
+          >
+            {isPremium ? 'FreQ Premium' : 'Go Premium'}
+          </span>
+          <span
+            className="fq-count"
+            style={
+              isPremium
+                ? {
+                    fontSize: '8.5px',
+                    fontWeight: 800,
+                    letterSpacing: '0.09em',
+                    padding: '2px 5px',
+                    borderRadius: '5px',
+                    border: '1px solid rgba(251, 191, 36, 0.45)',
+                    background: 'rgba(245, 158, 11, 0.16)',
+                    color: '#fde68a',
+                  }
+                : {
+                    fontSize: '8.5px',
+                    fontWeight: 700,
+                    letterSpacing: '0.09em',
+                    padding: '2px 5px',
+                    borderRadius: '5px',
+                    border: '1px solid rgba(255, 255, 255, 0.16)',
+                    color: 'var(--text-muted)',
+                  }
+            }
+          >
+            {isPremium ? 'GOLD' : 'SOON'}
+          </span>
+        </button>
       </nav>
 
       {/* Audio flavor */}

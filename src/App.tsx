@@ -37,6 +37,7 @@ import { ArtistDetailView } from './views/ArtistDetailView';
 import { AlbumDetailView } from './views/AlbumDetailView';
 import { SettingsView } from './views/SettingsView';
 import { PartyView } from './views/PartyView';
+import { PremiumView } from './views/PremiumView';
 
 import { AudioMode, DuplicateGroup, MediaTrack, RepeatMode, SmartMix, UserPlaylist } from './types';
 import { audioEngine } from './services/audioEngine';
@@ -49,6 +50,8 @@ import { buildContinuationQueue, CONTINUATION_LIMIT } from './services/continuat
 import { isAlternateUploadMatch, isSameSong, shouldUseContinuation } from './services/vibeMatch';
 import { regionFromLocale } from './services/regions';
 import { playbackManager } from './services/playbackManager';
+import { fetchLyrics } from './services/lyrics';
+import { isPremiumActive, PREMIUM_EVENT } from './services/premiumStore';
 import { isPlayableSource, sourceUrlOf } from './services/playbackSource';
 import { clampQueueIndex, cycleRepeatMode } from './services/playbackQueueLogic';
 import { ConfirmDialog, CreatePlaylistDialog, ToastItem, ToastStack } from './components/FreqDialogs';
@@ -210,6 +213,13 @@ export const App: React.FC = () => {
   // Navigation State
   const [currentView, setCurrentView] = useState<string>('home');
   const [activeParam, setActiveParam] = useState<string | undefined>(undefined);
+  const [isPremium, setIsPremium] = useState<boolean>(() => isPremiumActive());
+
+  useEffect(() => {
+    const syncPremium = () => setIsPremium(isPremiumActive());
+    window.addEventListener(PREMIUM_EVENT, syncPremium);
+    return () => window.removeEventListener(PREMIUM_EVENT, syncPremium);
+  }, []);
 
   // Clicking the native "update available" toast focuses FreQ and opens the
   // Settings update card.
@@ -900,6 +910,8 @@ export const App: React.FC = () => {
     setDuration(0);
     setCurrentTrack(track);
     libraryStore.recordPlayed(track);
+    // Warm dynamic lyrics immediately in the background so opening Lyrics is instant.
+    void fetchLyrics(track.id, track.title, track.artist, track.album, track.durationSeconds).catch(() => {});
 
     let newQueue = playlist && playlist.length > 0 ? [...playlist] : [track];
     let newIndex = newQueue.findIndex(t => t.id === track.id);
@@ -2022,6 +2034,7 @@ export const App: React.FC = () => {
           onOpenParty={() => handleNavigate('party')}
           isInParty={isInParty}
           partyMembersCount={partyMembersCount}
+          isPremium={isPremium}
         />
 
         <div className="fq-main">
@@ -2031,6 +2044,7 @@ export const App: React.FC = () => {
             <GlobalSearch
               onSearchSubmit={q => handleNavigate('search', q)}
               onPlayTrack={handlePlayTrack}
+              onTrackContextMenu={(e, track) => { e.preventDefault(); setContextMenu({ x: e.clientX, y: e.clientY, track }); }}
             />
           )}
 
@@ -2222,6 +2236,7 @@ export const App: React.FC = () => {
               stats={playStats}
               totalMs={playStats.reduce((sum, s) => sum + (s.totalMs || 0), 0)}
               onPlayTrack={(t, q) => handlePlayTrack(t, q)}
+              onTrackContextMenu={(e, track) => { e.preventDefault(); setContextMenu({ x: e.clientX, y: e.clientY, track }); }}
             />
           )}
 
@@ -2233,6 +2248,10 @@ export const App: React.FC = () => {
               duration={duration}
               onNavigate={handleNavigate}
             />
+          )}
+
+          {currentView === 'premium' && (
+            <PremiumView onToast={pushToast} />
           )}
             </div>
 

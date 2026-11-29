@@ -13,6 +13,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '3.1.0',
+    date: '2026-11-29',
+    title: 'Dynamic lyrics polish, Liquid Glass buttons & Origin shine',
+    items: [
+      'Dynamic lyrics load immediately when a track begins without stalling on "Finding lyrics…", with fast LRCLIB + duration-matched word sync.',
+      'Fixed Hindi and ballad lyric timing drift — rejects mismatched MV/remix durations, preserves leading word tags, learns song pace, and smooths playback clock jitter.',
+      'Added the En toggle (press T) inside full-screen Dynamic Lyrics to switch smoothly between original script and Hinglish/Romanized English while keeping exact word timing.',
+      'Fixed right-click track menu (Play now, Play next, Add to queue, Playlist, Liked, Trim, Offline download) across Search results, Top Result, Home albums, Downloads and Insights.',
+      'Upgraded buttons to larger lightly-lit translucent Liquid Glass gradients, added a chrome shine sweep to the "POWERED BY ORIGIN SOUNDS" badge, and synced Home hero artwork to the active mood songs.',
+      'Added a Go Premium "Coming Soon" tab below Listen Together with exclusive 24K Gold preview support.',
+    ],
+  },
+  {
     version: '3.0.0',
     date: '2026-11-28',
     title: 'FreQ 3.0 — Instant track startup, kinetic lyrics & desktop integration',

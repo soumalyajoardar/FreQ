@@ -10,6 +10,7 @@ interface StatsViewProps {
   stats: PlayStatEntry[];
   totalMs: number;
   onPlayTrack: (track: MediaTrack, queue?: MediaTrack[]) => void;
+  onTrackContextMenu?: (e: React.MouseEvent, track: MediaTrack) => void;
 }
 
 function dayKeyN(n: number): { key: string; label: string } {
@@ -23,7 +24,7 @@ function dayKeyN(n: number): { key: string; label: string } {
   };
 }
 
-export const StatsView: React.FC<StatsViewProps> = ({ stats, totalMs, onPlayTrack }) => {
+export const StatsView: React.FC<StatsViewProps> = ({ stats, totalMs, onPlayTrack, onTrackContextMenu }) => {
   const topTracks = stats.slice(0, 5);
 
   const artistAgg = new Map<string, { name: string; count: number; ms: number; artworkUrl: string | null }>();
@@ -119,6 +120,7 @@ export const StatsView: React.FC<StatsViewProps> = ({ stats, totalMs, onPlayTrac
             <div
               key={s.track.id}
               onClick={() => onPlayTrack(s.track)}
+              onContextMenu={e => onTrackContextMenu?.(e, s.track)}
               onMouseEnter={() => playbackManager.scheduleHoverPrefetch(s.track)}
               onMouseLeave={() => playbackManager.cancelHoverPrefetch(s.track.id)}
               className="fq-trow"

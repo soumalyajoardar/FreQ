@@ -107,30 +107,48 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
   const activeLyricRef = useRef<HTMLDivElement>(null);
   const lastLyricScrollRef = useRef(-1);
 
-  // Fetch lyrics whenever current track changes
+  const lyricsLookupRef = useRef<{ trackId: string; dur: number }>({ trackId: '', dur: 0 });
+
+  // Fetch lyrics on track change, and re-match if real audio duration arrives (>6s off initial metadata).
   useEffect(() => {
     if (!currentTrack) {
       setLyrics(null);
+      lyricsLookupRef.current = { trackId: '', dur: 0 };
       return;
     }
+    const targetDur = Math.round(duration || currentTrack.durationSeconds || 0);
+    const prev = lyricsLookupRef.current;
+    const trackChanged = prev.trackId !== currentTrack.id;
+    const durationShifted = !trackChanged && targetDur > 0 && Math.abs(targetDur - prev.dur) > 6;
+    if (!trackChanged && !durationShifted) return;
+
+    lyricsLookupRef.current = { trackId: currentTrack.id, dur: targetDur };
     let isMounted = true;
-    setIsLyricsLoading(true);
+    if (trackChanged) setIsLyricsLoading(true);
     fetchLyrics(
       currentTrack.id,
       currentTrack.title,
       currentTrack.artist,
       currentTrack.album,
-      currentTrack.durationSeconds
+      targetDur || undefined,
+      fast => {
+        if (isMounted) {
+          setLyrics(fast);
+          setIsLyricsLoading(false);
+        }
+      }
     ).then(res => {
       if (isMounted) {
         setLyrics(res);
         setIsLyricsLoading(false);
       }
+    }).catch(() => {
+      if (isMounted) setIsLyricsLoading(false);
     });
     return () => {
       isMounted = false;
     };
-  }, [currentTrack?.id]);
+  }, [currentTrack?.id, duration]);
 
   // Auto-scroll synced lyrics only when the active line changes. The clock
   // fires 10x/sec, and re-triggering smooth scroll every tick fights itself.
@@ -177,38 +195,40 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
   const upcoming = queue.slice(queueIndex + 1);
 
   const iconBtn: React.CSSProperties = {
-    width: '36px',
-    height: '36px',
-    borderRadius: '10px',
+    width: '40px',
+    height: '40px',
+    borderRadius: '12px',
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(255, 255, 255, 0.045)',
-    backdropFilter: 'blur(12px)',
-    WebkitBackdropFilter: 'blur(12px)',
-    border: '1px solid var(--line)',
+    background: 'linear-gradient(165deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.04) 48%, rgba(255, 255, 255, 0.08) 100%)',
+    backdropFilter: 'blur(14px) saturate(160%)',
+    WebkitBackdropFilter: 'blur(14px) saturate(160%)',
+    border: '1px solid rgba(255, 255, 255, 0.18)',
+    boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.28), inset 0 -1px 0 rgba(0, 0, 0, 0.28), 0 6px 18px rgba(0, 0, 0, 0.24)',
     color: 'var(--text-secondary)',
-    transition: 'background 0.15s ease, color 0.15s ease, border-color 0.15s ease',
+    transition: 'background 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.15s ease',
   };
 
   const iconBtnActive: React.CSSProperties = {
     ...iconBtn,
-    backgroundColor: 'rgba(244, 244, 246, 0.95)',
-    borderColor: 'transparent',
+    background: 'linear-gradient(160deg, rgba(255, 255, 255, 0.98) 0%, rgba(236, 236, 242, 0.92) 100%)',
+    borderColor: 'rgba(255, 255, 255, 0.65)',
+    boxShadow: 'inset 0 1px 0 #ffffff, 0 8px 22px rgba(255, 255, 255, 0.18)',
     color: '#08080c',
   };
 
   const hoverOn = (e: React.MouseEvent<HTMLButtonElement>, active = false) => {
     if (active) return;
-    e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.09)';
+    e.currentTarget.style.background = 'linear-gradient(165deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.07) 48%, rgba(255, 255, 255, 0.12) 100%)';
     e.currentTarget.style.color = '#fff';
-    e.currentTarget.style.borderColor = 'var(--line-strong)';
+    e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.28)';
   };
   const hoverOff = (e: React.MouseEvent<HTMLButtonElement>, active = false) => {
     if (active) return;
-    e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.045)';
+    e.currentTarget.style.background = 'linear-gradient(165deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.04) 48%, rgba(255, 255, 255, 0.08) 100%)';
     e.currentTarget.style.color = 'var(--text-secondary)';
-    e.currentTarget.style.borderColor = 'var(--line)';
+    e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.16)';
   };
 
   const flavors: { id: AudioMode; label: string }[] = [
@@ -337,8 +357,10 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
               style={{
                 ...iconBtn,
                 color: isLiked ? 'var(--accent-cyan)' : 'var(--text-secondary)',
-                borderColor: isLiked ? 'rgba(var(--accent-rgb), 0.34)' : 'var(--line)',
-                backgroundColor: isLiked ? 'rgba(var(--accent-rgb), 0.1)' : 'rgba(255, 255, 255, 0.045)',
+                borderColor: isLiked ? 'rgba(var(--accent-rgb), 0.42)' : 'rgba(255, 255, 255, 0.16)',
+                background: isLiked
+                  ? 'linear-gradient(165deg, rgba(var(--accent-rgb), 0.24) 0%, rgba(var(--accent-rgb), 0.1) 100%)'
+                  : iconBtn.background,
               }}
               onMouseEnter={e => { if (!isLiked) hoverOn(e); }}
               onMouseLeave={e => { if (!isLiked) hoverOff(e); }}
@@ -552,22 +574,27 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
                   onClick={onPlayPause}
                   title={isPlaying ? 'Pause' : 'Play'}
                   style={{
-                    width: '58px',
-                    height: '58px',
+                    width: '64px',
+                    height: '64px',
                     borderRadius: '50%',
-                    backgroundColor: 'var(--accent-cyan)',
-                    color: 'var(--accent-ink)',
+                    background:
+                      'radial-gradient(120% 100% at 20% 0%, rgba(255, 255, 255, 0.32) 0%, transparent 56%), linear-gradient(145deg, rgba(var(--accent-rgb), 0.36) 0%, rgba(var(--accent-rgb), 0.16) 55%, rgba(255, 255, 255, 0.08) 100%)',
+                    border: '1px solid rgba(var(--accent-rgb), 0.5)',
+                    backdropFilter: 'blur(16px) saturate(180%)',
+                    WebkitBackdropFilter: 'blur(16px) saturate(180%)',
+                    color: '#ffffff',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    boxShadow: '0 12px 30px rgba(var(--accent-rgb), 0.28)',
+                    boxShadow:
+                      'inset 0 1px 0 rgba(255, 255, 255, 0.52), inset 0 -1px 0 rgba(var(--accent-rgb), 0.24), inset 0 0 20px rgba(var(--accent-rgb), 0.18), 0 12px 30px rgba(var(--accent-rgb), 0.26)',
                     transition: 'transform 0.15s',
                   }}
                   onMouseEnter={e => { e.currentTarget.style.transform = 'scale(1.06)'; }}
                   onMouseLeave={e => { e.currentTarget.style.transform = 'scale(1)'; }}
                 >
                   {isLoading ? (
-                    <div style={{ width: '27px', height: '27px', borderRadius: '50%', border: '3px solid rgba(8, 8, 12, 0.25)', borderTopColor: '#08080c', animation: 'freqSpin 0.8s linear infinite' }} />
+                    <div style={{ width: '27px', height: '27px', borderRadius: '50%', border: '3px solid rgba(255, 255, 255, 0.26)', borderTopColor: '#ffffff', animation: 'freqSpin 0.8s linear infinite' }} />
                   ) : isPlaying ? (
                     <Pause size={27} fill="currentColor" />
                   ) : (

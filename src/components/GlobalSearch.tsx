@@ -9,6 +9,7 @@ import { useExitTransition } from './useExitTransition';
 interface GlobalSearchProps {
   onSearchSubmit: (query: string) => void;
   onPlayTrack: (track: MediaTrack) => void;
+  onTrackContextMenu?: (e: React.MouseEvent, track: MediaTrack) => void;
   placeholder?: string;
 }
 
@@ -17,6 +18,7 @@ interface GlobalSearchProps {
 export const GlobalSearch: React.FC<GlobalSearchProps> = ({
   onSearchSubmit,
   onPlayTrack,
+  onTrackContextMenu,
   placeholder = 'Search songs, artists, albums…',
 }) => {
   const [query, setQuery] = useState('');
@@ -195,9 +197,9 @@ export const GlobalSearch: React.FC<GlobalSearchProps> = ({
         />
 
         <div className="fq-search-tail">
-          <span className="fq-atmos-badge" style={{ height: '22px', pointerEvents: 'none' }} title="Origin Sounds spatial audio">
-            <Sparkles size={10} color="#c4b5fd" />
-            <span>Powered by Origin Sounds</span>
+          <span className="fq-atmos-badge" style={{ height: '24px', pointerEvents: 'none' }} title="POWERED BY ORIGIN SOUNDS">
+            <Sparkles size={10} color="#e2e8f0" />
+            <span>POWERED BY ORIGIN SOUNDS</span>
           </span>
           <button type="submit" className="fq-search-go" title="Search">
             <ArrowRight size={16} strokeWidth={2.4} />
@@ -251,6 +253,7 @@ export const GlobalSearch: React.FC<GlobalSearchProps> = ({
                     setOpen(false);
                     onPlayTrack(t);
                   }}
+                  onContextMenu={e => onTrackContextMenu?.(e, t)}
                   className="fq-suggest-row"
                 >
                   <SquareArt

@@ -47,6 +47,7 @@ const LibraryViewComponent: React.FC<LibraryViewProps> = ({
   onDeletePlaylist,
   onRenamePlaylist,
   onImportPlaylistLink,
+  onTrackContextMenu,
 }) => {
   const [showImportLink, setShowImportLink] = React.useState(false);
 
@@ -220,7 +221,7 @@ const LibraryViewComponent: React.FC<LibraryViewProps> = ({
 
           <div className="fq-table">
             {downloadedTracks.map(d => (
-              <div key={d.track.id} className="fq-trow" onClick={() => onPlayTrack(d.track)} style={{ cursor: 'pointer' }}>
+              <div key={d.track.id} className="fq-trow" onClick={() => onPlayTrack(d.track)} onContextMenu={e => onTrackContextMenu?.(e, d.track)} style={{ cursor: 'pointer' }}>
                 <SquareArt src={d.track.artworkUrl} videoId={d.track.id} alt={d.track.title} fit="cover" style={{ width: '38px', height: '38px', borderRadius: '8px', flexShrink: 0 }} />
                 <div className="fq-tmain" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: '2px' }}>
                   <span className="fq-ttitle">{d.track.title}</span>

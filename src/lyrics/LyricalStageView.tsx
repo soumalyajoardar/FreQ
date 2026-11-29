@@ -10,12 +10,14 @@ import freqIcon from '../assets/freq-icon.png';
 import { AmbientBackground } from './AmbientBackground';
 import { FitBox } from './FitBox';
 import { extractPalette, fallbackPalette, hashString, Palette } from './palette';
-import { fitFont, KineticLine, LABEL, langAttr, lineAt, lyricShadow, toKineticLines, vivid } from './shared';
+import { detectLang as detectSubtitleLang, fitFont, KineticLine, LABEL, langAttr, lineAt, lyricShadow, toKineticLines, vivid } from './shared';
+import { canTransliterateLyrics, transliterateLine } from './transliterate';
 import { chooseScene, GraphStream, isGraph, Scene, TemplateChoice, TEMPLATES } from './templates';
 import { prefersReducedMotion, springTiming } from './waapi';
 
 const LEAD_SECONDS = 0.15;
 const TEMPLATE_KEY = 'freq_lyrical_template_v1';
+const ROMANIZE_KEY = 'freq_lyrical_romanize_v1';
 
 const TEMPLATE_OPTIONS: { id: TemplateChoice; label: string }[] = [
   { id: 'auto', label: 'Auto style' },
@@ -148,6 +150,12 @@ export const LyricalStageView: React.FC<LyricalStageViewProps> = ({
   onCollapsePlayer,
 }) => {
   const songSeed = useMemo(() => hashString(`${track.id}:${track.title}:${track.artist}`), [track.id, track.title, track.artist]);
+  const [playNonce, setPlayNonce] = useState(0);
+  useEffect(() => {
+    setPlayNonce(Math.floor(Math.random() * 0xffffffff));
+  }, [track.id]);
+  const effectiveSeed = (songSeed ^ playNonce) >>> 0;
+
   const [palette, setPalette] = useState<Palette>(() => fallbackPalette(songSeed));
   const [templateChoice, setTemplateChoice] = useState<TemplateChoice>(() => {
     try {
@@ -156,17 +164,41 @@ export const LyricalStageView: React.FC<LyricalStageViewProps> = ({
     } catch {}
     return 'auto';
   });
+  const [romanize, setRomanize] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(ROMANIZE_KEY) === 'true';
+    } catch {}
+    return false;
+  });
+  const toggleRomanize = () => {
+    setRomanize(prev => {
+      const next = !prev;
+      try {
+        localStorage.setItem(ROMANIZE_KEY, String(next));
+      } catch {}
+      return next;
+    });
+  };
+
   const [offsetSec, setOffsetSec] = useState<number>(() => getLyricsOffsetMs(track.id) / 1000);
   const [pos, setPos] = useState<Position>({ mode: 'intro', line: -1, revealed: 0 });
   const [idleUi, setIdleUi] = useState(false);
 
   const posRef = useRef(pos);
+  const positionRef = useRef(position);
+  positionRef.current = position;
+  const clockRef = useRef<{ trackId: string; lastRaw: number; smooth: number }>({
+    trackId: '',
+    lastRaw: 0,
+    smooth: 0,
+  });
   const rootRef = useRef<HTMLDivElement>(null);
   const lastRipple = useRef({ line: -1, revealed: 0 });
   const idleTimer = useRef<number | null>(null);
 
   useEffect(() => {
     setOffsetSec(getLyricsOffsetMs(track.id) / 1000);
+    clockRef.current = { trackId: track.id, lastRaw: 0, smooth: 0 };
   }, [track.id]);
 
   // Extract album-art palette per track
@@ -182,17 +214,33 @@ export const LyricalStageView: React.FC<LyricalStageViewProps> = ({
     };
   }, [track.artworkUrl, songSeed]);
 
-  const lines = useMemo(
+  const rawLines = useMemo(
     () => toKineticLines(lyrics, duration || track.durationSeconds || 180),
     [lyrics, duration, track.durationSeconds]
   );
+  const canRomanize = useMemo(() => canTransliterateLyrics(rawLines), [rawLines]);
+  const lines = useMemo(
+    () => (romanize ? rawLines.map(transliterateLine) : rawLines),
+    [rawLines, romanize]
+  );
 
-  // 60fps word-by-word sync loop reading live HTMLAudioElement.currentTime
+  // 60fps word-by-word sync loop with monotonic anti-jitter guard (snaps on seek, ignores tiny backward buffer noise).
   useEffect(() => {
     let raf = 0;
     const tick = () => {
-      const liveTime = audioEngine.getCurrentTime() || position;
-      const t = liveTime + LEAD_SECONDS - offsetSec;
+      const engineTrack = audioEngine.getCurrentTrack();
+      const rawTime = engineTrack?.id === track.id ? audioEngine.getCurrentTime() : positionRef.current;
+      const clk = clockRef.current;
+      if (clk.trackId !== track.id || Math.abs(rawTime - clk.lastRaw) > 0.35) {
+        clk.trackId = track.id;
+        clk.smooth = rawTime;
+      } else {
+        const backward = clk.smooth - rawTime;
+        if (backward <= 0 || backward > 0.25) clk.smooth = rawTime;
+      }
+      clk.lastRaw = rawTime;
+
+      const t = clk.smooth + LEAD_SECONDS - offsetSec;
       const li = lineAt(lines, t);
       let next: Position;
       if (li < 0 || !lines[li]) {
@@ -216,7 +264,7 @@ export const LyricalStageView: React.FC<LyricalStageViewProps> = ({
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [lines, offsetSec, position]);
+  }, [lines, offsetSec, track.id]);
 
   // Trigger WebGL glass ripples on every word
   useEffect(() => {
@@ -244,7 +292,7 @@ export const LyricalStageView: React.FC<LyricalStageViewProps> = ({
     return () => cancelAnimationFrame(id);
   }, [pos, lines]);
 
-  // `[` / `]` keyboard nudge support
+  // `[` / `]` keyboard nudge + `T` English/Romanize toggle
   const nudgeOffset = (deltaSec: number) => {
     setOffsetSec(prev => {
       const next = Math.round((prev + deltaSec) * 100) / 100;
@@ -259,10 +307,11 @@ export const LyricalStageView: React.FC<LyricalStageViewProps> = ({
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
       if (e.key === '[') nudgeOffset(-0.25);
       else if (e.key === ']') nudgeOffset(0.25);
+      else if ((e.key === 't' || e.key === 'T') && canRomanize) toggleRomanize();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  });
+  }, [canRomanize, track.id]);
 
   // Gentle auto-fade for chrome during Graph / playback after 3.5s idle
   const bumpIdle = () => {
@@ -281,17 +330,20 @@ export const LyricalStageView: React.FC<LyricalStageViewProps> = ({
   }, [isPlaying]);
 
   const forced = templateChoice === 'auto' ? undefined : templateChoice;
-  const scenes = useMemo(() => lines.map(l => chooseScene(l, songSeed, forced)), [lines, songSeed, forced]);
+  const scenes = useMemo(() => lines.map(l => chooseScene(l, effectiveSeed, forced)), [lines, effectiveSeed, forced]);
   const currentLine = pos.line >= 0 ? lines[pos.line] : undefined;
   const hasSynced = (lyrics?.synced?.length ?? 0) > 0;
+  const isInstrumental = !!lyrics?.instrumental;
   const noLyrics = lines.length === 0;
   const caption = isLyricsLoading
     ? 'Finding lyrics…'
-    : noLyrics
-      ? 'No lyrics available for this song'
-      : !hasSynced
-        ? 'Approximate timing (plain lyrics)'
-        : undefined;
+    : isInstrumental
+      ? 'Instrumental'
+      : noLyrics
+        ? 'No lyrics available for this song'
+        : !hasSynced
+          ? 'Timing is estimated for this song'
+          : undefined;
 
   let content: React.ReactNode;
   let stageKey: string;
@@ -323,11 +375,29 @@ export const LyricalStageView: React.FC<LyricalStageViewProps> = ({
     unclipped = true;
     content = (
       <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', textTransform: 'uppercase' }}>
-        <GraphStream lines={lines} from={from} to={to} current={pos.line} revealed={pos.revealed} palette={palette} seed={songSeed} />
+        <GraphStream lines={lines} from={from} to={to} current={pos.line} revealed={pos.revealed} palette={palette} seed={effectiveSeed} />
+        {currentLine.sub && (
+          <p
+            lang={detectSubtitleLang(currentLine.sub)}
+            style={{
+              position: 'absolute',
+              bottom: '2cqh',
+              maxWidth: '80cqw',
+              textAlign: 'center',
+              fontSize: 'clamp(15px, 1.5cqw, 22px)',
+              fontWeight: 500,
+              textTransform: 'none',
+              color: 'rgba(235, 235, 245, 0.72)',
+              margin: 0,
+            }}
+          >
+            {currentLine.sub}
+          </p>
+        )}
       </div>
     );
   } else {
-    const lineSeed = (songSeed ^ hashString(currentLine.text)) >>> 0;
+    const lineSeed = (effectiveSeed ^ hashString(currentLine.text)) >>> 0;
     const scene = scenes[pos.line];
     stageKey = `line-${pos.line}`;
     content = (
@@ -337,6 +407,24 @@ export const LyricalStageView: React.FC<LyricalStageViewProps> = ({
         style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', textTransform: 'uppercase' }}
       >
         <LineText line={currentLine} scene={scene} revealed={pos.revealed} palette={palette} seed={lineSeed} />
+        {currentLine.sub && (
+          <p
+            lang={detectSubtitleLang(currentLine.sub)}
+            style={{
+              position: 'absolute',
+              bottom: '2cqh',
+              maxWidth: '80cqw',
+              textAlign: 'center',
+              fontSize: 'clamp(15px, 1.5cqw, 22px)',
+              fontWeight: 500,
+              textTransform: 'none',
+              color: 'rgba(235, 235, 245, 0.72)',
+              margin: 0,
+            }}
+          >
+            {currentLine.sub}
+          </p>
+        )}
       </div>
     );
   }
@@ -377,9 +465,9 @@ export const LyricalStageView: React.FC<LyricalStageViewProps> = ({
           onClick={onCollapsePlayer}
           title="Minimize player"
           className="ls-glass"
-          style={{ width: 36, height: 36, borderRadius: 10, display: 'grid', placeItems: 'center', color: '#fff', cursor: 'pointer' }}
+          style={{ width: 40, height: 40, borderRadius: 12, display: 'grid', placeItems: 'center', color: '#fff', cursor: 'pointer' }}
         >
-          <ChevronDown size={18} />
+          <ChevronDown size={19} />
         </button>
 
         <div className="ls-glass" style={{ display: 'inline-flex', alignItems: 'center', gap: 10, padding: '6px 14px', borderRadius: 999 }}>
@@ -416,7 +504,7 @@ export const LyricalStageView: React.FC<LyricalStageViewProps> = ({
           onClick={onCloseLyrics}
           title="Back to album artwork"
           className="ls-glass"
-          style={{ height: 36, padding: '0 13px', borderRadius: 10, display: 'inline-flex', alignItems: 'center', gap: 6, color: '#fff', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}
+          style={{ height: 40, padding: '0 15px', borderRadius: 12, display: 'inline-flex', alignItems: 'center', gap: 7, color: '#fff', fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}
         >
           <X size={15} />
           <span>Close lyrics</span>
@@ -484,17 +572,19 @@ export const LyricalStageView: React.FC<LyricalStageViewProps> = ({
               onClick={onPlayPause}
               title={isPlaying ? 'Pause' : 'Play'}
               style={{
-                width: 36,
-                height: 36,
+                width: 40,
+                height: 40,
                 borderRadius: '50%',
-                background: '#ffffff',
+                background: 'radial-gradient(120% 100% at 22% 0%, rgba(255,255,255,0.98), rgba(235,235,244,0.88))',
+                border: '1px solid rgba(255,255,255,0.65)',
+                boxShadow: 'inset 0 1px 0 #ffffff, 0 6px 18px rgba(0,0,0,0.3)',
                 color: '#09090d',
                 display: 'grid',
                 placeItems: 'center',
                 cursor: 'pointer',
               }}
             >
-              {isPlaying ? <Pause size={17} fill="currentColor" /> : <Play size={17} fill="currentColor" style={{ marginLeft: 2 }} />}
+              {isPlaying ? <Pause size={18} fill="currentColor" /> : <Play size={18} fill="currentColor" style={{ marginLeft: 2 }} />}
             </button>
             <button type="button" onClick={onNext} title="Next" style={{ color: '#fff', cursor: 'pointer', display: 'grid', placeItems: 'center' }}>
               <SkipForward size={18} fill="currentColor" />
@@ -524,14 +614,15 @@ export const LyricalStageView: React.FC<LyricalStageViewProps> = ({
               } catch {}
             }}
             style={{
-              height: 30,
-              borderRadius: 10,
-              padding: '0 10px',
-              background: 'rgba(255,255,255,0.08)',
-              border: '1px solid rgba(255,255,255,0.14)',
+              height: 34,
+              borderRadius: 11,
+              padding: '0 12px',
+              background: 'linear-gradient(145deg, rgba(255,255,255,0.14), rgba(255,255,255,0.04))',
+              border: '1px solid rgba(255,255,255,0.18)',
+              boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.22)',
               color: '#fff',
-              fontSize: 12,
-              fontWeight: 500,
+              fontSize: 12.5,
+              fontWeight: 550,
               cursor: 'pointer',
             }}
           >
@@ -542,13 +633,82 @@ export const LyricalStageView: React.FC<LyricalStageViewProps> = ({
             ))}
           </select>
 
+          {/* Romanize / Only English Toggle */}
+          <button
+            type="button"
+            onClick={toggleRomanize}
+            disabled={!canRomanize}
+            aria-label={
+              !canRomanize
+                ? 'Lyrics already in Latin / English script'
+                : romanize
+                  ? 'Showing Romanized English (press T for original)'
+                  : 'Showing original script (press T for Romanized English)'
+            }
+            title={
+              !canRomanize
+                ? 'Lyrics already in Latin / English script'
+                : romanize
+                  ? 'Showing Romanized English (press T for original)'
+                  : 'Showing original script (press T for Romanized English)'
+            }
+            style={{
+              height: 34,
+              minWidth: 42,
+              padding: '0 12px',
+              borderRadius: 999,
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              fontSize: 13,
+              fontWeight: 700,
+              letterSpacing: '-0.02em',
+              transition: 'all 0.15s ease',
+              cursor: !canRomanize ? 'not-allowed' : 'pointer',
+              opacity: !canRomanize ? 0.42 : 1,
+              background:
+                !canRomanize
+                  ? 'rgba(255,255,255,0.05)'
+                  : romanize
+                    ? `linear-gradient(145deg, ${vivid(palette.accents[0])}cc, ${vivid(palette.accents[0])}66)`
+                    : 'linear-gradient(145deg, rgba(255,255,255,0.14), rgba(255,255,255,0.04))',
+              color:
+                !canRomanize
+                  ? 'rgba(235,235,245,0.5)'
+                  : '#ffffff',
+              border:
+                romanize && canRomanize
+                  ? `1px solid ${vivid(palette.accents[0])}`
+                  : '1px solid rgba(255,255,255,0.18)',
+              boxShadow:
+                romanize && canRomanize
+                  ? `inset 0 1px 0 rgba(255,255,255,0.45), 0 4px 16px ${vivid(palette.accents[0])}55`
+                  : 'inset 0 1px 0 rgba(255,255,255,0.2)',
+            }}
+          >
+            <span style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', lineHeight: 1, userSelect: 'none' }}>
+              <span>En</span>
+              {(!romanize || !canRomanize) && (
+                <svg
+                  style={{ position: 'absolute', inset: -2, width: 'calc(100% + 4px)', height: 'calc(100% + 4px)', pointerEvents: 'none' }}
+                  viewBox="0 0 20 20"
+                  fill="none"
+                  strokeLinecap="round"
+                >
+                  <line x1="3" y1="17" x2="17" y2="3" stroke="#000" strokeWidth="3.2" strokeOpacity="0.7" />
+                  <line x1="3" y1="17" x2="17" y2="3" stroke="currentColor" strokeWidth="2" />
+                </svg>
+              )}
+            </span>
+          </button>
+
           {/* Sync Nudge */}
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11, color: 'rgba(235,235,245,0.75)' }}>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, color: 'rgba(235,235,245,0.75)' }}>
             <button
               type="button"
               title="Lyrics earlier ([)"
               onClick={() => nudgeOffset(-0.25)}
-              style={{ padding: '4px 8px', borderRadius: 8, background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.12)', color: '#fff', cursor: 'pointer' }}
+              style={{ height: 34, padding: '0 10px', borderRadius: 10, background: 'linear-gradient(145deg, rgba(255,255,255,0.14), rgba(255,255,255,0.04))', border: '1px solid rgba(255,255,255,0.18)', boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.22)', color: '#fff', cursor: 'pointer' }}
             >
               -0.25s
             </button>
@@ -556,7 +716,7 @@ export const LyricalStageView: React.FC<LyricalStageViewProps> = ({
               type="button"
               title="Reset sync offset"
               onClick={() => nudgeOffset(-offsetSec)}
-              style={{ minWidth: 44, textAlign: 'center', fontVariantNumeric: 'tabular-nums', color: '#fff', cursor: 'pointer' }}
+              style={{ minWidth: 46, height: 34, textAlign: 'center', fontVariantNumeric: 'tabular-nums', color: '#fff', cursor: 'pointer' }}
             >
               {offsetSec === 0 ? '0.0s' : `${offsetSec > 0 ? '+' : ''}${offsetSec.toFixed(2)}s`}
             </button>
@@ -564,7 +724,7 @@ export const LyricalStageView: React.FC<LyricalStageViewProps> = ({
               type="button"
               title="Lyrics later (])"
               onClick={() => nudgeOffset(0.25)}
-              style={{ padding: '4px 8px', borderRadius: 8, background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.12)', color: '#fff', cursor: 'pointer' }}
+              style={{ height: 34, padding: '0 10px', borderRadius: 10, background: 'linear-gradient(145deg, rgba(255,255,255,0.14), rgba(255,255,255,0.04))', border: '1px solid rgba(255,255,255,0.18)', boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.22)', color: '#fff', cursor: 'pointer' }}
             >
               +0.25s
             </button>

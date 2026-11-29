@@ -260,8 +260,8 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
                     width: '17px',
                     height: '17px',
                     borderRadius: '50%',
-                    border: '2px solid rgba(8, 8, 12, 0.22)',
-                    borderTopColor: 'var(--accent-ink)',
+                    border: '2px solid rgba(255, 255, 255, 0.26)',
+                    borderTopColor: '#ffffff',
                     animation: 'freqSpin 0.8s linear infinite',
                   }}
                 />
