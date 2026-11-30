@@ -348,14 +348,14 @@ const SidebarComponent: React.FC<SidebarProps> = ({
           onClick={triggerHyperMode}
           disabled={hyperTransition === 'entering'}
           className={`fq-nav fq-hyper-btn${hyperMode ? ' is-hyper' : ''}`}
-          title={hyperMode ? 'Hyper Mode active — click to restore visuals, Canvas, and Audio DSP' : 'Gaming Hyper Mode — disables animations, glass, Canvas & Audio DSP for max game FPS'}
+          title={hyperMode ? 'Exit Hyper Mode' : 'Enter Hyper Mode'}
           style={{ height: '34px' }}
         >
           <Zap size={15} fill={hyperMode ? 'currentColor' : 'none'} />
           <span className="fq-label">Hyper Mode</span>
           {!collapsed && (
             <span className="fq-hyper-badge">
-              {hyperTransition === 'entering' ? '...' : hyperMode ? 'ON' : 'FPS'}
+              {hyperTransition === 'entering' ? '...' : hyperMode ? 'ON' : 'OFF'}
             </span>
           )}
         </button>

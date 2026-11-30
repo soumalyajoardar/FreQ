@@ -43,6 +43,7 @@ process.on('unhandledRejection', err => log('Unhandled Rejection:', err));
 
 let mainWindow: BrowserWindow | null = null;
 let hyperModeActive = false;
+let syncWindowPowerMode: (() => void) | null = null;
 
 // Only ever hand http(s) URLs to the OS browser. Anything else (file:, ms-msdt:,
 // javascript:, custom protocol handlers) is treated as hostile.
@@ -678,21 +679,19 @@ function createWindow() {
   mainWindow.on('enter-full-screen', applyPin);
   mainWindow.on('leave-full-screen', applyPin);
 
-  // Self-heal: if anything outside the app (a shell utility, a stray
-  // setAlwaysOnTop, a restored session) left the maximized window topmost,
-  // drop that flag the next time it takes focus or loses focus (blur).
-  // Alt+Tab would otherwise keep landing behind a window that covers the whole screen.
-  mainWindow.on('focus', () => {
-    if (mainWindow?.isMaximized() || mainWindow?.isFullScreen()) applyPin();
-  });
-  mainWindow.on('blur', () => {
-    if (mainWindow?.isMaximized() || mainWindow?.isFullScreen()) applyPin();
-  });
+  let windowBlurred = !mainWindow.isFocused();
 
-  const applyWindowPowerMode = (lowPower: boolean) => {
+  const applyWindowPowerMode = (hiddenOrMin?: boolean) => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
+    const hidden = hiddenOrMin !== undefined ? hiddenOrMin : (mainWindow.isMinimized() || !mainWindow.isVisible());
+    const lowPower = hidden || (hyperModeActive && windowBlurred);
     try {
       mainWindow.webContents.setBackgroundThrottling(lowPower || hyperModeActive);
+    } catch {}
+    try {
+      // Lower compositor frame cadence when unfocused/hidden in Hyper Mode so an
+      // unminimized window sitting behind a game consumes near-zero GPU/CPU.
+      mainWindow.webContents.setFrameRate(lowPower ? 1 : hyperModeActive ? 30 : 60);
     } catch {}
     if (lowPower || hyperModeActive) {
       try { canvasCache.clear(); } catch {}
@@ -701,6 +700,22 @@ function createWindow() {
       mainWindow.webContents.send('desktop-power-mode', lowPower);
     } catch {}
   };
+  syncWindowPowerMode = () => applyWindowPowerMode();
+
+  // Self-heal: if anything outside the app (a shell utility, a stray
+  // setAlwaysOnTop, a restored session) left the maximized window topmost,
+  // drop that flag the next time it takes focus or loses focus (blur).
+  // Alt+Tab would otherwise keep landing behind a window that covers the whole screen.
+  mainWindow.on('focus', () => {
+    windowBlurred = false;
+    if (mainWindow?.isMaximized() || mainWindow?.isFullScreen()) applyPin();
+    applyWindowPowerMode();
+  });
+  mainWindow.on('blur', () => {
+    windowBlurred = true;
+    if (mainWindow?.isMaximized() || mainWindow?.isFullScreen()) applyPin();
+    applyWindowPowerMode();
+  });
 
   // Track window bounds on minimize/restore for frameless custom chrome
   mainWindow.on('minimize', () => {
@@ -1218,15 +1233,7 @@ ipcMain.handle('desktop-set-mini-mode', (_event, on: boolean) => ({ mini: setMin
 
 ipcMain.handle('desktop-set-hyper-mode', (_event, on: boolean) => {
   hyperModeActive = !!on;
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    const windowHidden = mainWindow.isMinimized() || !mainWindow.isVisible();
-    try {
-      mainWindow.webContents.setBackgroundThrottling(hyperModeActive || windowHidden);
-    } catch {}
-    if (hyperModeActive) {
-      try { canvasCache.clear(); } catch {}
-    }
-  }
+  syncWindowPowerMode?.();
   return { hyper: hyperModeActive };
 });
 
@@ -1458,8 +1465,14 @@ ipcMain.handle('invalidate-stream', async (_event, videoId: string) => {
 // Background looping Canvas video extractor (yt-dlp H.264 mp4 video-only/muxed <=720p).
 const canvasCache = new Map<string, { url: string; expiresAt: number }>();
 const canvasInflight = new Map<string, Promise<{ videoUrl: string | null; fromCache: boolean }>>();
+let activeCanvasAbort: AbortController | null = null;
+let activeCanvasKey = '';
 
-async function resolveCanvasVideoUrl(payload: { videoId?: string; title?: string; artist?: string }): Promise<{ videoUrl: string | null; fromCache: boolean }> {
+async function resolveCanvasVideoUrl(
+  payload: { videoId?: string; title?: string; artist?: string },
+  signal?: AbortSignal,
+): Promise<{ videoUrl: string | null; fromCache: boolean }> {
+  if (signal?.aborted) return { videoUrl: null, fromCache: false };
   const ytdlp = resolveYtDlp();
   const rawTitle = typeof payload?.title === 'string' ? payload.title : '';
   const rawArtist = typeof payload?.artist === 'string' ? payload.artist : '';
@@ -1483,6 +1496,7 @@ async function resolveCanvasVideoUrl(payload: { videoId?: string; title?: string
       ['--no-warnings'],
     ];
     for (const extra of clientAttempts) {
+      if (signal?.aborted) return null;
       try {
         const { stdout } = await execFileAsync(
           ytdlp.cmd,
@@ -1497,7 +1511,7 @@ async function resolveCanvasVideoUrl(payload: { videoId?: string; title?: string
             '--dump-single-json',
             target,
           ],
-          { timeout: 22000, maxBuffer: 16 * 1024 * 1024 },
+          { timeout: 22000, maxBuffer: 16 * 1024 * 1024, signal },
         );
         const info: any = JSON.parse(stdout);
         const urlCandidate =
@@ -1509,6 +1523,7 @@ async function resolveCanvasVideoUrl(payload: { videoId?: string; title?: string
           return { url: urlCandidate, info };
         }
       } catch {
+        if (signal?.aborted) return null;
         // Try fallback client
       }
     }
@@ -1519,6 +1534,7 @@ async function resolveCanvasVideoUrl(payload: { videoId?: string; title?: string
   let topicFallback: { url: string } | null = null;
   if (hasYtId) {
     const direct = await extractDirectVideoUrl(`https://www.youtube.com/watch?v=${payload.videoId}`);
+    if (signal?.aborted) return { videoUrl: null, fromCache: false };
     if (direct) {
       const ch = String(direct.info?.channel || direct.info?.uploader || '').trim();
       const desc = String(direct.info?.description || '').trim();
@@ -1539,6 +1555,7 @@ async function resolveCanvasVideoUrl(payload: { videoId?: string; title?: string
     const artistWords = normWords(rawArtist);
 
     for (const suffix of ['official music video', 'official video', 'visualizer']) {
+      if (signal?.aborted) return { videoUrl: null, fromCache: false };
       try {
         const { stdout } = await execFileAsync(
           ytdlp.cmd,
@@ -1549,7 +1566,7 @@ async function resolveCanvasVideoUrl(payload: { videoId?: string; title?: string
             '--no-warnings',
             `ytsearch5:${searchQuery} ${suffix}`,
           ],
-          { timeout: 15000, maxBuffer: 16 * 1024 * 1024 },
+          { timeout: 15000, maxBuffer: 16 * 1024 * 1024, signal },
         );
         const searchData: any = JSON.parse(stdout);
         const entries: any[] = Array.isArray(searchData?.entries) ? searchData.entries : [];
@@ -1606,6 +1623,14 @@ async function resolveCanvasVideoUrl(payload: { videoId?: string; title?: string
 ipcMain.handle('get-canvas-video', async (_event, payload: { videoId?: string; title?: string; artist?: string }) => {
   if (hyperModeActive) return { videoUrl: null, fromCache: false };
   const key = `${payload?.videoId || ''}|${payload?.title || ''}|${payload?.artist || ''}`;
+
+  // Stop any previous track's in-flight extraction when switching to another song.
+  if (activeCanvasKey !== key && activeCanvasAbort) {
+    try { activeCanvasAbort.abort(); } catch {}
+    activeCanvasAbort = null;
+  }
+  activeCanvasKey = key;
+
   const cached = canvasCache.get(key);
   if (cached && Date.now() + 60_000 < cached.expiresAt && isValidStreamUrl(cached.url)) {
     canvasCache.delete(key);
@@ -1615,8 +1640,12 @@ ipcMain.handle('get-canvas-video', async (_event, payload: { videoId?: string; t
   const existing = canvasInflight.get(key);
   if (existing) return existing;
 
-  const job = resolveCanvasVideoUrl(payload || {})
+  const ac = new AbortController();
+  activeCanvasAbort = ac;
+
+  const job = resolveCanvasVideoUrl(payload || {}, ac.signal)
     .then((res: any) => {
+      if (ac.signal.aborted) return { videoUrl: null, fromCache: false };
       if (res?.videoUrl && isValidStreamUrl(res.videoUrl)) {
         const exp = typeof res.expiresAt === 'number' ? res.expiresAt : Date.now() + 3 * 60 * 60 * 1000;
         canvasCache.set(key, { url: res.videoUrl, expiresAt: exp });
@@ -1629,6 +1658,7 @@ ipcMain.handle('get-canvas-video', async (_event, payload: { videoId?: string; t
       return { videoUrl: null, fromCache: false };
     })
     .finally(() => {
+      if (activeCanvasAbort === ac) activeCanvasAbort = null;
       if (canvasInflight.get(key) === job) canvasInflight.delete(key);
     });
   canvasInflight.set(key, job);

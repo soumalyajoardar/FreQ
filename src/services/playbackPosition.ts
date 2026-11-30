@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 
 let currentPosition = 0;
+let suspended = false;
 const listeners = new Set<() => void>();
 
 /**
@@ -13,7 +14,18 @@ export const playbackPosition = {
     const next = Number.isFinite(sec) && sec >= 0 ? sec : 0;
     if (next === currentPosition) return;
     currentPosition = next;
-    listeners.forEach(fn => fn());
+    if (!suspended) {
+      listeners.forEach(fn => fn());
+    }
+  },
+  /** Pause UI listener notifications when backgrounded in Hyper Mode. */
+  setSuspended: (next: boolean) => {
+    const flag = !!next;
+    if (flag === suspended) return;
+    suspended = flag;
+    if (!suspended) {
+      listeners.forEach(fn => fn());
+    }
   },
   subscribe: (fn: () => void) => {
     listeners.add(fn);

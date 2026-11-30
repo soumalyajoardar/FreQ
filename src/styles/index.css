@@ -2004,6 +2004,39 @@ img { image-rendering: auto; content-visibility: auto; }
   background: linear-gradient(165deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0.08));
 }
 .fq-mini-btn:active { transform: scale(0.94); }
+.fq-mini-play {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(var(--accent-rgb, 168, 85, 247), 0.5);
+  background:
+    radial-gradient(120% 100% at 22% 0%, rgba(255, 255, 255, 0.28) 0%, transparent 56%),
+    linear-gradient(145deg, rgba(var(--accent-rgb, 168, 85, 247), 0.36) 0%, rgba(var(--accent-rgb, 168, 85, 247), 0.16) 55%, rgba(255, 255, 255, 0.08) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.44), 0 4px 12px rgba(var(--accent-rgb, 168, 85, 247), 0.25);
+  color: #ffffff;
+  cursor: pointer;
+  transition: transform var(--transition-fast), border-color var(--transition-fast), background var(--transition-fast);
+}
+.fq-mini-play:hover:not(:disabled) {
+  transform: scale(1.06);
+  border-color: rgba(var(--accent-rgb, 168, 85, 247), 0.72);
+}
+.fq-mini-play:active:not(:disabled) { transform: scale(0.94); }
+.fq-mini-play:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.fq-mini-spin {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.28);
+  border-top-color: #ffffff;
+  animation: freqSpin 0.8s linear infinite;
+}
 
 /* --------------------------------------------------------------------------
    Atmos-style spatial stage (direction pad + chips)
@@ -2384,7 +2417,7 @@ html.fq-low-power .np-atmosphere {
   display: none !important;
 }
 
-/* Hyper Mode: aggressive visual stripping for zero-overhead gaming playback */
+/* Hyper Mode: aggressive visual stripping & basic flat buttons for zero-overhead gaming */
 html.fq-hyper .fq-card:hover,
 html.fq-hyper .fq-icon-btn:hover,
 html.fq-hyper .fq-pill:hover,
@@ -2399,22 +2432,82 @@ html.fq-hyper .fq-dock,
 html.fq-hyper .fq-search-pill {
   background: #0d0f14 !important;
 }
+html.fq-hyper .fq-btn,
+html.fq-hyper .fq-icon-btn,
+html.fq-hyper .fq-chip,
+html.fq-hyper .fq-mini-btn,
+html.fq-hyper .fq-topbar-party,
+html.fq-hyper .glass-pill,
+html.fq-hyper .ls-glass,
+html.fq-hyper .ls-stage-root button,
+html.fq-hyper .ls-stage-root select,
+html.fq-hyper .fq-np-root button {
+  background-image: none !important;
+  box-shadow: none !important;
+  text-shadow: none !important;
+}
+html.fq-hyper .fq-btn,
+html.fq-hyper .fq-icon-btn,
+html.fq-hyper .fq-chip,
+html.fq-hyper .fq-mini-btn,
+html.fq-hyper .fq-topbar-party,
+html.fq-hyper .glass-pill,
+html.fq-hyper .ls-glass {
+  background: #171a22 !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+}
+html.fq-hyper .fq-btn:hover,
+html.fq-hyper .fq-icon-btn:hover,
+html.fq-hyper .fq-mini-btn:hover,
+html.fq-hyper .fq-topbar-party:hover,
+html.fq-hyper .glass-pill:hover {
+  background: #212530 !important;
+  border-color: rgba(255, 255, 255, 0.2) !important;
+}
+html.fq-hyper .fq-btn-primary,
+html.fq-hyper .fq-play-btn,
+html.fq-hyper .fq-mini-play {
+  background-image: none !important;
+  background: rgb(var(--accent-rgb)) !important;
+  border: 1px solid rgb(var(--accent-rgb)) !important;
+  box-shadow: none !important;
+  text-shadow: none !important;
+}
+html.fq-hyper .fq-btn-primary:hover,
+html.fq-hyper .fq-play-btn:hover,
+html.fq-hyper .fq-mini-play:hover:not(:disabled) {
+  background: rgb(var(--accent-rgb)) !important;
+  opacity: 0.9;
+  transform: none !important;
+}
+html.fq-hyper .fq-btn-ghost {
+  background: transparent !important;
+  border-color: transparent !important;
+}
+html.fq-hyper .fq-btn-ghost:hover {
+  background: #171a22 !important;
+  border-color: rgba(255, 255, 255, 0.12) !important;
+}
+html.fq-hyper .fq-chip-accent {
+  background: rgba(var(--accent-rgb), 0.18) !important;
+  border-color: rgba(var(--accent-rgb), 0.36) !important;
+}
 
-/* Sidebar Hyper Mode toggle */
+/* Sidebar Hyper Mode toggle (Crimson Red) */
 .fq-hyper-btn {
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(239, 68, 68, 0.16);
+  background: rgba(239, 68, 68, 0.04);
   margin-bottom: 4px;
 }
 .fq-hyper-btn:hover:not(:disabled) {
-  border-color: rgba(56, 189, 248, 0.38);
-  background: rgba(56, 189, 248, 0.08);
-  color: #e0f2fe;
+  border-color: rgba(239, 68, 68, 0.45);
+  background: rgba(239, 68, 68, 0.12);
+  color: #fecaca;
 }
 .fq-hyper-btn.is-hyper {
-  border-color: rgba(34, 211, 238, 0.55) !important;
-  background: rgba(34, 211, 238, 0.14) !important;
-  color: #67e8f9 !important;
+  border-color: rgba(239, 68, 68, 0.72) !important;
+  background: rgba(220, 38, 38, 0.2) !important;
+  color: #fca5a5 !important;
 }
 .fq-hyper-badge {
   margin-left: auto;
@@ -2423,16 +2516,16 @@ html.fq-hyper .fq-search-pill {
   letter-spacing: 0.08em;
   padding: 2px 6px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--text-muted);
+  background: rgba(239, 68, 68, 0.14);
+  color: #f87171;
   flex-shrink: 0;
 }
 .fq-hyper-btn.is-hyper .fq-hyper-badge {
-  background: rgba(34, 211, 238, 0.25);
-  color: #a5f3fc;
+  background: rgba(239, 68, 68, 0.34);
+  color: #fee2e2;
 }
 
-/* Warp-ignition animation played once right before Hyper Mode disables animations */
+/* Crimson plasma ignition overlay played right before Hyper Mode engages */
 .fq-hyper-intro {
   position: fixed;
   inset: 0;
@@ -2440,35 +2533,51 @@ html.fq-hyper .fq-search-pill {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: radial-gradient(circle at 50% 48%, rgba(8, 22, 40, 0.96) 0%, rgba(4, 6, 12, 0.98) 65%);
+  background: radial-gradient(circle at 50% 48%, rgba(44, 6, 12, 0.96) 0%, rgba(12, 3, 6, 0.985) 55%, rgba(4, 2, 4, 0.99) 100%);
   overflow: hidden;
   pointer-events: all;
   animation: fqHyperBackdrop 1.15s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+.fq-hyper-intro-vignette {
+  position: absolute;
+  inset: 0;
+  box-shadow: inset 0 0 180px rgba(220, 38, 38, 0.28);
+  animation: fqHyperVignette 1.15s ease-out forwards;
 }
 .fq-hyper-intro-grid {
   position: absolute;
   inset: -40px;
   background-image:
-    linear-gradient(to right, rgba(34, 211, 238, 0.06) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(34, 211, 238, 0.06) 1px, transparent 1px);
-  background-size: 46px 46px;
-  mask-image: radial-gradient(circle at center, black 15%, transparent 72%);
-  -webkit-mask-image: radial-gradient(circle at center, black 15%, transparent 72%);
+    linear-gradient(to right, rgba(239, 68, 68, 0.08) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(239, 68, 68, 0.08) 1px, transparent 1px);
+  background-size: 44px 44px;
+  mask-image: radial-gradient(circle at center, black 12%, transparent 72%);
+  -webkit-mask-image: radial-gradient(circle at center, black 12%, transparent 72%);
   animation: fqHyperGridWarp 1.15s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 .fq-hyper-intro-flash {
   position: absolute;
-  width: 520px;
-  height: 520px;
+  width: 620px;
+  height: 620px;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(34, 211, 238, 0.32) 0%, rgba(56, 189, 248, 0.08) 45%, transparent 70%);
+  background: radial-gradient(circle, rgba(244, 63, 94, 0.42) 0%, rgba(220, 38, 38, 0.14) 42%, transparent 70%);
   animation: fqHyperFlash 1.15s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+.fq-hyper-intro-sweep {
+  position: absolute;
+  left: -30%;
+  right: -30%;
+  height: 2px;
+  background: linear-gradient(90deg, transparent 0%, rgba(239, 68, 68, 0.85) 35%, #ffffff 50%, rgba(239, 68, 68, 0.85) 65%, transparent 100%);
+  box-shadow: 0 0 28px rgba(239, 68, 68, 0.9);
+  animation: fqHyperSweepBeam 0.72s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 .fq-hyper-intro-streak {
   position: absolute;
   height: 2px;
   border-radius: 999px;
-  background: linear-gradient(90deg, transparent, #22d3ee, #ffffff);
+  background: linear-gradient(90deg, transparent, #ef4444 45%, #fda4af 82%, #ffffff);
+  box-shadow: 0 0 12px rgba(239, 68, 68, 0.75);
   opacity: 0;
   transform: rotate(var(--fq-streak-rot, 0deg)) scaleX(0.3);
   animation: fqHyperStreak 0.72s cubic-bezier(0.16, 1, 0.3, 1) forwards;
@@ -2478,14 +2587,14 @@ html.fq-hyper .fq-search-pill {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 22px;
+  gap: 24px;
   text-align: center;
   animation: fqHyperCoreIn 1.15s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 .fq-hyper-intro-rings {
   position: relative;
-  width: 124px;
-  height: 124px;
+  width: 136px;
+  height: 136px;
   display: grid;
   place-items: center;
 }
@@ -2495,74 +2604,60 @@ html.fq-hyper .fq-search-pill {
   border-radius: 50%;
   border: 2px solid transparent;
 }
+.fq-hyper-ring-halo {
+  inset: -12px;
+  border: 1px dashed rgba(244, 63, 94, 0.45);
+  animation: fqHyperSpinCCW 2.2s linear infinite;
+}
 .fq-hyper-ring-outer {
-  border-top-color: #22d3ee;
-  border-right-color: rgba(56, 189, 248, 0.45);
-  animation: fqHyperSpinCW 0.95s linear infinite;
+  border-top-color: #ef4444;
+  border-right-color: rgba(244, 63, 94, 0.6);
+  filter: drop-shadow(0 0 10px rgba(239, 68, 68, 0.8));
+  animation: fqHyperSpinCW 0.8s linear infinite;
 }
 .fq-hyper-ring-inner {
-  inset: 14px;
-  border-bottom-color: #818cf8;
-  border-left-color: rgba(34, 211, 238, 0.5);
-  animation: fqHyperSpinCCW 0.75s linear infinite;
+  inset: 16px;
+  border-bottom-color: #fb7185;
+  border-left-color: rgba(255, 255, 255, 0.75);
+  animation: fqHyperSpinCCW 0.6s linear infinite;
 }
 .fq-hyper-ring-pulse {
   position: absolute;
-  inset: 6px;
+  inset: 8px;
   border-radius: 50%;
-  border: 1.5px solid rgba(34, 211, 238, 0.65);
+  border: 1.5px solid rgba(239, 68, 68, 0.78);
   animation: fqHyperShockwave 0.85s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+.fq-hyper-ring-pulse-2 {
+  animation-delay: 0.16s;
+  border-color: rgba(253, 164, 175, 0.6);
 }
 .fq-hyper-intro-emblem {
   position: absolute;
-  top: 28px;
-  width: 68px;
-  height: 68px;
+  top: 32px;
+  width: 72px;
+  height: 72px;
   border-radius: 50%;
   display: grid;
   place-items: center;
-  color: #67e8f9;
-  background: radial-gradient(circle at 30% 30%, rgba(34, 211, 238, 0.25), rgba(10, 14, 24, 0.94));
-  border: 1px solid rgba(103, 232, 249, 0.55);
-  box-shadow: 0 0 36px rgba(34, 211, 238, 0.45), inset 0 0 18px rgba(34, 211, 238, 0.25);
+  color: #ffe4e6;
+  background: radial-gradient(circle at 30% 30%, rgba(239, 68, 68, 0.42), rgba(24, 6, 10, 0.96));
+  border: 1.5px solid rgba(252, 165, 165, 0.68);
+  box-shadow: 0 0 44px rgba(239, 68, 68, 0.65), inset 0 0 22px rgba(244, 63, 94, 0.4);
   animation: fqHyperBoltPop 0.65s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 .fq-hyper-intro-copy {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
-}
-.fq-hyper-intro-kicker {
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.28em;
-  color: #67e8f9;
 }
 .fq-hyper-intro-title {
   margin: 0;
-  font-size: clamp(24px, 3.2vw, 34px);
-  font-weight: 800;
-  letter-spacing: 0.1em;
+  font-size: clamp(24px, 3.2vw, 36px);
+  font-weight: 850;
+  letter-spacing: 0.14em;
   color: #ffffff;
-  text-shadow: 0 0 28px rgba(34, 211, 238, 0.45);
-}
-.fq-hyper-intro-chips {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px;
-  margin-top: 4px;
-}
-.fq-hyper-intro-chips span {
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  padding: 4px 10px;
-  border-radius: 999px;
-  color: #cffafe;
-  background: rgba(34, 211, 238, 0.14);
-  border: 1px solid rgba(34, 211, 238, 0.38);
+  text-shadow: 0 0 28px rgba(239, 68, 68, 0.75), 0 0 6px rgba(255, 255, 255, 0.35);
 }
 
 @keyframes fqHyperBackdrop {
@@ -2571,21 +2666,31 @@ html.fq-hyper .fq-search-pill {
   84% { opacity: 1; }
   100% { opacity: 0; }
 }
+@keyframes fqHyperVignette {
+  0% { opacity: 0; }
+  30% { opacity: 1; }
+  100% { opacity: 0.35; }
+}
 @keyframes fqHyperGridWarp {
-  0% { transform: scale(1.25); opacity: 0; }
+  0% { transform: scale(1.28); opacity: 0; }
   25% { opacity: 1; }
-  100% { transform: scale(0.92); opacity: 0.25; }
+  100% { transform: scale(0.9); opacity: 0.22; }
 }
 @keyframes fqHyperFlash {
-  0% { transform: scale(0.35); opacity: 0; }
-  35% { transform: scale(1.15); opacity: 1; }
-  100% { transform: scale(1.65); opacity: 0; }
+  0% { transform: scale(0.3); opacity: 0; }
+  35% { transform: scale(1.2); opacity: 1; }
+  100% { transform: scale(1.75); opacity: 0; }
+}
+@keyframes fqHyperSweepBeam {
+  0% { opacity: 0; transform: scaleX(0.05); }
+  35% { opacity: 1; transform: scaleX(1); }
+  100% { opacity: 0; transform: scaleX(1.35); }
 }
 @keyframes fqHyperCoreIn {
-  0% { transform: scale(0.84); opacity: 0; }
-  22% { transform: scale(1.03); opacity: 1; }
+  0% { transform: scale(0.82); opacity: 0; }
+  22% { transform: scale(1.04); opacity: 1; }
   82% { transform: scale(1); opacity: 1; }
-  100% { transform: scale(0.96); opacity: 0; }
+  100% { transform: scale(0.95); opacity: 0; }
 }
 @keyframes fqHyperSpinCW {
   from { transform: rotate(0deg); }
@@ -2596,18 +2701,18 @@ html.fq-hyper .fq-search-pill {
   to { transform: rotate(0deg); }
 }
 @keyframes fqHyperShockwave {
-  0% { transform: scale(0.65); opacity: 0.95; }
-  100% { transform: scale(2.4); opacity: 0; }
+  0% { transform: scale(0.6); opacity: 0.95; }
+  100% { transform: scale(2.65); opacity: 0; }
 }
 @keyframes fqHyperBoltPop {
-  0% { transform: scale(0.55); }
-  45% { transform: scale(1.12); }
+  0% { transform: scale(0.5); }
+  45% { transform: scale(1.15); }
   100% { transform: scale(1); }
 }
 @keyframes fqHyperStreak {
-  0% { opacity: 0; transform: rotate(var(--fq-streak-rot, 0deg)) translateX(-40px) scaleX(0.25); }
-  45% { opacity: 0.95; transform: rotate(var(--fq-streak-rot, 0deg)) translateX(25px) scaleX(1.25); }
-  100% { opacity: 0; transform: rotate(var(--fq-streak-rot, 0deg)) translateX(95px) scaleX(0.4); }
+  0% { opacity: 0; transform: rotate(var(--fq-streak-rot, 0deg)) translateX(-45px) scaleX(0.25); }
+  45% { opacity: 1; transform: rotate(var(--fq-streak-rot, 0deg)) translateX(30px) scaleX(1.35); }
+  100% { opacity: 0; transform: rotate(var(--fq-streak-rot, 0deg)) translateX(110px) scaleX(0.4); }
 }
 
 

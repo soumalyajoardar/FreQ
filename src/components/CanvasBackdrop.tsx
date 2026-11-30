@@ -78,55 +78,65 @@ export function useTrackCanvas(active: boolean, track: MediaTrack | null | undef
   const [canvasReady, setCanvasReady] = useState(false);
 
   useEffect(() => {
-    if (!active || !canvasOn || !track || lowPower) {
-      if (!canvasOn) {
-        setCanvasUrl(null);
-        setCanvasReady(false);
-        setCanvasLoading(false);
-        setCanvasFailed(false);
-      }
-      return;
-    }
+    // Immediately stop and clear any active background video before extracting the next song.
+    setCanvasUrl(null);
+    setCanvasReady(false);
+    setCanvasFailed(false);
 
-    const memHit = clientCanvasCache.get(track.id);
-    if (memHit) {
-      setCanvasUrl(memHit);
-      setCanvasFailed(false);
+    if (!active || !canvasOn || !track || lowPower) {
       setCanvasLoading(false);
       return;
     }
 
     let alive = true;
+    const memHit = clientCanvasCache.get(track.id);
+    if (memHit) {
+      setCanvasLoading(false);
+      const timer = window.setTimeout(() => {
+        if (!alive) return;
+        setCanvasUrl(memHit);
+      }, 0);
+      return () => {
+        alive = false;
+        window.clearTimeout(timer);
+      };
+    }
+
     setCanvasLoading(true);
-    setCanvasFailed(false);
-    setCanvasReady(false);
-    window.electronAPI?.getCanvasVideo?.({
-      videoId: track.id,
-      title: track.title,
-      artist: track.artist,
-    }).then(res => {
+    // Defer invocation by one tick so React unmounts and aborts the previous video
+    // element cleanly before extraction begins for the incoming track.
+    const startTimer = window.setTimeout(() => {
       if (!alive) return;
-      if (res?.videoUrl) {
-        clientCanvasCache.set(track.id, res.videoUrl);
-        if (clientCanvasCache.size > 30) {
-          const oldest = clientCanvasCache.keys().next().value;
-          if (oldest) clientCanvasCache.delete(oldest);
+      window.electronAPI?.getCanvasVideo?.({
+        videoId: track.id,
+        title: track.title,
+        artist: track.artist,
+      }).then(res => {
+        if (!alive) return;
+        if (res?.videoUrl) {
+          clientCanvasCache.set(track.id, res.videoUrl);
+          if (clientCanvasCache.size > 30) {
+            const oldest = clientCanvasCache.keys().next().value;
+            if (oldest) clientCanvasCache.delete(oldest);
+          }
+          setCanvasUrl(res.videoUrl);
+          setCanvasFailed(false);
+        } else {
+          setCanvasUrl(null);
+          setCanvasFailed(true);
         }
-        setCanvasUrl(res.videoUrl);
-        setCanvasFailed(false);
-      } else {
+        setCanvasLoading(false);
+      }).catch(() => {
+        if (!alive) return;
         setCanvasUrl(null);
         setCanvasFailed(true);
-      }
-      setCanvasLoading(false);
-    }).catch(() => {
-      if (!alive) return;
-      setCanvasUrl(null);
-      setCanvasFailed(true);
-      setCanvasLoading(false);
-    });
+        setCanvasLoading(false);
+      });
+    }, 0);
+
     return () => {
       alive = false;
+      window.clearTimeout(startTimer);
     };
   }, [active, canvasOn, track?.id, lowPower]);
 
@@ -170,12 +180,19 @@ export const CanvasBackdrop: React.FC<CanvasBackdropProps> = ({
   const videoRef = useRef<HTMLVideoElement>(null);
   const loopRef = useRef<{ start: number; end: number }>({ start: 0, end: 10 });
 
-  // Save current position on unmount/screen-switch so Dynamic Lyrics & Play screen stay in sync cleanly.
+  // Stop decoder & abort active video buffer immediately on track switch or unmount.
   useEffect(() => {
     const vid = videoRef.current;
     return () => {
       if (vid && url && Number.isFinite(vid.currentTime)) {
         sharedClipPosByUrl.set(url, vid.currentTime);
+      }
+      if (vid) {
+        try {
+          vid.pause();
+          vid.removeAttribute('src');
+          vid.load();
+        } catch {}
       }
     };
   }, [url, active]);

@@ -1861,7 +1861,7 @@ export const App: React.FC = () => {
 
         case 'memberJoined': {
           if (ev.member) {
-            pushToast(`${ev.member.name} joined the party! 🎉`, 'success');
+            pushToast(`${ev.member.name} joined the party`, 'success');
           }
           break;
         }
@@ -1915,7 +1915,7 @@ export const App: React.FC = () => {
       (async () => {
         try {
           await partyService.joinParty(code);
-          pushToast(`Joined party #${code} from Discord 🎉`, 'success');
+          pushToast(`Joined party #${code} from Discord`, 'success');
         } catch (err: any) {
           pushToast(err?.message || 'Could not join the Discord party.', 'danger');
         }
@@ -2025,6 +2025,10 @@ export const App: React.FC = () => {
     return (
       <MiniPlayer
         currentTrack={currentTrack}
+        isPlaying={isPlaying}
+        isLoading={isTrackLoading}
+        disablePlayPause={(isInParty && !partyService.getIsHost()) || !currentTrack}
+        onPlayPause={handlePlayPause}
         onExpand={exitMiniPlayer}
         onClose={() => window.electronAPI?.closeWindow()}
         onOpenNowPlaying={() => {

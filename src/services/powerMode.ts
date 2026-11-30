@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { audioEngine } from './audioEngine';
 import { playbackManager } from './playbackManager';
+import { playbackPosition } from './playbackPosition';
 
 let isLowPower = false;
 let isHyperMode = false;
@@ -36,10 +37,20 @@ function setLowPower(next: boolean) {
 
 let initialized = false;
 let windowMinimizedOrHidden = false;
+let windowBlurred = typeof document !== 'undefined' ? !document.hasFocus() : false;
+
+function syncBackgroundIdle() {
+  const docHidden = typeof document !== 'undefined' && document.hidden;
+  const hiddenOrUnfocused = windowMinimizedOrHidden || docHidden || windowBlurred;
+  const idle = isHyperMode && hiddenOrUnfocused;
+  audioEngine.setBackgroundIdle(idle);
+  playbackPosition.setSuspended(idle);
+}
 
 function recompute() {
   const docHidden = typeof document !== 'undefined' && document.hidden;
   const changed = setLowPower(isHyperMode || windowMinimizedOrHidden || docHidden);
+  syncBackgroundIdle();
   if (changed) notify();
 }
 
@@ -65,6 +76,7 @@ export function setHyperMode(on: boolean) {
   window.electronAPI?.setHyperMode?.(next).catch(() => {});
   const docHidden = typeof document !== 'undefined' && document.hidden;
   setLowPower(isHyperMode || windowMinimizedOrHidden || docHidden);
+  syncBackgroundIdle();
   notify();
 }
 
@@ -99,6 +111,14 @@ export function initPowerMode() {
   initialized = true;
 
   document.addEventListener('visibilitychange', recompute);
+  window.addEventListener('blur', () => {
+    windowBlurred = true;
+    recompute();
+  });
+  window.addEventListener('focus', () => {
+    windowBlurred = false;
+    recompute();
+  });
   window.electronAPI?.onPowerModeChange?.(minimized => {
     windowMinimizedOrHidden = !!minimized;
     recompute();

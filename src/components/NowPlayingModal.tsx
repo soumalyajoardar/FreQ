@@ -200,36 +200,69 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
 
   const upcoming = queue.slice(queueIndex + 1);
 
-  const iconBtn: React.CSSProperties = {
-    width: '40px',
-    height: '40px',
-    borderRadius: '12px',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    background: 'linear-gradient(165deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.04) 48%, rgba(255, 255, 255, 0.08) 100%)',
-    border: '1px solid rgba(255, 255, 255, 0.18)',
-    boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.28), inset 0 -1px 0 rgba(0, 0, 0, 0.28), 0 6px 18px rgba(0, 0, 0, 0.24)',
-    color: 'var(--text-secondary)',
-    transition: 'background 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.15s ease',
-  };
+  const iconBtn: React.CSSProperties = hyperMode
+    ? {
+        width: '40px',
+        height: '40px',
+        borderRadius: '12px',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        background: 'rgba(255, 255, 255, 0.08)',
+        border: '1px solid rgba(255, 255, 255, 0.14)',
+        boxShadow: 'none',
+        color: 'var(--text-secondary)',
+      }
+    : {
+        width: '40px',
+        height: '40px',
+        borderRadius: '12px',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        background: 'linear-gradient(165deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.04) 48%, rgba(255, 255, 255, 0.08) 100%)',
+        border: '1px solid rgba(255, 255, 255, 0.18)',
+        boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.28), inset 0 -1px 0 rgba(0, 0, 0, 0.28), 0 6px 18px rgba(0, 0, 0, 0.24)',
+        color: 'var(--text-secondary)',
+        transition: 'background 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.15s ease',
+      };
 
-  const iconBtnActive: React.CSSProperties = {
-    ...iconBtn,
-    background: 'linear-gradient(160deg, rgba(255, 255, 255, 0.98) 0%, rgba(236, 236, 242, 0.92) 100%)',
-    borderColor: 'rgba(255, 255, 255, 0.65)',
-    boxShadow: 'inset 0 1px 0 #ffffff, 0 8px 22px rgba(255, 255, 255, 0.18)',
-    color: '#08080c',
-  };
+  const iconBtnActive: React.CSSProperties = hyperMode
+    ? {
+        ...iconBtn,
+        background: '#f2f2f4',
+        borderColor: '#f2f2f4',
+        boxShadow: 'none',
+        color: '#08080c',
+      }
+    : {
+        ...iconBtn,
+        background: 'linear-gradient(160deg, rgba(255, 255, 255, 0.98) 0%, rgba(236, 236, 242, 0.92) 100%)',
+        borderColor: 'rgba(255, 255, 255, 0.65)',
+        boxShadow: 'inset 0 1px 0 #ffffff, 0 8px 22px rgba(255, 255, 255, 0.18)',
+        color: '#08080c',
+      };
 
   const hoverOn = (e: React.MouseEvent<HTMLButtonElement>, active = false) => {
     if (active) return;
+    if (hyperMode) {
+      e.currentTarget.style.background = 'rgba(255, 255, 255, 0.13)';
+      e.currentTarget.style.color = '#fff';
+      e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.22)';
+      return;
+    }
     e.currentTarget.style.background = 'linear-gradient(165deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.07) 48%, rgba(255, 255, 255, 0.12) 100%)';
     e.currentTarget.style.color = '#fff';
     e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.28)';
   };
   const hoverOff = (e: React.MouseEvent<HTMLButtonElement>, active = false) => {
     if (active) return;
+    if (hyperMode) {
+      e.currentTarget.style.background = 'rgba(255, 255, 255, 0.08)';
+      e.currentTarget.style.color = 'var(--text-secondary)';
+      e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.14)';
+      return;
+    }
     e.currentTarget.style.background = 'linear-gradient(165deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.04) 48%, rgba(255, 255, 255, 0.08) 100%)';
     e.currentTarget.style.color = 'var(--text-secondary)';
     e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.16)';
@@ -243,6 +276,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
 
   return (
     <div
+      className="fq-np-root"
       style={{
         position: 'fixed',
         top: 'var(--titlebar-height)',
@@ -581,25 +615,40 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
                 <button
                   onClick={onPlayPause}
                   title={isPlaying ? 'Pause' : 'Play'}
-                  style={{
-                    width: '64px',
-                    height: '64px',
-                    borderRadius: '50%',
-                    background:
-                      'radial-gradient(120% 100% at 20% 0%, rgba(255, 255, 255, 0.32) 0%, transparent 56%), linear-gradient(145deg, rgba(var(--accent-rgb), 0.36) 0%, rgba(var(--accent-rgb), 0.16) 55%, rgba(255, 255, 255, 0.08) 100%)',
-                    border: '1px solid rgba(var(--accent-rgb), 0.5)',
-                    backdropFilter: 'blur(16px) saturate(180%)',
-                    WebkitBackdropFilter: 'blur(16px) saturate(180%)',
-                    color: '#ffffff',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    boxShadow:
-                      'inset 0 1px 0 rgba(255, 255, 255, 0.52), inset 0 -1px 0 rgba(var(--accent-rgb), 0.24), inset 0 0 20px rgba(var(--accent-rgb), 0.18), 0 12px 30px rgba(var(--accent-rgb), 0.26)',
-                    transition: 'transform 0.15s',
-                  }}
-                  onMouseEnter={e => { e.currentTarget.style.transform = 'scale(1.06)'; }}
-                  onMouseLeave={e => { e.currentTarget.style.transform = 'scale(1)'; }}
+                  style={
+                    hyperMode
+                      ? {
+                          width: '64px',
+                          height: '64px',
+                          borderRadius: '50%',
+                          background: 'rgb(var(--accent-rgb))',
+                          border: '1px solid rgba(255, 255, 255, 0.22)',
+                          color: '#ffffff',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          boxShadow: 'none',
+                        }
+                      : {
+                          width: '64px',
+                          height: '64px',
+                          borderRadius: '50%',
+                          background:
+                            'radial-gradient(120% 100% at 20% 0%, rgba(255, 255, 255, 0.32) 0%, transparent 56%), linear-gradient(145deg, rgba(var(--accent-rgb), 0.36) 0%, rgba(var(--accent-rgb), 0.16) 55%, rgba(255, 255, 255, 0.08) 100%)',
+                          border: '1px solid rgba(var(--accent-rgb), 0.5)',
+                          backdropFilter: 'blur(16px) saturate(180%)',
+                          WebkitBackdropFilter: 'blur(16px) saturate(180%)',
+                          color: '#ffffff',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          boxShadow:
+                            'inset 0 1px 0 rgba(255, 255, 255, 0.52), inset 0 -1px 0 rgba(var(--accent-rgb), 0.24), inset 0 0 20px rgba(var(--accent-rgb), 0.18), 0 12px 30px rgba(var(--accent-rgb), 0.26)',
+                          transition: 'transform 0.15s',
+                        }
+                  }
+                  onMouseEnter={e => { if (!hyperMode) e.currentTarget.style.transform = 'scale(1.06)'; }}
+                  onMouseLeave={e => { if (!hyperMode) e.currentTarget.style.transform = 'scale(1)'; }}
                 >
                   {isLoading ? (
                     <div style={{ width: '27px', height: '27px', borderRadius: '50%', border: '3px solid rgba(255, 255, 255, 0.26)', borderTopColor: '#ffffff', animation: 'freqSpin 0.8s linear infinite' }} />

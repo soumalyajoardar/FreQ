@@ -22,6 +22,7 @@ import { regionDef } from '../services/regions';
 import { SafeArtwork } from '../components/SafeArtwork';
 import { SquareArt } from '../components/SquareArt';
 import { shuffle } from '../utils/shuffle';
+import { useLowPowerMode } from '../services/powerMode';
 
 import bgMorning from '../assets/backgrounds/app_background_morning.jpg';
 import bgAfternoon from '../assets/backgrounds/app_background_afternoon.jpg';
@@ -168,10 +169,13 @@ const HomeViewComponent: React.FC<HomeViewProps> = ({
     };
   }, [region]);
 
+  const lowPower = useLowPowerMode();
+
   useEffect(() => {
+    if (lowPower) return;
     const t = setInterval(() => setMoodIdx(Math.floor(Math.random() * 4)), 25000);
     return () => clearInterval(t);
-  }, []);
+  }, [lowPower]);
 
   const part = daypart();
   const defLines = regionDef(region).moods[part];

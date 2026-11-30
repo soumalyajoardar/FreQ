@@ -80,6 +80,8 @@ class AudioEngine {
   private currentTrack: MediaTrack | null = null;
   private audioMode: AudioMode = 'SNR';
   private hyperBypass: boolean = false;
+  private backgroundIdle: boolean = false;
+  private lastBgTimeEmitAt: number = 0;
   private volume: number = 0.85;
   private outputDeviceId: string = 'default';
   // Custom flavor parameters (tunable from Settings, persisted in library)
@@ -136,13 +138,20 @@ class AudioEngine {
     }
 
     this.onTimeUpdateListeners.forEach(cb => cb(pos, dur));
-    this.updateMediaSessionPosition(pos, dur);
-    this.updateLeveling();
+    if (!this.backgroundIdle) {
+      this.updateMediaSessionPosition(pos, dur);
+      this.updateLeveling();
+    }
   }
 
   private startSmoothClock() {
     this.stopSmoothClock();
+    if (this.backgroundIdle) return;
     const tick = () => {
+      if (this.backgroundIdle) {
+        this.clockId = null;
+        return;
+      }
       this.emitTime();
       this.clockId = window.setTimeout(tick, 220);
     };
@@ -388,6 +397,9 @@ class AudioEngine {
       this.audio.volume = 1;
       this.applyVolume();
       this.isAudioGraphReady = true;
+      if (this.hyperBypass) {
+        this.applyAudioGraphBypass(true);
+      }
       this.applySpatial();
       void this.applyOutputDevice();
     } catch (e) {
@@ -429,6 +441,11 @@ class AudioEngine {
     });
 
     this.audio.addEventListener('timeupdate', () => {
+      if (this.backgroundIdle) {
+        const now = performance.now();
+        if (now - this.lastBgTimeEmitAt < 1500) return;
+        this.lastBgTimeEmitAt = now;
+      }
       this.emitTime();
     });
 
@@ -774,11 +791,43 @@ class AudioEngine {
     };
   }
 
+  private applyAudioGraphBypass(bypass: boolean) {
+    if (!this.isAudioGraphReady || !this.sourceNode || !this.highpassNode || !this.volumeNode) return;
+    try {
+      this.sourceNode.disconnect();
+    } catch {}
+    if (bypass) {
+      // Single-gain passthrough so ConvolverNode, Biquads, Stereo matrix, Analyser,
+      // and Limiter stop burning real-time audio-thread CPU in Hyper Mode.
+      try { this.trimGainNode?.disconnect(this.convolverNode!); } catch {}
+      try { this.sourceNode.connect(this.volumeNode); } catch {}
+    } else {
+      try { this.sourceNode.connect(this.highpassNode); } catch {}
+      if (this.trimGainNode && this.convolverNode) {
+        try { this.trimGainNode.connect(this.convolverNode); } catch {}
+      }
+    }
+  }
+
+  /** Stop timer & UI clock churn while Hyper Mode sits unfocused/hidden behind a game. */
+  public setBackgroundIdle(idle: boolean) {
+    const next = !!idle;
+    if (this.backgroundIdle === next) return;
+    this.backgroundIdle = next;
+    if (next) {
+      this.stopSmoothClock();
+    } else if (!this.audio.paused) {
+      this.emitTime();
+      this.startSmoothClock();
+    }
+  }
+
   /** Bypass all heavy DSP nodes & rate changes while Hyper Mode is active. */
   public setHyperBypass(active: boolean) {
     const next = !!active;
     if (this.hyperBypass === next) return;
     this.hyperBypass = next;
+    this.applyAudioGraphBypass(next);
     this.applyAudioFlavor(this.audioMode);
     this.applySpatial();
   }

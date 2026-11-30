@@ -13,6 +13,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '3.2.5',
+    date: '2026-11-30',
+    title: 'Crimson Hyper Mode, zero-idle background playback & Mini Player controls',
+    items: [
+      'Redesigned Hyper Mode in crimson red with a cleaner plasma-ignition entrance animation and simplified Liquid Glass buttons into clean, basic flat controls while Hyper Mode is active.',
+      'Eliminated background resource drain when Hyper Mode stays unminimized behind a game — clamps compositor frame rate on window blur, disconnects heavy Web Audio DSP nodes into a single passthrough gain, and pauses UI clock updates and home intervals until refocused.',
+      'Added an always-visible Play / Pause button directly inside the compact Mini Player strip.',
+      'Stopped and unloaded the outgoing Video Canvas immediately on track switch before extracting the next song’s Canvas.',
+      'Removed unnecessary decorative emojis from app notifications.',
+    ],
+  },
+  {
     version: '3.2.2',
     date: '2026-11-30',
     title: 'Hyper Mode for gaming, Video Canvas stream fix & cleaner navigation',
