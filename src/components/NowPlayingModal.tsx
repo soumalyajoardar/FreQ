@@ -30,6 +30,7 @@ import freqIcon from '../assets/freq-icon.png';
 import { useExitTransition } from './useExitTransition';
 import { LyricalStageView } from '../lyrics/LyricalStageView';
 import { CanvasBackdrop, useTrackCanvas } from './CanvasBackdrop';
+import { useHyperMode } from '../services/powerMode';
 
 interface NowPlayingModalProps {
   isOpen: boolean;
@@ -117,6 +118,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
   onSetSleep,
   onShare,
 }) => {
+  const hyperMode = useHyperMode();
   const [showLyrics, setShowLyrics] = useState(false);
   const [showQueue, setShowQueue] = useState(false);
   const [showSleep, setShowSleep] = useState(false);
@@ -438,8 +440,16 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
             <div
               key={currentTrack.id + (showLyrics ? '-lyrics' : '')}
               className={showLyrics ? 'np-lyrics' : undefined}
-              onClick={showLyrics ? undefined : toggleCanvas}
-              title={showLyrics ? undefined : (canvasOn ? 'Hide video canvas (click thumbnail)' : 'Show video canvas in background (click thumbnail)')}
+              onClick={showLyrics || hyperMode ? undefined : toggleCanvas}
+              title={
+                showLyrics
+                  ? undefined
+                  : hyperMode
+                    ? 'Video Canvas disabled in Hyper Mode'
+                    : canvasOn
+                      ? 'Hide video canvas (click thumbnail)'
+                      : 'Show video canvas in background (click thumbnail)'
+              }
               style={showLyrics ? {
                 width: 'clamp(260px, 42vh, 400px)',
                 height: 'clamp(260px, 42vh, 400px)',
@@ -452,7 +462,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
                 borderRadius: '18px',
                 overflow: 'hidden',
                 position: 'relative',
-                cursor: 'pointer',
+                cursor: hyperMode ? 'default' : 'pointer',
                 boxShadow: canvasOn && canvasUrl
                   ? '0 26px 72px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(var(--accent-rgb), 0.35)'
                   : '0 26px 64px rgba(0, 0, 0, 0.7)',
@@ -509,16 +519,18 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
                       width: '6px',
                       height: '6px',
                       borderRadius: '50%',
-                      backgroundColor: canvasLoading
-                        ? '#facc15'
-                        : canvasOn && canvasUrl
-                          ? 'var(--accent-cyan)'
-                          : canvasOn && canvasFailed
-                            ? '#f87171'
-                            : 'rgba(255, 255, 255, 0.45)',
+                      backgroundColor: hyperMode
+                        ? 'rgba(255, 255, 255, 0.35)'
+                        : canvasLoading
+                          ? '#facc15'
+                          : canvasOn && canvasUrl
+                            ? 'var(--accent-cyan)'
+                            : canvasOn && canvasFailed
+                              ? '#f87171'
+                              : 'rgba(255, 255, 255, 0.45)',
                     }}
                   />
-                  {canvasLoading ? 'Loading canvas…' : canvasOn && canvasFailed ? 'Canvas unavailable' : canvasOn ? 'Canvas' : 'Tap for Canvas'}
+                  {hyperMode ? 'Canvas off (Hyper)' : canvasLoading ? 'Loading canvas…' : canvasOn && canvasFailed ? 'Canvas unavailable' : canvasOn ? 'Canvas' : 'Tap for Canvas'}
                 </span>
               )}
             </div>
@@ -706,12 +718,16 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
             </div>
 
             {/* Audio flavor segmented control */}
-            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '2px', padding: '3px', borderRadius: '999px', border: '1px solid var(--line)', background: 'rgba(255, 255, 255, 0.035)' }}>
+            <div
+              title={hyperMode ? 'Audio flavors bypassed in Hyper Mode' : undefined}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '2px', padding: '3px', borderRadius: '999px', border: '1px solid var(--line)', background: 'rgba(255, 255, 255, 0.035)', opacity: hyperMode ? 0.42 : 1 }}
+            >
               {flavors.map(f => {
-                const active = audioMode === f.id;
+                const active = !hyperMode && audioMode === f.id;
                 return (
                   <button
                     key={f.id}
+                    disabled={hyperMode}
                     onClick={() => onAudioModeChange(f.id)}
                     style={{
                       padding: '5px 16px',
@@ -722,10 +738,11 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
                       backgroundColor: active ? '#f2f2f4' : 'transparent',
                       color: active ? '#0a0a0f' : 'var(--text-muted)',
                       border: '1px solid transparent',
+                      cursor: hyperMode ? 'not-allowed' : 'pointer',
                       transition: 'all 0.15s ease',
                     }}
-                    onMouseEnter={e => { if (!active) e.currentTarget.style.color = 'var(--text-primary)'; }}
-                    onMouseLeave={e => { if (!active) e.currentTarget.style.color = 'var(--text-muted)'; }}
+                    onMouseEnter={e => { if (!active && !hyperMode) e.currentTarget.style.color = 'var(--text-primary)'; }}
+                    onMouseLeave={e => { if (!active && !hyperMode) e.currentTarget.style.color = 'var(--text-muted)'; }}
                   >
                     {f.label}
                   </button>

@@ -44,6 +44,7 @@ export interface ElectronAPI {
   getDesktopPrefs: () => Promise<DesktopPrefs>;
   setDesktopPrefs: (patch: DesktopPrefsPatch) => Promise<{ prefs: DesktopPrefs; conflicts: DesktopHotkeyAction[] }>;
   setMiniMode: (on: boolean) => Promise<{ mini: boolean }>;
+  setHyperMode: (on: boolean) => Promise<{ hyper: boolean }>;
   showMainWindow: () => Promise<boolean>;
   updateDesktopPlayback: (state: DesktopPlaybackState) => Promise<void>;
   showTrackNotification: (payload: { title: string; artist: string }) => Promise<{ shown: boolean }>;
@@ -109,6 +110,7 @@ const api: ElectronAPI = {
   getDesktopPrefs: () => ipcRenderer.invoke('desktop-get-prefs'),
   setDesktopPrefs: (patch: DesktopPrefsPatch) => ipcRenderer.invoke('desktop-set-prefs', patch),
   setMiniMode: (on: boolean) => ipcRenderer.invoke('desktop-set-mini-mode', on),
+  setHyperMode: (on: boolean) => ipcRenderer.invoke('desktop-set-hyper-mode', on),
   showMainWindow: () => ipcRenderer.invoke('desktop-show-window'),
   updateDesktopPlayback: (state: DesktopPlaybackState) => ipcRenderer.invoke('desktop-playback-state', state),
   showTrackNotification: (payload: { title: string; artist: string }) =>

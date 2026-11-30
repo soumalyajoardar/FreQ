@@ -5,8 +5,8 @@ import { AudioMode, UserPlaylist, DuplicateGroup } from '../types';
 import { REGIONS, regionDef } from '../services/regions';
 import { libraryStore, SHORTCUT_ACTIONS, prettyShortcut, ShortcutAction } from '../services/libraryStore';
 import { audioEngine } from '../services/audioEngine';
+import { useHyperMode } from '../services/powerMode';
 import { THEME_PRESETS, applyTheme, getThemeId, getThemePreset } from '../services/theme';
-import { isPremiumActive } from '../services/premiumStore';
 import freqIcon from '../assets/freq-icon.png';
 import { FlatScrubber } from '../components/FlatScrubber';
 import { QUALITY_PRESET_EVENT } from '../components/PlayerBar';
@@ -231,6 +231,7 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
     } catch {}
   };
 
+  const hyperMode = useHyperMode();
   const [snrRate, setSnrRate] = React.useState(() => audioEngine.getSnrRate());
   const [snrReverb, setSnrReverb] = React.useState(() => audioEngine.getSnrReverb());
   const [nightcoreRate, setNightcoreRate] = React.useState(() => audioEngine.getNightcoreRate());
@@ -478,12 +479,24 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
             <span className="fq-set-icon"><Volume2 size={16} /></span>
             <div style={{ flex: 1 }}>
               <h2 className="fq-set-title">Audio engine</h2>
-              <p className="fq-set-desc">Tune each flavour. Switch between SnR, Normal and Nightcore from the rail or player.</p>
+              <p className="fq-set-desc">
+                {hyperMode
+                  ? 'DSP effects and flavour processing are bypassed while Hyper Mode is active.'
+                  : 'Tune each flavour. Switch between SnR, Normal and Nightcore from the rail or player.'}
+              </p>
             </div>
-            <span className="fq-chip fq-chip-accent">{audioMode}</span>
+            <span className="fq-chip fq-chip-accent">{hyperMode ? 'HYPER · BYPASSED' : audioMode}</span>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '20px 36px' }}>
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+              gap: '20px 36px',
+              opacity: hyperMode ? 0.42 : 1,
+              pointerEvents: hyperMode ? 'none' : undefined,
+            }}
+          >
             <FlavorSlider
               label="Bass booster (sub & punch)"
               valueLabel={bassBoost <= 0 ? 'Off' : '+' + Math.round(bassBoost * 24) + ' dB'}
@@ -593,7 +606,7 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
           </div>
 
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px' }}>
-            {THEME_PRESETS.filter(t => t.id !== 'gold' || isPremiumActive()).map(t => {
+            {THEME_PRESETS.map(t => {
               const active = t.id === themeId;
               return (
                 <button

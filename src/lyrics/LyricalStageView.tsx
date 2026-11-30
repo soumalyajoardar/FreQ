@@ -16,6 +16,7 @@ import { detectLang as detectSubtitleLang, fitFont, KineticLine, LABEL, langAttr
 import { canTransliterateLyrics, transliterateLine } from './transliterate';
 import { chooseScene, GraphStream, isGraph, Scene, TemplateChoice, TEMPLATES } from './templates';
 import { prefersReducedMotion, springTiming } from './waapi';
+import { useHyperMode } from '../services/powerMode';
 
 const LEAD_SECONDS = 0.15;
 const TEMPLATE_KEY = 'freq_lyrical_template_v1';
@@ -164,6 +165,7 @@ export const LyricalStageView: React.FC<LyricalStageViewProps> = ({
   onCloseLyrics,
   onCollapsePlayer,
 }) => {
+  const hyperMode = useHyperMode();
   const songSeed = useMemo(() => hashString(`${track.id}:${track.title}:${track.artist}`), [track.id, track.title, track.artist]);
   const [playNonce, setPlayNonce] = useState(0);
   useEffect(() => {
@@ -543,9 +545,9 @@ export const LyricalStageView: React.FC<LyricalStageViewProps> = ({
 
         <div
           className="ls-glass"
-          onClick={canvas.toggleCanvas}
-          title={canvas.canvasOn ? 'Hide Video Canvas (using dynamic backdrop)' : 'Show Video Canvas behind Dynamic Lyrics'}
-          style={{ display: 'inline-flex', alignItems: 'center', gap: 10, padding: '6px 14px', borderRadius: 999, cursor: 'pointer' }}
+          onClick={hyperMode ? undefined : canvas.toggleCanvas}
+          title={hyperMode ? 'Canvas & animations disabled in Hyper Mode' : canvas.canvasOn ? 'Hide Video Canvas (using dynamic backdrop)' : 'Show Video Canvas behind Dynamic Lyrics'}
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 10, padding: '6px 14px', borderRadius: 999, cursor: hyperMode ? 'default' : 'pointer' }}
         >
           <SquareArt
             src={track.artworkUrl || freqIcon}
@@ -673,6 +675,8 @@ export const LyricalStageView: React.FC<LyricalStageViewProps> = ({
           {/* Template Picker */}
           <select
             aria-label="Lyric style"
+            disabled={hyperMode}
+            title={hyperMode ? 'Lyric animations disabled in Hyper Mode' : 'Lyric animation style'}
             value={templateChoice}
             onChange={e => {
               const v = e.target.value as TemplateChoice;
@@ -691,7 +695,8 @@ export const LyricalStageView: React.FC<LyricalStageViewProps> = ({
               color: '#fff',
               fontSize: 12.5,
               fontWeight: 550,
-              cursor: 'pointer',
+              cursor: hyperMode ? 'not-allowed' : 'pointer',
+              opacity: hyperMode ? 0.42 : 1,
             }}
           >
             {TEMPLATE_OPTIONS.map(opt => (
@@ -704,15 +709,18 @@ export const LyricalStageView: React.FC<LyricalStageViewProps> = ({
           {/* Video Canvas Toggle */}
           <button
             type="button"
+            disabled={hyperMode}
             onClick={canvas.toggleCanvas}
             title={
-              canvas.canvasLoading
-                ? 'Loading Video Canvas…'
-                : canvas.canvasOn && canvas.canvasFailed
-                  ? 'Canvas unavailable for this song — click to turn off'
-                  : canvas.canvasOn
-                    ? 'Video Canvas ON (random 10s loop) — click to disable'
-                    : 'Enable looping 10s Video Canvas in background'
+              hyperMode
+                ? 'Video Canvas disabled in Hyper Mode'
+                : canvas.canvasLoading
+                  ? 'Loading Video Canvas…'
+                  : canvas.canvasOn && canvas.canvasFailed
+                    ? 'Canvas unavailable for this song — click to turn off'
+                    : canvas.canvasOn
+                      ? 'Video Canvas ON (10s loop) — click to disable'
+                      : 'Enable looping 10s Video Canvas in background'
             }
             style={{
               height: 34,
@@ -723,15 +731,16 @@ export const LyricalStageView: React.FC<LyricalStageViewProps> = ({
               gap: 6,
               fontSize: 12,
               fontWeight: 650,
-              cursor: 'pointer',
+              cursor: hyperMode ? 'not-allowed' : 'pointer',
+              opacity: hyperMode ? 0.42 : 1,
               color: '#ffffff',
-              background: canvas.canvasOn
+              background: !hyperMode && canvas.canvasOn
                 ? `linear-gradient(145deg, ${vivid(palette.accents[0])}cc, ${vivid(palette.accents[0])}66)`
                 : 'linear-gradient(145deg, rgba(255,255,255,0.14), rgba(255,255,255,0.04))',
-              border: canvas.canvasOn
+              border: !hyperMode && canvas.canvasOn
                 ? `1px solid ${vivid(palette.accents[0])}`
                 : '1px solid rgba(255,255,255,0.18)',
-              boxShadow: canvas.canvasOn
+              boxShadow: !hyperMode && canvas.canvasOn
                 ? `inset 0 1px 0 rgba(255,255,255,0.45), 0 4px 16px ${vivid(palette.accents[0])}55`
                 : 'inset 0 1px 0 rgba(255,255,255,0.2)',
               transition: 'all 0.15s ease',
@@ -739,11 +748,11 @@ export const LyricalStageView: React.FC<LyricalStageViewProps> = ({
           >
             <Film size={13} />
             <span>
-              {canvas.canvasLoading ? 'Canvas…' : canvas.canvasOn && canvas.canvasFailed ? 'No Canvas' : 'Canvas'}
+              {hyperMode ? 'Hyper Off' : canvas.canvasLoading ? 'Canvas…' : canvas.canvasOn && canvas.canvasFailed ? 'No Canvas' : 'Canvas'}
             </span>
           </button>
 
-          {canvas.canvasOn && (
+          {canvas.canvasOn && !hyperMode && (
             <label
               title={`Background dark tint: ${canvasTint}%`}
               style={{

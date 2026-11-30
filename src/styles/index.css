@@ -2384,4 +2384,230 @@ html.fq-low-power .np-atmosphere {
   display: none !important;
 }
 
+/* Hyper Mode: aggressive visual stripping for zero-overhead gaming playback */
+html.fq-hyper .fq-card:hover,
+html.fq-hyper .fq-icon-btn:hover,
+html.fq-hyper .fq-pill:hover,
+html.fq-hyper .fq-nav:hover {
+  transform: none !important;
+}
+html.fq-hyper .fq-hero {
+  background: rgba(255, 255, 255, 0.03) !important;
+}
+html.fq-hyper .fq-sidebar,
+html.fq-hyper .fq-dock,
+html.fq-hyper .fq-search-pill {
+  background: #0d0f14 !important;
+}
+
+/* Sidebar Hyper Mode toggle */
+.fq-hyper-btn {
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.025);
+  margin-bottom: 4px;
+}
+.fq-hyper-btn:hover:not(:disabled) {
+  border-color: rgba(56, 189, 248, 0.38);
+  background: rgba(56, 189, 248, 0.08);
+  color: #e0f2fe;
+}
+.fq-hyper-btn.is-hyper {
+  border-color: rgba(34, 211, 238, 0.55) !important;
+  background: rgba(34, 211, 238, 0.14) !important;
+  color: #67e8f9 !important;
+}
+.fq-hyper-badge {
+  margin-left: auto;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+.fq-hyper-btn.is-hyper .fq-hyper-badge {
+  background: rgba(34, 211, 238, 0.25);
+  color: #a5f3fc;
+}
+
+/* Warp-ignition animation played once right before Hyper Mode disables animations */
+.fq-hyper-intro {
+  position: fixed;
+  inset: 0;
+  z-index: 99999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at 50% 48%, rgba(8, 22, 40, 0.96) 0%, rgba(4, 6, 12, 0.98) 65%);
+  overflow: hidden;
+  pointer-events: all;
+  animation: fqHyperBackdrop 1.15s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+.fq-hyper-intro-grid {
+  position: absolute;
+  inset: -40px;
+  background-image:
+    linear-gradient(to right, rgba(34, 211, 238, 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(34, 211, 238, 0.06) 1px, transparent 1px);
+  background-size: 46px 46px;
+  mask-image: radial-gradient(circle at center, black 15%, transparent 72%);
+  -webkit-mask-image: radial-gradient(circle at center, black 15%, transparent 72%);
+  animation: fqHyperGridWarp 1.15s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+.fq-hyper-intro-flash {
+  position: absolute;
+  width: 520px;
+  height: 520px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(34, 211, 238, 0.32) 0%, rgba(56, 189, 248, 0.08) 45%, transparent 70%);
+  animation: fqHyperFlash 1.15s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+.fq-hyper-intro-streak {
+  position: absolute;
+  height: 2px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, #22d3ee, #ffffff);
+  opacity: 0;
+  transform: rotate(var(--fq-streak-rot, 0deg)) scaleX(0.3);
+  animation: fqHyperStreak 0.72s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+.fq-hyper-intro-core {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 22px;
+  text-align: center;
+  animation: fqHyperCoreIn 1.15s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+.fq-hyper-intro-rings {
+  position: relative;
+  width: 124px;
+  height: 124px;
+  display: grid;
+  place-items: center;
+}
+.fq-hyper-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 2px solid transparent;
+}
+.fq-hyper-ring-outer {
+  border-top-color: #22d3ee;
+  border-right-color: rgba(56, 189, 248, 0.45);
+  animation: fqHyperSpinCW 0.95s linear infinite;
+}
+.fq-hyper-ring-inner {
+  inset: 14px;
+  border-bottom-color: #818cf8;
+  border-left-color: rgba(34, 211, 238, 0.5);
+  animation: fqHyperSpinCCW 0.75s linear infinite;
+}
+.fq-hyper-ring-pulse {
+  position: absolute;
+  inset: 6px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(34, 211, 238, 0.65);
+  animation: fqHyperShockwave 0.85s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+.fq-hyper-intro-emblem {
+  position: absolute;
+  top: 28px;
+  width: 68px;
+  height: 68px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: #67e8f9;
+  background: radial-gradient(circle at 30% 30%, rgba(34, 211, 238, 0.25), rgba(10, 14, 24, 0.94));
+  border: 1px solid rgba(103, 232, 249, 0.55);
+  box-shadow: 0 0 36px rgba(34, 211, 238, 0.45), inset 0 0 18px rgba(34, 211, 238, 0.25);
+  animation: fqHyperBoltPop 0.65s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+.fq-hyper-intro-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.fq-hyper-intro-kicker {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.28em;
+  color: #67e8f9;
+}
+.fq-hyper-intro-title {
+  margin: 0;
+  font-size: clamp(24px, 3.2vw, 34px);
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: #ffffff;
+  text-shadow: 0 0 28px rgba(34, 211, 238, 0.45);
+}
+.fq-hyper-intro-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+.fq-hyper-intro-chips span {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  padding: 4px 10px;
+  border-radius: 999px;
+  color: #cffafe;
+  background: rgba(34, 211, 238, 0.14);
+  border: 1px solid rgba(34, 211, 238, 0.38);
+}
+
+@keyframes fqHyperBackdrop {
+  0% { opacity: 0; }
+  14% { opacity: 1; }
+  84% { opacity: 1; }
+  100% { opacity: 0; }
+}
+@keyframes fqHyperGridWarp {
+  0% { transform: scale(1.25); opacity: 0; }
+  25% { opacity: 1; }
+  100% { transform: scale(0.92); opacity: 0.25; }
+}
+@keyframes fqHyperFlash {
+  0% { transform: scale(0.35); opacity: 0; }
+  35% { transform: scale(1.15); opacity: 1; }
+  100% { transform: scale(1.65); opacity: 0; }
+}
+@keyframes fqHyperCoreIn {
+  0% { transform: scale(0.84); opacity: 0; }
+  22% { transform: scale(1.03); opacity: 1; }
+  82% { transform: scale(1); opacity: 1; }
+  100% { transform: scale(0.96); opacity: 0; }
+}
+@keyframes fqHyperSpinCW {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+@keyframes fqHyperSpinCCW {
+  from { transform: rotate(360deg); }
+  to { transform: rotate(0deg); }
+}
+@keyframes fqHyperShockwave {
+  0% { transform: scale(0.65); opacity: 0.95; }
+  100% { transform: scale(2.4); opacity: 0; }
+}
+@keyframes fqHyperBoltPop {
+  0% { transform: scale(0.55); }
+  45% { transform: scale(1.12); }
+  100% { transform: scale(1); }
+}
+@keyframes fqHyperStreak {
+  0% { opacity: 0; transform: rotate(var(--fq-streak-rot, 0deg)) translateX(-40px) scaleX(0.25); }
+  45% { opacity: 0.95; transform: rotate(var(--fq-streak-rot, 0deg)) translateX(25px) scaleX(1.25); }
+  100% { opacity: 0; transform: rotate(var(--fq-streak-rot, 0deg)) translateX(95px) scaleX(0.4); }
+}
+
 

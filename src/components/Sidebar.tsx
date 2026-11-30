@@ -13,13 +13,14 @@ import {
   Sparkles,
   ChevronsLeft,
   ChevronsRight,
-  Crown,
   Pencil,
   Trash2,
+  Zap,
 } from 'lucide-react';
 import { AudioMode, UserPlaylist } from '../types';
 import freqIcon from '../assets/freq-icon.png';
 import { SquareArt } from './SquareArt';
+import { triggerHyperMode, useHyperMode, useHyperTransition } from '../services/powerMode';
 
 interface SidebarProps {
   currentView: string;
@@ -36,7 +37,6 @@ interface SidebarProps {
   onOpenParty?: () => void;
   isInParty?: boolean;
   partyMembersCount?: number;
-  isPremium?: boolean;
 }
 
 const COLLAPSE_KEY = 'freq_sidebar_collapsed';
@@ -62,7 +62,6 @@ const SidebarComponent: React.FC<SidebarProps> = ({
   onOpenParty,
   isInParty,
   partyMembersCount = 0,
-  isPremium = false,
 }) => {
   const [playlistMenu, setPlaylistMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   useEffect(() => {
@@ -76,6 +75,8 @@ const SidebarComponent: React.FC<SidebarProps> = ({
     };
   }, [playlistMenu]);
 
+  const hyperMode = useHyperMode();
+  const hyperTransition = useHyperTransition();
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     try {
       return localStorage.getItem(COLLAPSE_KEY) === '1';
@@ -196,73 +197,25 @@ const SidebarComponent: React.FC<SidebarProps> = ({
             )}
           </button>
         )}
-
-        <button
-          onClick={() => onNavigate('premium')}
-          className={`fq-nav${currentView === 'premium' ? ' is-active' : ''}`}
-          title={isPremium ? 'FreQ Premium' : 'Go Premium'}
-        >
-          <Crown size={17} strokeWidth={2} color={isPremium ? '#fbbf24' : 'currentColor'} />
-          <span
-            className="fq-label"
-            style={
-              isPremium
-                ? {
-                    fontWeight: 750,
-                    background: 'linear-gradient(95deg, #fef08a 0%, #fbbf24 55%, #f59e0b 100%)',
-                    WebkitBackgroundClip: 'text',
-                    backgroundClip: 'text',
-                    WebkitTextFillColor: 'transparent',
-                    color: '#fbbf24',
-                  }
-                : undefined
-            }
-          >
-            {isPremium ? 'FreQ Premium' : 'Go Premium'}
-          </span>
-          <span
-            className="fq-count"
-            style={
-              isPremium
-                ? {
-                    fontSize: '8.5px',
-                    fontWeight: 800,
-                    letterSpacing: '0.09em',
-                    padding: '2px 5px',
-                    borderRadius: '5px',
-                    border: '1px solid rgba(251, 191, 36, 0.45)',
-                    background: 'rgba(245, 158, 11, 0.16)',
-                    color: '#fde68a',
-                  }
-                : {
-                    fontSize: '8.5px',
-                    fontWeight: 700,
-                    letterSpacing: '0.09em',
-                    padding: '2px 5px',
-                    borderRadius: '5px',
-                    border: '1px solid rgba(255, 255, 255, 0.16)',
-                    color: 'var(--text-muted)',
-                  }
-            }
-          >
-            {isPremium ? 'GOLD' : 'SOON'}
-          </span>
-        </button>
       </nav>
 
       {/* Audio flavor */}
       <div className="fq-sidebar-section">
         <div className="fq-sidebar-section-head">
-          <span className="fq-kicker" style={{ fontSize: '9px' }}>Audio flavor</span>
+          <span className="fq-kicker" style={{ fontSize: '9px' }}>
+            {hyperMode ? 'Audio flavor · Off' : 'Audio flavor'}
+          </span>
           <Sparkles size={11} color="var(--text-muted)" />
         </div>
-        <div className="fq-flavor">
+        <div className="fq-flavor" style={{ opacity: hyperMode ? 0.42 : 1 }}>
           {FLAVORS.map(f => (
             <button
               key={f.id}
+              disabled={hyperMode}
               onClick={() => onAudioModeChange(f.id)}
-              className={`fq-flavor-btn${audioMode === f.id ? ' is-active' : ''}`}
-              title={f.title}
+              className={`fq-flavor-btn${audioMode === f.id && !hyperMode ? ' is-active' : ''}`}
+              title={hyperMode ? 'Audio flavors disabled in Hyper Mode' : f.title}
+              style={{ cursor: hyperMode ? 'not-allowed' : undefined }}
             >
               {f.label}
             </button>
@@ -271,13 +224,15 @@ const SidebarComponent: React.FC<SidebarProps> = ({
       </div>
 
       {/* Collapsed flavor control */}
-      <div className="fq-sidebar-flavor-mini">
+      <div className="fq-sidebar-flavor-mini" style={{ opacity: hyperMode ? 0.42 : 1 }}>
         {FLAVORS.map(f => (
           <button
             key={f.id}
+            disabled={hyperMode}
             onClick={() => onAudioModeChange(f.id)}
-            className={audioMode === f.id ? 'is-active' : ''}
-            title={f.title}
+            className={audioMode === f.id && !hyperMode ? 'is-active' : ''}
+            title={hyperMode ? 'Audio flavors disabled in Hyper Mode' : f.title}
+            style={{ cursor: hyperMode ? 'not-allowed' : undefined }}
           >
             {f.short}
           </button>
@@ -389,6 +344,21 @@ const SidebarComponent: React.FC<SidebarProps> = ({
 
       {/* Footer */}
       <div className="fq-sidebar-foot">
+        <button
+          onClick={triggerHyperMode}
+          disabled={hyperTransition === 'entering'}
+          className={`fq-nav fq-hyper-btn${hyperMode ? ' is-hyper' : ''}`}
+          title={hyperMode ? 'Hyper Mode active — click to restore visuals, Canvas, and Audio DSP' : 'Gaming Hyper Mode — disables animations, glass, Canvas & Audio DSP for max game FPS'}
+          style={{ height: '34px' }}
+        >
+          <Zap size={15} fill={hyperMode ? 'currentColor' : 'none'} />
+          <span className="fq-label">Hyper Mode</span>
+          {!collapsed && (
+            <span className="fq-hyper-badge">
+              {hyperTransition === 'entering' ? '...' : hyperMode ? 'ON' : 'FPS'}
+            </span>
+          )}
+        </button>
         <button
           onClick={() => onNavigate('settings')}
           className={`fq-nav${currentView === 'settings' ? ' is-active' : ''}`}

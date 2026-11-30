@@ -23,6 +23,7 @@ import { SquareArt } from './SquareArt';
 import { audioEngine } from '../services/audioEngine';
 import { usePlaybackPosition } from '../services/playbackPosition';
 import { libraryStore } from '../services/libraryStore';
+import { useHyperMode } from '../services/powerMode';
 import freqIcon from '../assets/freq-icon.png';
 
 const QUALITY_KEY = 'freq_quality_mode';
@@ -152,6 +153,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
   isPartyGuest = false,
   onOpenMiniPlayer,
 }) => {
+  const hyperMode = useHyperMode();
   const [isQhd, setIsQhd] = useState<boolean>(() => {
     try {
       return localStorage.getItem(QUALITY_KEY) === 'QHD';
@@ -346,34 +348,42 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
         <div className="fq-dock-extra">
           <button
             onClick={handleToggleQuality}
+            disabled={hyperMode}
             className="fq-chip fq-hide-md"
             title={
-              isQhd
-                ? 'QHD 4D — fully enhanced preset, clarity and spatializer at 100% (Click for HD 3D)'
-                : 'HD 3D — untouched signal, clarity and spatializer at 0% (Click for QHD 4D)'}
+              hyperMode
+                ? 'QHD/HD audio FX bypassed in Hyper Mode'
+                : isQhd
+                  ? 'QHD 4D — fully enhanced preset, clarity and spatializer at 100% (Click for HD 3D)'
+                  : 'HD 3D — untouched signal, clarity and spatializer at 0% (Click for QHD 4D)'}
             style={{
               height: '24px',
               fontSize: '8.5px',
               letterSpacing: '0.1em',
               fontWeight: 700,
-              borderColor: isQhd ? 'rgba(248, 113, 113, 0.4)' : 'var(--line)',
+              borderColor: !hyperMode && isQhd ? 'rgba(248, 113, 113, 0.4)' : 'var(--line)',
               backgroundColor: 'rgba(255, 255, 255, 0.035)',
-              cursor: 'pointer',
+              cursor: hyperMode ? 'not-allowed' : 'pointer',
+              opacity: hyperMode ? 0.42 : 1,
               userSelect: 'none',
-              animation: isQhd
-                ? 'textBlinkRed 1s steps(1, end) infinite'
-                : isPlaying
-                  ? 'textBlinkGreen 1s steps(1, end) infinite'
-                  : 'none',
-              color: isQhd ? '#f87171' : isPlaying ? 'var(--accent-cyan)' : 'var(--text-muted)',
-              textShadow: isQhd
-                ? '0 0 8px rgba(248, 113, 113, 0.9), 0 0 16px rgba(248, 113, 113, 0.45)'
-                : isPlaying
-                  ? '0 0 8px rgba(var(--accent-rgb), 0.9), 0 0 16px rgba(var(--accent-rgb), 0.5)'
-                  : 'none',
+              animation: hyperMode
+                ? 'none'
+                : isQhd
+                  ? 'textBlinkRed 1s steps(1, end) infinite'
+                  : isPlaying
+                    ? 'textBlinkGreen 1s steps(1, end) infinite'
+                    : 'none',
+              color: hyperMode ? 'var(--text-muted)' : isQhd ? '#f87171' : isPlaying ? 'var(--accent-cyan)' : 'var(--text-muted)',
+              textShadow: hyperMode
+                ? 'none'
+                : isQhd
+                  ? '0 0 8px rgba(248, 113, 113, 0.9), 0 0 16px rgba(248, 113, 113, 0.45)'
+                  : isPlaying
+                    ? '0 0 8px rgba(var(--accent-rgb), 0.9), 0 0 16px rgba(var(--accent-rgb), 0.5)'
+                    : 'none',
             }}
           >
-            {isQhd ? 'QHD 4D' : 'HD 3D'}
+            {hyperMode ? 'HYPER' : isQhd ? 'QHD 4D' : 'HD 3D'}
           </button>
 
           <button

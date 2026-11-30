@@ -79,6 +79,7 @@ class AudioEngine {
 
   private currentTrack: MediaTrack | null = null;
   private audioMode: AudioMode = 'SNR';
+  private hyperBypass: boolean = false;
   private volume: number = 0.85;
   private outputDeviceId: string = 'default';
   // Custom flavor parameters (tunable from Settings, persisted in library)
@@ -500,8 +501,10 @@ class AudioEngine {
 
   public updateEffectivePlaybackRate() {
     let base = 1.0;
-    if (this.audioMode === 'SNR') base = this.snrRate;
-    else if (this.audioMode === 'NIGHTCORE') base = this.nightcoreRate;
+    if (!this.hyperBypass) {
+      if (this.audioMode === 'SNR') base = this.snrRate;
+      else if (this.audioMode === 'NIGHTCORE') base = this.nightcoreRate;
+    }
 
     const targetRate = base * this.syncRateMultiplier;
     if (Math.abs(this.audio.playbackRate - targetRate) > 0.005) {
@@ -771,12 +774,21 @@ class AudioEngine {
     };
   }
 
+  /** Bypass all heavy DSP nodes & rate changes while Hyper Mode is active. */
+  public setHyperBypass(active: boolean) {
+    const next = !!active;
+    if (this.hyperBypass === next) return;
+    this.hyperBypass = next;
+    this.applyAudioFlavor(this.audioMode);
+    this.applySpatial();
+  }
+
   private applySpatial() {
     if (!this.audioCtx || !this.spatialPanner || !this.analyserNode || !this.spatialWetGain || !this.spatialOutGain) return;
     const t = this.audioCtx.currentTime;
     const panner = this.spatialPanner;
 
-    const on = this.spatialEnabled && this.spatialIntensity > 0.001;
+    const on = !this.hyperBypass && this.spatialEnabled && this.spatialIntensity > 0.001;
     const amount = on ? this.spatialIntensity : 0;
 
     if (this.spatialBypassTimer !== null) {
@@ -823,7 +835,7 @@ class AudioEngine {
     if (!on && this.spatialConnected) {
       this.spatialBypassTimer = window.setTimeout(() => {
         this.spatialBypassTimer = null;
-        if (this.spatialEnabled && this.spatialIntensity > 0.001) return;
+        if (!this.hyperBypass && this.spatialEnabled && this.spatialIntensity > 0.001) return;
         try {
           if (this.spatialPanner) this.analyserNode?.disconnect(this.spatialPanner);
           this.spatialPanner?.disconnect();
@@ -880,15 +892,16 @@ class AudioEngine {
   private applyBass() {
     if (!this.audioCtx || !this.masterGainNode) return;
     const t = this.audioCtx.currentTime;
+    const boost = this.hyperBypass ? 0 : this.bassBoost;
     if (this.bassNode) {
       // 60 Hz sub-shelf: deep low-end foundation, up to +18 dB
-      const subGain = this.bassBoost * 18;
+      const subGain = boost * 18;
       this.bassNode.gain.setTargetAtTime(subGain, t, 0.05);
     }
     if (this.bassPunchNode) {
       // 100 Hz tactile punch: chest impact, up to +8 dB. Kept lower than the
       // sub shelf so the low end stays tight instead of turning to mud.
-      const punchGain = this.bassBoost * 8;
+      const punchGain = boost * 8;
       this.bassPunchNode.gain.setTargetAtTime(punchGain, t, 0.05);
     }
     this.masterGainNode.gain.setTargetAtTime(1.0, t, 0.05);
@@ -898,21 +911,23 @@ class AudioEngine {
   private applyStereoAndHd() {
     if (!this.audioCtx) return;
     const t = this.audioCtx.currentTime;
+    const clarity = this.hyperBypass ? 0 : this.hdClarity;
+    const width = this.hyperBypass ? 0 : this.stereoWidth;
     if (this.hdClarityNode) {
       // 3.6 kHz vocal & instrument articulation boost (0 to +4.5 dB)
-      const clarityGain = this.hdClarity * 4.5;
+      const clarityGain = clarity * 4.5;
       this.hdClarityNode.gain.setTargetAtTime(clarityGain, t, 0.05);
     }
     if (this.hdAirNode) {
       // 11.5 kHz shimmering airy brilliance (0 to +6.0 dB)
-      const airGain = this.hdClarity * 6.0;
+      const airGain = clarity * 6.0;
       this.hdAirNode.gain.setTargetAtTime(airGain, t, 0.05);
     }
     if (this.widthMultiplierNode) {
       // Side-channel multiplier: 1.0 (untouched stereo) to 2.6 (very wide).
       // The curve is front-loaded so the first third of the slider already
       // opens the image instead of doing nothing until it is nearly maxed.
-      const widthVal = 1.0 + Math.pow(this.stereoWidth, 0.8) * 1.6;
+      const widthVal = 1.0 + Math.pow(width, 0.8) * 1.6;
       this.widthMultiplierNode.gain.setTargetAtTime(widthVal, t, 0.05);
     }
     if (this.midGainNode) {
@@ -928,6 +943,10 @@ class AudioEngine {
   // Prevents digital clipping, intermodulation distortion, and pumping, keeping audio clean, punchy, and loud.
   private applyHeadroom() {
     if (!this.audioCtx || !this.headroomNode) return;
+    if (this.hyperBypass) {
+      this.headroomNode.gain.setTargetAtTime(1, this.audioCtx.currentTime, 0.05);
+      return;
+    }
     const bassDb = this.bassBoost * 18;
     const hdDb = this.hdClarity * 5.0;
     const widthDb = this.stereoWidth * 3.5;
@@ -950,7 +969,7 @@ class AudioEngine {
   private applyEq() {
     if (!this.audioCtx || this.eqNodes.length !== EQ_DEFS.length) return;
     const t = this.audioCtx.currentTime;
-    const gains = this.audioMode === 'NORMAL' ? [0, 0, 0, 0, 0] : this.eqGains;
+    const gains = (this.hyperBypass || this.audioMode === 'NORMAL') ? [0, 0, 0, 0, 0] : this.eqGains;
     this.eqNodes.forEach((node, i) => {
       const g = Math.min(EQ_MAX_DB, Math.max(EQ_MIN_DB, gains[i] || 0));
       node.gain.setTargetAtTime(g, t, 0.05);
@@ -961,7 +980,7 @@ class AudioEngine {
   // Stereo balance. Normal forces center (pure).
   private applyBalance() {
     if (!this.audioCtx || !this.panNode) return;
-    const pan = this.audioMode === 'NORMAL' ? 0 : Math.min(1, Math.max(-1, this.balance));
+    const pan = (this.hyperBypass || this.audioMode === 'NORMAL') ? 0 : Math.min(1, Math.max(-1, this.balance));
     this.panNode.pan.setTargetAtTime(pan, this.audioCtx.currentTime, 0.05);
   }
 
@@ -969,7 +988,7 @@ class AudioEngine {
   private applyTrim() {
     if (!this.audioCtx || !this.trimGainNode) return;
     const id = this.currentTrack?.id || '';
-    const db = this.audioMode === 'NORMAL' ? 0 : (this.trackTrims[id] || 0);
+    const db = (this.hyperBypass || this.audioMode === 'NORMAL') ? 0 : (this.trackTrims[id] || 0);
     const linear = Math.pow(10, Math.min(12, Math.max(-12, db)) / 20);
     this.trimGainNode.gain.setTargetAtTime(linear, this.audioCtx.currentTime, 0.05);
     this.applyHeadroom();
@@ -986,7 +1005,7 @@ class AudioEngine {
    * frame; internally decayed so the UI gets a smooth envelope.
    */
   public getBeatLevel(): number {
-    if (!this.analyserNode) return 0;
+    if (this.hyperBypass || !this.analyserNode) return 0;
     const bins = this.analyserNode.frequencyBinCount;
     if (!this.beatBuf || this.beatBuf.length !== bins) {
       this.beatBuf = new Float32Array(bins);
@@ -1022,7 +1041,7 @@ class AudioEngine {
   private updateLeveling() {
     if (!this.analyserNode || !this.levelGainNode || !this.audioCtx) return;
     const t = this.audioCtx.currentTime;
-    const active = this.autoLevel && this.audioMode !== 'NORMAL' && !this.audio.paused;
+    const active = !this.hyperBypass && this.autoLevel && this.audioMode !== 'NORMAL' && !this.audio.paused;
     if (!active) {
       if (Math.abs(this.levelGainNode.gain.value - 1) > 0.01) {
         this.levelGainNode.gain.setTargetAtTime(1, t, 0.2);
@@ -1047,22 +1066,23 @@ class AudioEngine {
 
   private applyAudioFlavor(mode: AudioMode) {
     const audioEl = this.audio as any;
+    const effectiveMode: AudioMode = this.hyperBypass ? 'NORMAL' : mode;
     this.updateEffectivePlaybackRate();
 
-    if (mode === 'NORMAL') {
+    if (effectiveMode === 'NORMAL') {
       if ('preservesPitch' in audioEl) audioEl.preservesPitch = true;
       if ('mozPreservesPitch' in audioEl) audioEl.mozPreservesPitch = true;
       if (this.dryGainNode) this.dryGainNode.gain.value = 1.0;
       if (this.wetGainNode) this.wetGainNode.gain.value = 0.0;
       this.applyBass();
-    } else if (mode === 'SNR') {
+    } else if (effectiveMode === 'SNR') {
       // SnR: custom slowed tempo + custom reverb send, pitched down
       if ('preservesPitch' in audioEl) audioEl.preservesPitch = false;
       if ('mozPreservesPitch' in audioEl) audioEl.mozPreservesPitch = false;
       if (this.dryGainNode) this.dryGainNode.gain.value = 0.85;
       if (this.wetGainNode) this.wetGainNode.gain.value = this.snrReverb * 0.9;
       this.applyBass();
-    } else if (mode === 'NIGHTCORE') {
+    } else if (effectiveMode === 'NIGHTCORE') {
       // Nightcore: custom speed, pitched up with tempo, dry signal
       if ('preservesPitch' in audioEl) audioEl.preservesPitch = false;
       if ('mozPreservesPitch' in audioEl) audioEl.mozPreservesPitch = false;

@@ -13,6 +13,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '3.2.2',
+    date: '2026-11-30',
+    title: 'Hyper Mode for gaming, Video Canvas stream fix & cleaner navigation',
+    items: [
+      'Added Gaming Hyper Mode in the sidebar footer and Ctrl+K command palette — plays a crisp warp-ignition entering animation and then disables CSS animations, Liquid Glass blurs, shadows, ambient effects, Video Canvas, WebGL lyric backdrops, hover preloading, and track notifications to maximize game FPS.',
+      'Bypassed heavy Web Audio DSP processing (Audio flavors, Bass booster, HD clarity, stereo width, 5-band EQ, headroom scaling, spatial HRTF, and FFT beat/auto-level analysis) while Hyper Mode is enabled, and clearly disabled affected controls across the Sidebar, Player Bar, Play screen, Dynamic Lyrics, and Settings.',
+      'Hyper Mode stays scoped to the current session and automatically resets to OFF whenever you close and reopen FreQ.',
+      'Fixed Video Canvas showing "Canvas unavailable" on certain tracks by requiring playable progressive HTTP streams instead of HLS (.m3u8) manifests.',
+      'Removed the Go Premium tab and preview store so navigation stays focused on your library.',
+    ],
+  },
+  {
     version: '3.2.1',
     date: '2026-11-30',
     title: 'Game/tray Low-Power mode, Canvas Tint slider & lyrics reliability',

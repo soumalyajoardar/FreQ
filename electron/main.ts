@@ -42,6 +42,7 @@ process.on('uncaughtException', err => log('Uncaught Exception:', err));
 process.on('unhandledRejection', err => log('Unhandled Rejection:', err));
 
 let mainWindow: BrowserWindow | null = null;
+let hyperModeActive = false;
 
 // Only ever hand http(s) URLs to the OS browser. Anything else (file:, ms-msdt:,
 // javascript:, custom protocol handlers) is treated as hostile.
@@ -691,9 +692,9 @@ function createWindow() {
   const applyWindowPowerMode = (lowPower: boolean) => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
     try {
-      mainWindow.webContents.setBackgroundThrottling(lowPower);
+      mainWindow.webContents.setBackgroundThrottling(lowPower || hyperModeActive);
     } catch {}
-    if (lowPower) {
+    if (lowPower || hyperModeActive) {
       try { canvasCache.clear(); } catch {}
     }
     try {
@@ -1215,6 +1216,20 @@ ipcMain.handle('desktop-set-prefs', (_event, patch: any) => {
 
 ipcMain.handle('desktop-set-mini-mode', (_event, on: boolean) => ({ mini: setMiniMode(!!on) }));
 
+ipcMain.handle('desktop-set-hyper-mode', (_event, on: boolean) => {
+  hyperModeActive = !!on;
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    const windowHidden = mainWindow.isMinimized() || !mainWindow.isVisible();
+    try {
+      mainWindow.webContents.setBackgroundThrottling(hyperModeActive || windowHidden);
+    } catch {}
+    if (hyperModeActive) {
+      try { canvasCache.clear(); } catch {}
+    }
+  }
+  return { hyper: hyperModeActive };
+});
+
 ipcMain.handle('desktop-show-window', () => {
   showMainWindow();
   return true;
@@ -1237,7 +1252,7 @@ ipcMain.handle('desktop-playback-state', (_event, payload: any) => {
 });
 
 ipcMain.handle('desktop-show-track-notification', (_event, payload: any) => {
-  if (!desktopPrefs.trackNotifications) return { shown: false };
+  if (!desktopPrefs.trackNotifications || hyperModeActive) return { shown: false };
   if (!Notification.isSupported()) return { shown: false };
   const title = typeof payload?.title === 'string' && payload.title.trim() ? payload.title.trim() : 'Now playing';
   const artist = typeof payload?.artist === 'string' ? payload.artist.trim() : '';
@@ -1454,36 +1469,49 @@ async function resolveCanvasVideoUrl(payload: { videoId?: string; title?: string
     .trim();
   const primaryArtist = rawArtist.split(/[,&]|feat\.|ft\./i)[0].trim();
   const searchQuery = [cleanTitle || rawTitle, primaryArtist].filter(Boolean).join(' ').trim();
-  const fmt = 'bv*[height<=480][vcodec^=avc1][ext=mp4]/bv*[height<=720][vcodec^=avc1][ext=mp4]/b[height<=720][ext=mp4]';
+  // Explicitly require progressive HTTP video streams (never m3u8 HLS manifests, which <video> cannot natively play).
+  const fmt =
+    'bv*[height<=720][protocol^=http][protocol!*=m3u8][vcodec^=avc1]/' +
+    'bv*[height<=720][protocol^=http][protocol!*=m3u8]/' +
+    'b[height<=720][protocol^=http][protocol!*=m3u8]/' +
+    'b[protocol^=http][protocol!*=m3u8]';
   const hasYtId = typeof payload?.videoId === 'string' && /^[A-Za-z0-9_-]{11}$/.test(payload.videoId);
 
   const extractDirectVideoUrl = async (target: string): Promise<{ url: string; info?: any } | null> => {
-    try {
-      const { stdout } = await execFileAsync(
-        ytdlp.cmd,
-        [
-          ...ytdlp.prefixArgs,
-          '--no-playlist',
-          '--no-warnings',
-          '--socket-timeout',
-          '6',
-          '-f',
-          fmt,
-          '--dump-single-json',
-          target,
-        ],
-        { timeout: 15000, maxBuffer: 16 * 1024 * 1024 },
-      );
-      const info: any = JSON.parse(stdout);
-      const urlCandidate =
-        (typeof info?.url === 'string' && info.url) ||
-        (Array.isArray(info?.requested_formats) && typeof info.requested_formats[0]?.url === 'string'
-          ? info.requested_formats[0].url
-          : '');
-      if (urlCandidate && isValidStreamUrl(urlCandidate)) {
-        return { url: urlCandidate, info };
+    const clientAttempts = [
+      ['--extractor-args', 'youtube:player_client=android', '--no-warnings'],
+      ['--no-warnings'],
+    ];
+    for (const extra of clientAttempts) {
+      try {
+        const { stdout } = await execFileAsync(
+          ytdlp.cmd,
+          [
+            ...ytdlp.prefixArgs,
+            '--no-playlist',
+            '--socket-timeout',
+            '8',
+            ...extra,
+            '-f',
+            fmt,
+            '--dump-single-json',
+            target,
+          ],
+          { timeout: 22000, maxBuffer: 16 * 1024 * 1024 },
+        );
+        const info: any = JSON.parse(stdout);
+        const urlCandidate =
+          (typeof info?.url === 'string' && info.url) ||
+          (Array.isArray(info?.requested_formats) && typeof info.requested_formats[0]?.url === 'string'
+            ? info.requested_formats[0].url
+            : '');
+        if (urlCandidate && isValidStreamUrl(urlCandidate) && !/\.m3u8(\?|$)/i.test(urlCandidate)) {
+          return { url: urlCandidate, info };
+        }
+      } catch {
+        // Try fallback client
       }
-    } catch {}
+    }
     return null;
   };
 
@@ -1503,14 +1531,14 @@ async function resolveCanvasVideoUrl(payload: { videoId?: string; title?: string
     }
   }
 
-  // 2. For "- Topic" tracks (or JioSaavn tracks), strictly verify an Official Music Video / Visualizer matching BOTH title & artist.
+  // 2. For "- Topic" tracks (or JioSaavn tracks), verify a genuine Music Video / Visualizer matching the song.
   if (searchQuery.length >= 2) {
     const normWords = (s: string) =>
       s.toLowerCase().replace(/[^\p{L}\p{N}\s]+/gu, ' ').split(/\s+/).filter(w => w.length >= 2);
     const titleWords = normWords(cleanTitle || rawTitle);
     const artistWords = normWords(rawArtist);
 
-    for (const suffix of ['official music video', 'official video']) {
+    for (const suffix of ['official music video', 'official video', 'visualizer']) {
       try {
         const { stdout } = await execFileAsync(
           ytdlp.cmd,
@@ -1521,7 +1549,7 @@ async function resolveCanvasVideoUrl(payload: { videoId?: string; title?: string
             '--no-warnings',
             `ytsearch5:${searchQuery} ${suffix}`,
           ],
-          { timeout: 12000, maxBuffer: 16 * 1024 * 1024 },
+          { timeout: 15000, maxBuffer: 16 * 1024 * 1024 },
         );
         const searchData: any = JSON.parse(stdout);
         const entries: any[] = Array.isArray(searchData?.entries) ? searchData.entries : [];
@@ -1542,12 +1570,15 @@ async function resolveCanvasVideoUrl(payload: { videoId?: string; title?: string
           const etitleWords = normWords(etitle);
           const titleMatches = titleWords.filter(w => etitleWords.includes(w) || etitle.toLowerCase().includes(w)).length;
           if (titleWords.length > 0 && titleMatches === 0) continue;
+
           const artistMatches = artistWords.filter(w => hay.includes(w)).length;
-          if (artistWords.length > 0 && artistMatches === 0) continue;
+          const strongTitle = titleWords.length > 0 && titleMatches === titleWords.length;
+          const labelChannel = /official|music|records|vevo|t-series|sony|zee|yrf|saregama|tips|speed/i.test(echan);
+          if (artistWords.length > 0 && artistMatches === 0 && !(strongTitle && labelChannel)) continue;
 
           let score = titleMatches * 4 + artistMatches * 3;
           if (/official\s*(music\s*)?video|visualizer/i.test(etitle)) score += 3;
-          if (/status|short|cat|meme|reaction|unboxing/i.test(etitle)) score -= 10;
+          if (/\b(status|short|cat|cats|meme|reaction|unboxing|gameplay|edit)\b/i.test(etitle)) score -= 12;
           if (score > bestScore) {
             bestScore = score;
             bestId = eid;
@@ -1573,6 +1604,7 @@ async function resolveCanvasVideoUrl(payload: { videoId?: string; title?: string
 }
 
 ipcMain.handle('get-canvas-video', async (_event, payload: { videoId?: string; title?: string; artist?: string }) => {
+  if (hyperModeActive) return { videoUrl: null, fromCache: false };
   const key = `${payload?.videoId || ''}|${payload?.title || ''}|${payload?.artist || ''}`;
   const cached = canvasCache.get(key);
   if (cached && Date.now() + 60_000 < cached.expiresAt && isValidStreamUrl(cached.url)) {

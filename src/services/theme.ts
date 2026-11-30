@@ -23,7 +23,6 @@ export const THEME_PRESETS: ThemePreset[] = [
   { id: 'blue', name: 'Blue', accent: '#3b82f6', rgb: '59, 130, 246', ink: '#061229' },
   { id: 'indigo', name: 'Indigo', accent: '#6366f1', rgb: '99, 102, 241', ink: '#0a0825' },
   { id: 'violet', name: 'Violet', accent: '#a855f7', rgb: '168, 85, 247', ink: '#12041f' },
-  { id: 'gold', name: '24K Gold', accent: '#f59e0b', rgb: '245, 158, 11', ink: '#1f1202' },
   { id: 'white', name: 'White', accent: '#ffffff', rgb: '255, 255, 255', ink: '#0b0b0e' },
 ];
 

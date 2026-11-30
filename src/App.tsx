@@ -26,6 +26,7 @@ import {
   SkipBack,
   SkipForward,
   Sparkles,
+  Zap,
 } from 'lucide-react';
 
 import { HomeView } from './views/HomeView';
@@ -37,12 +38,12 @@ import { ArtistDetailView } from './views/ArtistDetailView';
 import { AlbumDetailView } from './views/AlbumDetailView';
 import { SettingsView } from './views/SettingsView';
 import { PartyView } from './views/PartyView';
-import { PremiumView } from './views/PremiumView';
 
 import { AudioMode, DuplicateGroup, MediaTrack, RepeatMode, SmartMix, UserPlaylist } from './types';
 import { audioEngine } from './services/audioEngine';
 import { playbackPosition } from './services/playbackPosition';
-import { initPowerMode } from './services/powerMode';
+import { initPowerMode, triggerHyperMode, useHyperMode } from './services/powerMode';
+import { HyperModeOverlay } from './components/HyperModeOverlay';
 import { partyService, PartyPrivacy } from './services/partyService';
 import { DownloadedTrack, libraryStore, LibraryStore, PlayStatEntry } from './services/libraryStore';
 import { formatBytes, withLocalFile } from './services/downloads';
@@ -53,7 +54,6 @@ import { isAlternateUploadMatch, isSameSong, shouldUseContinuation } from './ser
 import { regionFromLocale } from './services/regions';
 import { playbackManager } from './services/playbackManager';
 import { fetchLyrics } from './services/lyrics';
-import { isPremiumActive, PREMIUM_EVENT } from './services/premiumStore';
 import { isPlayableSource, sourceUrlOf } from './services/playbackSource';
 import { clampQueueIndex, cycleRepeatMode } from './services/playbackQueueLogic';
 import { ConfirmDialog, CreatePlaylistDialog, ToastItem, ToastStack } from './components/FreqDialogs';
@@ -213,15 +213,9 @@ export const App: React.FC = () => {
   };
 
   // Navigation State
+  const hyperMode = useHyperMode();
   const [currentView, setCurrentView] = useState<string>('home');
   const [activeParam, setActiveParam] = useState<string | undefined>(undefined);
-  const [isPremium, setIsPremium] = useState<boolean>(() => isPremiumActive());
-
-  useEffect(() => {
-    const syncPremium = () => setIsPremium(isPremiumActive());
-    window.addEventListener(PREMIUM_EVENT, syncPremium);
-    return () => window.removeEventListener(PREMIUM_EVENT, syncPremium);
-  }, []);
 
   // Clicking the native "update available" toast focuses FreQ and opens the
   // Settings update card.
@@ -2020,7 +2014,8 @@ export const App: React.FC = () => {
     { id: 'flavor-normal', label: 'Audio flavour: Normal', hint: audioMode === 'NORMAL' ? 'Current' : 'Switch', keywords: 'studio dry original', icon: <Sparkles size={15} />, run: () => handleAudioModeChange('NORMAL') },
     { id: 'flavor-snr', label: 'Audio flavour: SnR', hint: audioMode === 'SNR' ? 'Current' : 'Switch', keywords: 'slowed reverb', icon: <Sparkles size={15} />, run: () => handleAudioModeChange('SNR') },
     { id: 'flavor-nightcore', label: 'Audio flavour: Nightcore', hint: audioMode === 'NIGHTCORE' ? 'Current' : 'Switch', keywords: 'fast pitch', icon: <Sparkles size={15} />, run: () => handleAudioModeChange('NIGHTCORE') },
-    { id: 'spatial-origin', label: `Spatial audio: ${spatialEnabled ? 'On' : 'Off'}`, hint: spatialEnabled ? 'Bypass spatial stage' : 'Place the mix around you', keywords: 'origin sounds spatial 3d direction immersive', icon: <Sparkles size={15} />, run: () => handleSpatialChange({ enabled: !spatialEnabled }) },
+    { id: 'spatial-origin', label: `Spatial audio: ${spatialEnabled ? 'On' : 'Off'}`, hint: hyperMode ? 'Disabled in Hyper Mode' : (spatialEnabled ? 'Bypass spatial stage' : 'Place the mix around you'), keywords: 'origin sounds spatial 3d direction immersive', icon: <Sparkles size={15} />, run: () => handleSpatialChange({ enabled: !spatialEnabled }) },
+    { id: 'hyper-mode', label: hyperMode ? 'Exit Hyper Mode (Gaming)' : 'Enter Hyper Mode (Gaming)', hint: hyperMode ? 'Restore visuals & Audio DSP' : 'Zero-lag FPS boost', keywords: 'hyper gaming fps boost valorant performance', icon: <Zap size={15} />, run: () => triggerHyperMode() },
     { id: 'mini-player', label: isMiniMode ? 'Exit mini player' : 'Enter mini player', hint: 'Window', keywords: 'compact float always on top', icon: <Maximize2 size={15} />, run: isMiniMode ? exitMiniPlayer : enterMiniPlayer },
   ];
 
@@ -2065,7 +2060,6 @@ export const App: React.FC = () => {
           onOpenParty={() => handleNavigate('party')}
           isInParty={isInParty}
           partyMembersCount={partyMembersCount}
-          isPremium={isPremium}
         />
 
         <div className="fq-main">
@@ -2279,10 +2273,6 @@ export const App: React.FC = () => {
               duration={duration}
               onNavigate={handleNavigate}
             />
-          )}
-
-          {currentView === 'premium' && (
-            <PremiumView onToast={pushToast} />
           )}
             </div>
 
@@ -2533,6 +2523,7 @@ export const App: React.FC = () => {
         currentTrackId={currentTrack?.id ?? null}
         onPlayTrack={track => handlePlayTrack(track)}
       />
+      <HyperModeOverlay />
       <ToastStack toasts={toasts} />
     </div>
   );

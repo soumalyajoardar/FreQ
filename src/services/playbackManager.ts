@@ -31,6 +31,7 @@ class PlaybackManager {
   private hoverTargetId: string | null = null;
   private hoverInflightId: string | null = null;
   private lastHoverPrefetchAt = 0;
+  private hoverPrefetchBlocked = false;
 
   constructor(private readonly resolver: PlaybackSourceResolver) {}
 
@@ -80,6 +81,7 @@ class PlaybackManager {
 
   /** Debounced single-slot hover warmup so rapid mouse sweeps cost zero requests. */
   scheduleHoverPrefetch(track: MediaTrack | null | undefined): void {
+    if (this.hoverPrefetchBlocked) return;
     if (!track?.id || track.mediaUri) return;
     if (this.isSourceFresh(this.sourceCache.get(track.id))) return;
     if (this.hoverInflightId) return;
@@ -114,8 +116,9 @@ class PlaybackManager {
     this.hoverTargetId = null;
   }
 
-  /** Trim cached entries & cancel hover prefetch when minimized to free RAM while gaming. */
-  trimForBackground(): void {
+  /** Trim cached entries & cancel hover prefetch when minimized or in Hyper Mode to free RAM while gaming. */
+  trimForBackground(blockHoverPrefetch = false): void {
+    this.hoverPrefetchBlocked = blockHoverPrefetch;
     this.cancelHoverPrefetch();
     while (this.sourceCache.size > 4) {
       const oldest = this.sourceCache.keys().next().value;
