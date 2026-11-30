@@ -107,13 +107,13 @@ summary:after{content:"+";color:var(--mut);font-weight:400}
 details[open] summary:after{content:"–"}
 details p{color:var(--mut);margin-top:10px}
 code{font:.88em ui-monospace,Consolas,monospace;background:var(--soft);padding:2px 7px;border-radius:6px}
-.crew{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:36px}
-.person{display:flex;align-items:center;gap:22px;padding:24px}
+.crew{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:36px}
+.person{display:flex;align-items:center;gap:22px;padding:24px;text-decoration:none}
 .person img{width:96px;height:96px;border-radius:50%;object-fit:cover;border:1px solid var(--edge);flex:none}
 .person h3{font:400 1.9rem/1.1 var(--serif)}
 .person p{color:var(--mut);font-size:.92rem;margin-top:2px}
 .person .role{font-size:.78rem;color:var(--at);font-weight:600;margin-top:8px;transition:color 1.2s}
-.person a{text-decoration:none}.person a:hover h3{text-decoration:underline}
+a.person:hover h3{text-decoration:underline}
 footer{margin-top:110px;border-top:1px solid var(--edge);padding:38px 0 56px;display:grid;grid-template-columns:1.5fr 1fr;gap:28px;color:var(--mut);font-size:.9rem}
 footer img{width:44px;border-radius:11px;margin-bottom:12px}
 footer nav{justify-content:flex-end;flex-wrap:wrap;gap:22px}
@@ -277,15 +277,16 @@ footer a{color:var(--txt)}
 
 <section id="credits">
  <div class="tg">The people behind FreQ</div>
- <h2>Made by two people who love music.</h2>
+ <h2>Made by three people who love music.</h2>
  <div class="crew">
   <a class="person glass" href="https://github.com/soumalyajoardar" rel="noopener"><img src="assets/gressey.jpg" alt="Gressey" width="96" height="96"><div><h3>Gressey</h3><p>aka Soumalya JR.</p><div class="role">Creator</div></div></a>
   <a class="person glass" href="https://github.com/Shrish-lol" rel="noopener"><img src="assets/pandit.jpg" alt="Pandit" width="96" height="96"><div><h3>Pandit</h3><p>aka Shrish PD</p><div class="role">Contributor</div></div></a>
+  <div class="person glass"><img src="assets/saumya.jpg" alt="Saumya" width="96" height="96"><div><h3>Saumya</h3><p>aka Saumya</p><div class="role">Contributor</div></div></div>
  </div>
 </section>
 
 <footer>
- <div><img src="logo.png" alt="FreQ logo" width="44" height="44"><b style="color:var(--txt)">FreQ Desktop</b><br>Made by <a href="https://github.com/soumalyajoardar" rel="noopener">Gressey</a> (aka Soumalya JR.), with contributions from <a href="https://github.com/Shrish-lol" rel="noopener">Pandit</a> (aka Shrish PD). Built with Electron and React.</div>
+ <div><img src="logo.png" alt="FreQ logo" width="44" height="44"><b style="color:var(--txt)">FreQ Desktop</b><br>Made by <a href="https://github.com/soumalyajoardar" rel="noopener">Gressey</a> (aka Soumalya JR.), with contributions from <a href="https://github.com/Shrish-lol" rel="noopener">Pandit</a> (aka Shrish PD) and Saumya (aka Saumya). Built with Electron and React.</div>
  <nav aria-label="Footer"><a href="https://github.com/soumalyajoardar/FreQ" rel="noopener">Repository</a><a href="https://github.com/soumalyajoardar/FreQ/releases" rel="noopener">All releases</a><a href="https://github.com/soumalyajoardar/FreQ/releases/latest" rel="noopener">Latest download</a></nav>
 </footer>
 </div>
