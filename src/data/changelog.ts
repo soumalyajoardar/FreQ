@@ -13,6 +13,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '3.3.0',
+    date: '2026-12-01',
+    title: 'Single-page rendering, YouTube search & fallback, Pink theme & Glass timelines',
+    items: [
+      'Optimized app performance with single-page exclusive rendering and route code-splitting — unmounts occluded pages and the Player Bar behind fullscreen Now Playing, lazy-loads views and Dynamic Lyrics on demand, caches Home/Search/Album/Artist views for instant return, and virtualizes off-screen track rows.',
+      'Merged YouTube search directly into both Global Search and the Search page so songs missing from the app catalog still appear and play smoothly.',
+      'Added automatic YouTube playback fallback for unavailable or blocked playlist tracks with real titles (clickable "Fetch YouTube" rows), plus extra iOS/embedded extraction clients and full Unicode non-Latin title matching.',
+      'Upgraded the Crimson Hyper Mode entrance animation with a 3D perspective warp grid, laser sweep flares, HUD corner brackets, conic turbine ring, and diamond reticle.',
+      'Added a Pink accent theme preset in Settings → Appearance and upgraded timelines and scrubbers to frosted Liquid Glass with specular orbs (automatically flattened in Hyper Mode).',
+    ],
+  },
+  {
     version: '3.2.5',
     date: '2026-11-30',
     title: 'Crimson Hyper Mode, zero-idle background playback & Mini Player controls',

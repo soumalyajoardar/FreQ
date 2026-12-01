@@ -131,6 +131,8 @@ const TrackCard: React.FC<{
 );
 
 const moodTracksCache = new Map<string, MediaTrack[]>();
+const regionalHomeCache = new Map<string, { sections: CatalogSection[]; fetchedAt: number }>();
+const HOME_CACHE_TTL_MS = 10 * 60 * 1000;
 
 const HomeViewComponent: React.FC<HomeViewProps> = ({
   onPlayTrack,
@@ -142,8 +144,9 @@ const HomeViewComponent: React.FC<HomeViewProps> = ({
   onTrackContextMenu,
   region = 'IN',
 }) => {
-  const [sections, setSections] = useState<CatalogSection[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const initialCachedHome = regionalHomeCache.get(region);
+  const [sections, setSections] = useState<CatalogSection[]>(() => initialCachedHome?.sections || []);
+  const [isLoading, setIsLoading] = useState(() => !initialCachedHome);
   const [moodIdx, setMoodIdx] = useState(() => Math.floor(Math.random() * 4));
   const [moodTracks, setMoodTracks] = useState<MediaTrack[]>([]);
 
@@ -156,9 +159,21 @@ const HomeViewComponent: React.FC<HomeViewProps> = ({
   };
 
   useEffect(() => {
+    const cached = regionalHomeCache.get(region);
+    if (cached && cached.sections.length > 0) {
+      setSections(cached.sections);
+      setIsLoading(false);
+      if (Date.now() - cached.fetchedAt < HOME_CACHE_TTL_MS) {
+        return;
+      }
+    } else {
+      setIsLoading(true);
+    }
     let isMounted = true;
-    setIsLoading(true);
     ytMusicService.getRegionalHome(region).then(res => {
+      if (res.sections && res.sections.length > 0) {
+        regionalHomeCache.set(region, { sections: res.sections, fetchedAt: Date.now() });
+      }
       if (isMounted) {
         setSections(res.sections);
         setIsLoading(false);

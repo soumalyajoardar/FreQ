@@ -116,17 +116,23 @@ export const GlobalSearch: React.FC<GlobalSearchProps> = ({
       setLoading(false);
       return;
     }
+    let alive = true;
     setLoading(true);
     const timeout = setTimeout(() => {
       ytMusicService
-        .search(trimmed)
-        .then(res => {
-          setTracks(res.slice(0, 8));
-          setLoading(false);
+        .searchMerged(trimmed, (merged, isFinal) => {
+          if (!alive) return;
+          setTracks(merged.slice(0, 10));
+          if (isFinal) setLoading(false);
         })
-        .catch(() => setLoading(false));
+        .catch(() => {
+          if (alive) setLoading(false);
+        });
     }, 280);
-    return () => clearTimeout(timeout);
+    return () => {
+      alive = false;
+      clearTimeout(timeout);
+    };
   }, [query]);
 
   // Close quick-search dropdown only when clicking outside BOTH the search form

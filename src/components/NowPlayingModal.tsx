@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Suspense, useEffect, useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronUp,
@@ -28,9 +28,12 @@ import { SquareArt } from './SquareArt';
 import { SafeArtwork } from './SafeArtwork';
 import freqIcon from '../assets/freq-icon.png';
 import { useExitTransition } from './useExitTransition';
-import { LyricalStageView } from '../lyrics/LyricalStageView';
 import { CanvasBackdrop, useTrackCanvas } from './CanvasBackdrop';
 import { useHyperMode } from '../services/powerMode';
+
+const LyricalStageView = React.lazy(() =>
+  import('../lyrics/LyricalStageView').then(m => ({ default: m.LyricalStageView })),
+);
 
 interface NowPlayingModalProps {
   isOpen: boolean;
@@ -294,19 +297,21 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
       }}
     >
       {showLyrics ? (
-        <LyricalStageView
-          track={currentTrack}
-          lyrics={lyrics}
-          isLyricsLoading={isLyricsLoading}
-          isPlaying={isPlaying}
-          duration={duration}
-          onPlayPause={onPlayPause}
-          onPrev={onPrev}
-          onNext={onNext}
-          onSeek={onSeek}
-          onCloseLyrics={() => setShowLyrics(false)}
-          onCollapsePlayer={onClose}
-        />
+        <Suspense fallback={<div style={{ width: '100%', height: '100%', backgroundColor: '#07070a' }} />}>
+          <LyricalStageView
+            track={currentTrack}
+            lyrics={lyrics}
+            isLyricsLoading={isLyricsLoading}
+            isPlaying={isPlaying}
+            duration={duration}
+            onPlayPause={onPlayPause}
+            onPrev={onPrev}
+            onNext={onNext}
+            onSeek={onSeek}
+            onCloseLyrics={() => setShowLyrics(false)}
+            onCollapsePlayer={onClose}
+          />
+        </Suspense>
       ) : (
       <>
       {/* 1. Blurred artwork atmosphere (always underneath so seeking into the 10s slice never flashes black) */}

@@ -1394,6 +1394,14 @@ async function resolveStreamUrl(videoId: string) {
     { url: `https://www.youtube.com/watch?v=${videoId}`, extraArgs: ['--no-warnings'] },
     { url: `https://music.youtube.com/watch?v=${videoId}`, extraArgs: ['--no-warnings'] },
     {
+      url: `https://www.youtube.com/watch?v=${videoId}`,
+      extraArgs: ['--extractor-args', 'youtube:player_client=ios', '--no-warnings'],
+    },
+    {
+      url: `https://www.youtube.com/watch?v=${videoId}`,
+      extraArgs: ['--extractor-args', 'youtube:player_client=web_embedded', '--no-warnings'],
+    },
+    {
       url: `https://music.youtube.com/watch?v=${videoId}`,
       extraArgs: ['--extractor-args', 'youtube:player_client=mweb,android', '--no-warnings'],
     },
@@ -2060,46 +2068,81 @@ ipcMain.handle('save-library-data', async (_event, payload: any) => {
   }
 });
 
-// Local yt-dlp Track Search IPC Handler
+// Local yt-dlp Track Search IPC Handler (cached + aborts stale superseded searches)
+const ytSearchCache = new Map<string, { results: any[]; expiresAt: number }>();
+let activeYtSearchAbort: AbortController | null = null;
+let activeYtSearchKey = '';
+
 ipcMain.handle('search-tracks', async (_event, query: string) => {
   if (!query || typeof query !== 'string' || !query.trim()) {
     return [];
   }
+  const q = query.trim();
+  const key = q.toLowerCase();
+
+  const cached = ytSearchCache.get(key);
+  if (cached && Date.now() < cached.expiresAt) {
+    return cached.results;
+  }
+
+  if (activeYtSearchKey !== key && activeYtSearchAbort) {
+    try { activeYtSearchAbort.abort(); } catch {}
+    activeYtSearchAbort = null;
+  }
+  activeYtSearchKey = key;
+  const ac = new AbortController();
+  activeYtSearchAbort = ac;
+
   const ytdlp = resolveYtDlp();
   try {
     const { stdout } = await execFileAsync(
       ytdlp.cmd,
       [
         ...ytdlp.prefixArgs,
-        `ytsearch15:${query.trim()}`,
+        `ytsearch15:${q}`,
         '--dump-json',
         '--flat-playlist',
         '--no-warnings',
       ],
-      { timeout: 20000 }
+      { timeout: 20000, maxBuffer: 16 * 1024 * 1024, signal: ac.signal },
     );
+    if (ac.signal.aborted) return [];
     const lines = stdout.trim().split('\n').filter(Boolean);
     const results = [];
     for (const line of lines) {
       try {
         const item = JSON.parse(line);
-        if (item.id && item.title) {
-          results.push({
-            id: item.id,
-            title: item.title,
-            artist: item.uploader || item.channel || 'YouTube Music',
-            album: 'Single',
-            durationSeconds: item.duration || 194,
-            artworkUrl: item.thumbnails?.[item.thumbnails.length - 1]?.url || `https://i.ytimg.com/vi/${item.id}/hqdefault.jpg`,
-            provider: 'youtube_music',
-          });
-        }
+        const id = typeof item?.id === 'string' ? item.id.trim() : '';
+        if (!id || !/^[A-Za-z0-9_-]{11}$/.test(id) || !item?.title) continue;
+        // Skip YouTube Shorts clips (<40s without music duration) when duration is known.
+        const dur = typeof item.duration === 'number' && item.duration > 0 ? Math.round(item.duration) : 194;
+        if (dur > 0 && dur < 25) continue;
+        results.push({
+          id,
+          title: item.title,
+          artist: item.uploader || item.channel || 'YouTube',
+          album: 'YouTube',
+          durationSeconds: dur,
+          artworkUrl: `https://i.ytimg.com/vi/${id}/mqdefault.jpg`,
+          provider: 'youtube',
+        });
       } catch {}
+    }
+    if (results.length > 0) {
+      ytSearchCache.set(key, { results, expiresAt: Date.now() + 3 * 60 * 1000 });
+      if (ytSearchCache.size > 40) {
+        const oldest = ytSearchCache.keys().next().value;
+        if (oldest) ytSearchCache.delete(oldest);
+      }
     }
     return results;
   } catch (err: any) {
-    console.error('yt-dlp search error:', err.message || err);
+    if (!ac.signal.aborted) {
+      console.error('yt-dlp search error:', err?.message || err);
+    }
     return [];
+  } finally {
+    if (activeYtSearchAbort === ac) activeYtSearchAbort = null;
   }
 });
 

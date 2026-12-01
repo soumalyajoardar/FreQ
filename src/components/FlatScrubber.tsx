@@ -53,61 +53,61 @@ export const FlatScrubber: React.FC<FlatScrubberProps> = ({
   };
 
   const showThumb = !disabled && (isHovered || isDragging);
-  const activeHeight = !disabled && (isHovered || isDragging) ? height + 2 : height;
+  const baseHeight = Math.max(height, 5);
+  const activeHeight = showThumb ? baseHeight + 2 : baseHeight;
+  const customFill = fillColor && fillColor !== 'var(--accent-cyan, #a855f7)';
 
   return (
     <div
       ref={barRef}
+      className={`fq-scrubber${showThumb ? ' is-active' : ''}`}
       onClick={e => !disabled && seekFromPointer(e.clientX)}
       onMouseEnter={() => !disabled && setIsHovered(true)}
       onMouseLeave={() => !disabled && setIsHovered(false)}
       style={{
         position: 'relative',
         flex: 1,
-        height: Math.max(height, 20),
+        height: Math.max(baseHeight, 20),
         display: 'flex',
         alignItems: 'center',
         cursor: disabled ? 'default' : 'pointer',
         opacity: disabled ? 0.8 : 1,
       }}
     >
-      {/* Background Track */}
+      {/* Glassified Background Track */}
       <div
+        className="fq-scrubber-track"
         style={{
           position: 'absolute',
           left: 0,
           right: 0,
           height: activeHeight,
           borderRadius: 999,
-          backgroundColor: 'rgba(255, 255, 255, 0.14)',
-          transition: 'height 0.15s ease',
         }}
       />
-      {/* Filled Track */}
+      {/* Liquid Glass Filled Track */}
       <div
+        className="fq-scrubber-fill"
         style={{
           position: 'absolute',
           left: 0,
           height: activeHeight,
           width: `${pct}%`,
           borderRadius: 999,
-          backgroundColor: isHovered ? 'var(--accent-cyan, #a855f7)' : fillColor,
-          transition: 'height 0.15s ease, background-color 0.15s ease',
+          ...(customFill ? { background: fillColor } : {}),
         }}
       />
-      {/* Thumb handle */}
+      {/* Specular Glass Thumb handle */}
       <div
+        className="fq-scrubber-thumb"
         style={{
           position: 'absolute',
-          left: `calc(${pct}% - 6px)`,
-          width: 12,
-          height: 12,
+          left: `clamp(0px, calc(${pct}% - 7px), calc(100% - 14px))`,
+          width: 14,
+          height: 14,
           borderRadius: '50%',
-          backgroundColor: '#fff',
-          boxShadow: '0 2px 6px rgba(0, 0, 0, 0.6)',
           transform: showThumb ? 'scale(1)' : 'scale(0)',
           opacity: showThumb ? 1 : 0,
-          transition: 'transform 0.15s ease, opacity 0.15s ease',
           pointerEvents: 'none',
         }}
       />

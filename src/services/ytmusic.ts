@@ -1,6 +1,7 @@
 import { AlbumDetails, ArtistDetails, CatalogItem, CatalogSection, MediaTrack } from '../types';
 import { regionDef } from './regions';
 import { jioSaavnService } from './jiosaavn';
+import { isSameSong, normTitle } from './vibeMatch';
 
 const BASE_URL = 'https://freq-api.vercel.app';
 
@@ -136,8 +137,54 @@ export function normalizeTrack(raw: any): MediaTrack {
   };
 }
 
+function queryWordsOf(q: string): string[] {
+  return (q || '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
+    .split(/\s+/)
+    .filter(w => w.length >= 2);
+}
+
+function queryMatchScore(query: string, track: MediaTrack): number {
+  const words = queryWordsOf(query);
+  if (words.length === 0) return 0;
+  const hay = `${track.title || ''} ${track.artist || ''}`.toLowerCase();
+  const titleNorm = normTitle(track.title || '');
+  const matched = words.filter(w => hay.includes(w)).length;
+  let score = matched / words.length;
+  if (titleNorm && words.every(w => titleNorm.includes(w))) score += 0.5;
+  return score;
+}
+
+function mergeCatalogAndYouTube(
+  query: string,
+  catalogTracks: MediaTrack[],
+  youtubeTracks: MediaTrack[],
+): MediaTrack[] {
+  if (catalogTracks.length === 0) return youtubeTracks;
+  if (youtubeTracks.length === 0) return catalogTracks;
+
+  const seenIds = new Set<string>(catalogTracks.map(t => t.id));
+  const extraFromYt: MediaTrack[] = [];
+  for (const yt of youtubeTracks) {
+    if (!yt?.id || seenIds.has(yt.id)) continue;
+    if (catalogTracks.some(c => isSameSong(c, yt))) continue;
+    seenIds.add(yt.id);
+    extraFromYt.push(yt);
+  }
+  if (extraFromYt.length === 0) return catalogTracks;
+
+  // If the app catalog missed a direct song title match that YouTube found,
+  // elevate exact/strong YouTube matches to the top so missing tracks stand out.
+  const bestCatalogScore = Math.max(0, ...catalogTracks.slice(0, 4).map(t => queryMatchScore(query, t)));
+  const prioritizedYt = extraFromYt.filter(t => queryMatchScore(query, t) >= 1.25 && bestCatalogScore < 1.25);
+  const trailingYt = extraFromYt.filter(t => !prioritizedYt.includes(t));
+
+  return [...prioritizedYt, ...catalogTracks, ...trailingYt];
+}
+
 class YtMusicService {
-  async search(query: string): Promise<MediaTrack[]> {
+  async searchCatalog(query: string): Promise<MediaTrack[]> {
     if (!query || query.trim().length < 2) return [];
     const trimmed = query.trim();
 
@@ -159,20 +206,72 @@ class YtMusicService {
         }
       }
     } catch (err) {
-      console.warn('Cloud search error, falling back to local extractor:', err);
+      console.warn('Cloud search error:', err);
     }
+    return [];
+  }
 
-    // Fallback: local yt-dlp search bridge
-    if (window.electronAPI?.searchTracks) {
+  async searchYouTube(query: string): Promise<MediaTrack[]> {
+    if (!query || query.trim().length < 2 || !window.electronAPI?.searchTracks) return [];
+    try {
+      const fallbackResults = await window.electronAPI.searchTracks(query.trim());
+      if (Array.isArray(fallbackResults) && fallbackResults.length > 0) {
+        return fallbackResults.map(normalizeTrack);
+      }
+    } catch (fbErr) {
+      console.error('Local yt-dlp search failed:', fbErr);
+    }
+    return [];
+  }
+
+  /**
+   * Queries YouTube Music catalog AND YouTube (`yt-dlp`) in parallel, calling
+   * `onUpdate` immediately when fast catalog hits arrive and again after merging
+   * unique songs found on YouTube.
+   */
+  async searchMerged(
+    query: string,
+    onUpdate?: (tracks: MediaTrack[], isFinal: boolean) => void,
+  ): Promise<MediaTrack[]> {
+    if (!query || query.trim().length < 2) return [];
+    const trimmed = query.trim();
+
+    const catalogPromise = this.searchCatalog(trimmed).then(list => {
+      if (list.length > 0) onUpdate?.(list, false);
+      return list;
+    });
+    const youtubePromise = this.searchYouTube(trimmed);
+
+    const [catalog, yt] = await Promise.all([catalogPromise, youtubePromise]);
+    let merged = mergeCatalogAndYouTube(trimmed, catalog, yt);
+
+    if (merged.length === 0) {
       try {
-        const fallbackResults = await window.electronAPI.searchTracks(trimmed);
-        if (Array.isArray(fallbackResults) && fallbackResults.length > 0) {
-          return fallbackResults.map(normalizeTrack);
-        }
-      } catch (fbErr) {
-        console.error('Local yt-dlp search fallback failed:', fbErr);
+        const saavnResults = await jioSaavnService.search(trimmed, 24);
+        if (saavnResults.length > 0) merged = saavnResults;
+      } catch (saavnErr) {
+        console.warn('JioSaavn search fallback failed:', saavnErr);
       }
     }
+
+    onUpdate?.(merged, true);
+    return merged;
+  }
+
+  async search(query: string): Promise<MediaTrack[]> {
+    if (!query || query.trim().length < 2) return [];
+    const trimmed = query.trim();
+
+    const catalog = await this.searchCatalog(trimmed);
+    const hasExactCatalogHit = catalog.some(t => queryMatchScore(trimmed, t) >= 1.25);
+    if (catalog.length > 0 && (hasExactCatalogHit || !window.electronAPI?.searchTracks)) {
+      return catalog;
+    }
+
+    // If catalog missed exact hits (e.g. YouTube-only track) or failed, merge YouTube results.
+    const yt = await this.searchYouTube(trimmed);
+    const merged = mergeCatalogAndYouTube(trimmed, catalog, yt);
+    if (merged.length > 0) return merged;
 
     // Last fallback: JioSaavn (independent catalog + direct streams).
     try {

@@ -19,6 +19,9 @@ interface SearchViewProps {
   onTrackContextMenu?: (e: React.MouseEvent, track: MediaTrack) => void;
 }
 
+const searchCache = new Map<string, MediaTrack[]>();
+let lastSearchSnapshot: { query: string; filter: 'ALL' | 'SONGS' | 'ARTISTS' | 'ALBUMS'; results: MediaTrack[] } | null = null;
+
 const SearchViewComponent: React.FC<SearchViewProps> = ({
   onPlayTrack,
   onToggleLike,
@@ -31,10 +34,18 @@ const SearchViewComponent: React.FC<SearchViewProps> = ({
   initialQuery,
   onTrackContextMenu,
 }) => {
-  const [query, setQuery] = useState(initialQuery || '');
-  const [results, setResults] = useState<MediaTrack[]>([]);
+  const canRestoreLast = !initialQuery && !!lastSearchSnapshot && lastSearchSnapshot.query.length > 0;
+  const [query, setQuery] = useState(initialQuery || (canRestoreLast ? lastSearchSnapshot!.query : ''));
+  const [results, setResults] = useState<MediaTrack[]>(() => {
+    const q = (initialQuery || '').trim();
+    if (q && searchCache.has(q)) return searchCache.get(q)!;
+    if (canRestoreLast) return lastSearchSnapshot!.results;
+    return [];
+  });
   const [isLoading, setIsLoading] = useState(false);
-  const [activeFilter, setActiveFilter] = useState<'ALL' | 'SONGS' | 'ARTISTS' | 'ALBUMS'>('ALL');
+  const [activeFilter, setActiveFilter] = useState<'ALL' | 'SONGS' | 'ARTISTS' | 'ALBUMS'>(
+    () => (canRestoreLast ? lastSearchSnapshot!.filter : 'ALL'),
+  );
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   // The chrome command bar is hidden on this view, so keep the same
@@ -54,20 +65,47 @@ const SearchViewComponent: React.FC<SearchViewProps> = ({
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  const searchReqRef = useRef(0);
+
   const executeSearch = (trimmed: string) => {
     if (trimmed.length < 1) {
       setResults([]);
       setIsLoading(false);
+      lastSearchSnapshot = null;
       return;
     }
 
+    const cached = searchCache.get(trimmed);
+    if (cached) {
+      setResults(cached);
+      setIsLoading(false);
+      lastSearchSnapshot = { query: trimmed, filter: activeFilter, results: cached };
+      return;
+    }
+
+    const reqId = ++searchReqRef.current;
     setIsLoading(true);
-    ytMusicService.search(trimmed).then(res => {
-      setResults(res);
-      setIsLoading(false);
-    }).catch(() => {
-      setIsLoading(false);
-    });
+    ytMusicService
+      .searchMerged(trimmed, (merged, isFinal) => {
+        if (searchReqRef.current !== reqId) return;
+        if (merged.length > 0 || isFinal) {
+          setResults(merged);
+          lastSearchSnapshot = { query: trimmed, filter: activeFilter, results: merged };
+        }
+        if (isFinal) {
+          if (merged.length > 0) {
+            searchCache.set(trimmed, merged);
+            if (searchCache.size > 15) {
+              const oldest = searchCache.keys().next().value;
+              if (oldest) searchCache.delete(oldest);
+            }
+          }
+          setIsLoading(false);
+        }
+      })
+      .catch(() => {
+        if (searchReqRef.current === reqId) setIsLoading(false);
+      });
   };
 
   // Explicit search submit (Enter/button): the ONLY writer of history,
@@ -107,6 +145,15 @@ const SearchViewComponent: React.FC<SearchViewProps> = ({
     if (trimmed.length < 1) {
       setResults([]);
       setIsLoading(false);
+      lastSearchSnapshot = null;
+      return;
+    }
+
+    const cached = searchCache.get(trimmed);
+    if (cached) {
+      setResults(cached);
+      setIsLoading(false);
+      lastSearchSnapshot = { query: trimmed, filter: activeFilter, results: cached };
       return;
     }
 

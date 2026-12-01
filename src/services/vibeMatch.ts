@@ -163,7 +163,7 @@ function cleanTitleForAlternateMatch(str: string): string {
     .toLowerCase()
     .replace(/[\[\(][^\]\)]*[\]\)]/g, ' ')
     .replace(/\b(official|music|video|full video|lyrical video|audio|lyric|lyrics|full|song|hd|4k|remastered|version|visualizer|feat|ft)\b/gi, ' ')
-    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }

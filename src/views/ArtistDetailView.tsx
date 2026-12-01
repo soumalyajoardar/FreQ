@@ -14,6 +14,8 @@ interface ArtistDetailViewProps {
   onTrackContextMenu?: (e: React.MouseEvent, track: MediaTrack) => void;
 }
 
+const artistCache = new Map<string, ArtistDetails>();
+
 export const ArtistDetailView: React.FC<ArtistDetailViewProps> = ({
   artistId,
   onBack,
@@ -21,13 +23,27 @@ export const ArtistDetailView: React.FC<ArtistDetailViewProps> = ({
   onOpenAlbum,
   onTrackContextMenu,
 }) => {
-  const [artist, setArtist] = useState<ArtistDetails | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  const initial = artistCache.get(artistId) || null;
+  const [artist, setArtist] = useState<ArtistDetails | null>(initial);
+  const [isLoading, setIsLoading] = useState(!initial);
 
   useEffect(() => {
+    const hit = artistCache.get(artistId);
+    if (hit) {
+      setArtist(hit);
+      setIsLoading(false);
+      return;
+    }
     let isMounted = true;
     setIsLoading(true);
     ytMusicService.getArtist(artistId).then(res => {
+      if (res) {
+        artistCache.set(artistId, res);
+        if (artistCache.size > 20) {
+          const oldest = artistCache.keys().next().value;
+          if (oldest) artistCache.delete(oldest);
+        }
+      }
       if (isMounted) {
         setArtist(res);
         setIsLoading(false);

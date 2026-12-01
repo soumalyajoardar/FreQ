@@ -99,7 +99,7 @@ export function triggerHyperMode() {
   hyperIntroTimer = window.setTimeout(() => {
     hyperIntroTimer = null;
     setHyperMode(true);
-  }, 1150);
+  }, 1400);
 }
 
 export function getHyperModeSnapshot(): boolean {

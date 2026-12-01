@@ -1,14 +1,8 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { TitleBar } from './components/TitleBar';
 import { GlobalSearch } from './components/GlobalSearch';
 import { Sidebar } from './components/Sidebar';
 import { PlayerBar } from './components/PlayerBar';
-import { NowPlayingModal } from './components/NowPlayingModal';
-import { QueueDrawer } from './components/QueueDrawer';
-import { AddToPlaylistModal } from './components/AddToPlaylistModal';
-import { TrackContextMenu } from './components/TrackContextMenu';
-import { MiniPlayer } from './components/MiniPlayer';
-import { CommandPalette, PaletteCommand } from './components/CommandPalette';
 import type { DesktopPrefs, DesktopPrefsPatch, DesktopHotkeyAction } from '../electron/preload';
 import {
   BarChart3,
@@ -30,14 +24,24 @@ import {
 } from 'lucide-react';
 
 import { HomeView } from './views/HomeView';
-import { SearchView } from './views/SearchView';
-import { LibraryView } from './views/LibraryView';
-import { StatsView } from './views/StatsView';
-import { PlaylistDetailView } from './views/PlaylistDetailView';
-import { ArtistDetailView } from './views/ArtistDetailView';
-import { AlbumDetailView } from './views/AlbumDetailView';
-import { SettingsView } from './views/SettingsView';
-import { PartyView } from './views/PartyView';
+
+const SearchView = lazy(() => import('./views/SearchView').then(m => ({ default: m.SearchView })));
+const LibraryView = lazy(() => import('./views/LibraryView').then(m => ({ default: m.LibraryView })));
+const StatsView = lazy(() => import('./views/StatsView').then(m => ({ default: m.StatsView })));
+const PlaylistDetailView = lazy(() => import('./views/PlaylistDetailView').then(m => ({ default: m.PlaylistDetailView })));
+const ArtistDetailView = lazy(() => import('./views/ArtistDetailView').then(m => ({ default: m.ArtistDetailView })));
+const AlbumDetailView = lazy(() => import('./views/AlbumDetailView').then(m => ({ default: m.AlbumDetailView })));
+const SettingsView = lazy(() => import('./views/SettingsView').then(m => ({ default: m.SettingsView })));
+const PartyView = lazy(() => import('./views/PartyView').then(m => ({ default: m.PartyView })));
+
+const NowPlayingModal = lazy(() => import('./components/NowPlayingModal').then(m => ({ default: m.NowPlayingModal })));
+const QueueDrawer = lazy(() => import('./components/QueueDrawer').then(m => ({ default: m.QueueDrawer })));
+const AddToPlaylistModal = lazy(() => import('./components/AddToPlaylistModal').then(m => ({ default: m.AddToPlaylistModal })));
+const TrackContextMenu = lazy(() => import('./components/TrackContextMenu').then(m => ({ default: m.TrackContextMenu })));
+const MiniPlayer = lazy(() => import('./components/MiniPlayer').then(m => ({ default: m.MiniPlayer })));
+const CommandPalette = lazy(() => import('./components/CommandPalette').then(m => ({ default: m.CommandPalette })));
+const WhatsNewModal = lazy(() => import('./components/WhatsNewModal').then(m => ({ default: m.WhatsNewModal })));
+const HomeLyricsRail = lazy(() => import('./components/HomeLyricsRail').then(m => ({ default: m.HomeLyricsRail })));
 
 import { AudioMode, DuplicateGroup, MediaTrack, RepeatMode, SmartMix, UserPlaylist } from './types';
 import { audioEngine } from './services/audioEngine';
@@ -56,9 +60,9 @@ import { playbackManager } from './services/playbackManager';
 import { fetchLyrics } from './services/lyrics';
 import { isPlayableSource, sourceUrlOf } from './services/playbackSource';
 import { clampQueueIndex, cycleRepeatMode } from './services/playbackQueueLogic';
+import type { PaletteCommand } from './components/CommandPalette';
 import { ConfirmDialog, CreatePlaylistDialog, ToastItem, ToastStack } from './components/FreqDialogs';
-import { WhatsNewModal } from './components/WhatsNewModal';
-import { HomeLyricsRail } from './components/HomeLyricsRail';
+import { useExitTransition } from './components/useExitTransition';
 import { ChangelogEntry, CHANGELOG, getPendingReleaseNotes, markVersionSeen, setJustUpdatedFlag } from './data/changelog';
 
 import { downloadBlob, renderShareCard } from './services/shareCard';
@@ -310,6 +314,7 @@ export const App: React.FC = () => {
 
   // Modal / Drawer Toggles
   const [isNowPlayingOpen, setIsNowPlayingOpen] = useState<boolean>(false);
+  const [nowPlayingOpaque, setNowPlayingOpaque] = useState<boolean>(false);
   const [isInParty, setIsInParty] = useState<boolean>(() => partyService.isInParty());
   const [partyMembersCount, setPartyMembersCount] = useState<number>(() => partyService.getMembers().length);
   const [partyPrivacy, setPartyPrivacy] = useState<PartyPrivacy>(() => partyService.getPrivacy());
@@ -322,6 +327,26 @@ export const App: React.FC = () => {
   const [isAddToPlaylistOpen, setIsAddToPlaylistOpen] = useState<boolean>(false);
   const [trackForPlaylist, setTrackForPlaylist] = useState<MediaTrack | null>(null);
   const [isHomeLyricsOpen, setIsHomeLyricsOpen] = useState<boolean>(false);
+
+  const { visible: nowPlayingMounted } = useExitTransition(isNowPlayingOpen, 260);
+  const { visible: queueMounted } = useExitTransition(isQueueOpen, 260);
+  const { visible: addToPlaylistMounted } = useExitTransition(isAddToPlaylistOpen, 260);
+  const { visible: homeLyricsMounted } = useExitTransition(isHomeLyricsOpen && currentView === 'home' && !isNowPlayingOpen, 260);
+  const { visible: whatsNewMounted } = useExitTransition(isWhatsNewOpen && whatsNewEntries.length > 0, 260);
+
+  // Unmount occluded workspace behind fullscreen NowPlayingModal once its entrance settles.
+  useEffect(() => {
+    if (!isNowPlayingOpen) {
+      setNowPlayingOpaque(false);
+      return;
+    }
+    if (hyperMode) {
+      setNowPlayingOpaque(true);
+      return;
+    }
+    const timer = window.setTimeout(() => setNowPlayingOpaque(true), 320);
+    return () => window.clearTimeout(timer);
+  }, [isNowPlayingOpen, hyperMode]);
   const [confirmClearHistory, setConfirmClearHistory] = useState<boolean>(false);
   const [isCreatePlaylistOpen, setIsCreatePlaylistOpen] = useState<boolean>(false);
   const [renamePlaylistId, setRenamePlaylistId] = useState<string | null>(null);
@@ -818,45 +843,77 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  // Alternate-upload fallback: when a track's upload is dead
-  // (removed/region-locked/bot-checked), find the same song under a different
-  // videoId (official video, lyrical video, alternate audio) and verify it resolves.
+  const hasSearchableTrackMeta = (track: MediaTrack): boolean => {
+    const title = (track?.title || '').trim();
+    if (!title) return false;
+    if (/^song unavailable$/i.test(title) || /^unknown title$/i.test(title)) return false;
+    if (/^\[?(deleted|private|unavailable)\b/i.test(title)) return false;
+    return true;
+  };
+
+  // Alternate-upload fallback: when a track's upload is dead or unavailable
+  // (removed/region-locked/bot-checked), find the same song on YouTube
+  // and resolve a playable stream cleanly.
   const resolveAlternateUpload = async (
     seed: MediaTrack,
     token: number,
   ): Promise<{ track: MediaTrack; url: string } | null> => {
     if (!window.electronAPI) return null;
     try {
-      const query = `${seed.title} ${seed.artist || ''}`.trim();
-      const titleOnly = seed.title.trim();
+      const cleanSeedTitle = seed.title
+        .replace(/[\(\[].*?[\)\]]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim() || seed.title.trim();
+      const artistHint = seed.artist && !/^(unknown artist|unavailable on youtube|soundcloud)$/i.test(seed.artist.trim())
+        ? seed.artist.trim()
+        : '';
+      const query = `${cleanSeedTitle} ${artistHint}`.trim();
+      const titleOnly = cleanSeedTitle;
 
       const searchPromises: Promise<MediaTrack[]>[] = [];
       if (window.electronAPI?.searchTracks) {
         searchPromises.push(
           window.electronAPI.searchTracks(query).catch(() => []),
-          window.electronAPI.searchTracks(titleOnly).catch(() => []),
+          ...(query !== titleOnly ? [window.electronAPI.searchTracks(titleOnly).catch(() => [])] : []),
         );
       }
       searchPromises.push(
-        ytMusicService.search(query).catch(() => []),
+        ytMusicService.searchCatalog(query).catch(() => []),
       );
 
       const searchBatches = await Promise.all(searchPromises);
-      const allCandidates = searchBatches.flat();
+      const allCandidates = searchBatches.flat().filter(c => c && c.id && !c.unavailable);
 
-      // Deduplicate candidates by ID and filter for legitimate song uploads
+      // Deduplicate candidates by ID and partition into strict vs relaxed YouTube matches
       const seenIds = new Set<string>([seed.id]);
-      const validCandidates: MediaTrack[] = [];
+      const strictCandidates: MediaTrack[] = [];
+      const relaxedCandidates: MediaTrack[] = [];
+
+      const seedWords = cleanSeedTitle
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+        .split(/\s+/)
+        .filter(w => w.length >= 3);
+
       for (const cand of allCandidates) {
-        if (!cand?.id || seenIds.has(cand.id)) continue;
+        if (seenIds.has(cand.id)) continue;
+        seenIds.add(cand.id);
         if (isAlternateUploadMatch(seed, cand) || isSameSong(seed, cand)) {
-          seenIds.add(cand.id);
-          validCandidates.push(cand);
+          strictCandidates.push(cand);
+        } else {
+          const candHay = `${cand.title || ''} ${cand.artist || ''}`.toLowerCase();
+          const wordMatch = seedWords.length === 0
+            ? candHay.includes(cleanSeedTitle.toLowerCase())
+            : seedWords.some(w => candHay.includes(w));
+          const durOk = !seed.durationSeconds || !cand.durationSeconds || Math.abs(seed.durationSeconds - cand.durationSeconds) <= 95;
+          if (wordMatch && durOk) {
+            relaxedCandidates.push(cand);
+          }
         }
       }
 
-      // Try top matching uploads until one provides a working, playable stream
-      for (const c of validCandidates.slice(0, 5)) {
+      const orderedCandidates = [...strictCandidates.slice(0, 4), ...relaxedCandidates.slice(0, 3)];
+      for (const c of orderedCandidates) {
         if (token !== loadTokenRef.current) return null;
         try {
           const src = await playbackManager.resolveSource(c);
@@ -890,11 +947,11 @@ export const App: React.FC = () => {
   ) => {
     if (!track?.id) return;
 
-    if (track.unavailable) {
-      const nextPlayable = playlist?.find(t => !t.unavailable);
+    if (track.unavailable && !hasSearchableTrackMeta(track)) {
+      const nextPlayable = playlist?.find(t => !t.unavailable || hasSearchableTrackMeta(t));
       if (nextPlayable && playlist && playlist.length > 1) {
         pushToast(`“${track.title}” is unavailable — skipping`, 'info');
-        handlePlayTrack(nextPlayable, playlist.filter(t => !t.unavailable), isExplicit, 0, fromPartySync);
+        handlePlayTrack(nextPlayable, playlist.filter(t => !t.unavailable || hasSearchableTrackMeta(t)), isExplicit, 0, fromPartySync);
       } else {
         pushToast('Song unavailable', 'danger');
       }
@@ -923,11 +980,11 @@ export const App: React.FC = () => {
     setLivePosition(0);
     setDuration(0);
     setCurrentTrack(track);
-    libraryStore.recordPlayed(track);
+    if (!track.unavailable) libraryStore.recordPlayed(track);
     // Warm dynamic lyrics immediately in the background so opening Lyrics is instant.
     void fetchLyrics(track.id, track.title, track.artist, track.album, track.durationSeconds).catch(() => {});
 
-    const cleanPlaylist = playlist ? playlist.filter(t => !t.unavailable) : [];
+    const cleanPlaylist = playlist ? playlist.filter(t => !t.unavailable || hasSearchableTrackMeta(t)) : [];
     let newQueue = cleanPlaylist.length > 0 ? [...cleanPlaylist] : [track];
     let newIndex = newQueue.findIndex(t => t.id === track.id);
     if (newIndex === -1) {
@@ -955,12 +1012,15 @@ export const App: React.FC = () => {
       let activeTrack = track;
       let streamUrl: string | null = null;
       try {
+        if (track.unavailable) {
+          throw new Error('Track marked unavailable; searching YouTube');
+        }
         const resolved = await playbackManager.resolveSource(track);
         streamUrl = isPlayableSource(resolved) ? sourceUrlOf(resolved) : null;
         if (!streamUrl) throw new Error(`No playable source for ${track.id}`);
       } catch (resolveErr) {
-        // Primary upload is dead (removed/region-locked) — swap to the
-        // same song from a working upload instead of failing outright.
+        // Primary upload is dead/unavailable — automatically search YouTube for
+        // a playable upload instead of failing.
         const alt = await resolveAlternateUpload(track, token);
         if (!alt || token !== loadTokenRef.current) throw resolveErr;
         activeTrack = alt.track;
@@ -968,7 +1028,10 @@ export const App: React.FC = () => {
         setQueue(prev => prev.map(t => (t.id === track.id ? alt.track : t)));
         setCurrentTrack(alt.track);
         libraryStore.recordPlayed(alt.track);
-        pushToast(`Playing alternate upload of “${track.title}”`, 'info');
+        pushToast(
+          track.unavailable ? `Fetched “${track.title}” from YouTube` : `Playing alternate upload of “${track.title}”`,
+          'info',
+        );
       }
       // A newer tap superseded this load — never start stale audio.
       if (token !== loadTokenRef.current) return;
@@ -2023,31 +2086,38 @@ export const App: React.FC = () => {
   // overlays. The same React tree keeps audio and queue state untouched.
   if (isMiniMode) {
     return (
-      <MiniPlayer
-        currentTrack={currentTrack}
-        isPlaying={isPlaying}
-        isLoading={isTrackLoading}
-        disablePlayPause={(isInParty && !partyService.getIsHost()) || !currentTrack}
-        onPlayPause={handlePlayPause}
-        onExpand={exitMiniPlayer}
-        onClose={() => window.electronAPI?.closeWindow()}
-        onOpenNowPlaying={() => {
-          exitMiniPlayer();
-          setIsNowPlayingOpen(true);
-        }}
-      />
+      <Suspense fallback={null}>
+        <MiniPlayer
+          currentTrack={currentTrack}
+          isPlaying={isPlaying}
+          isLoading={isTrackLoading}
+          disablePlayPause={(isInParty && !partyService.getIsHost()) || !currentTrack}
+          onPlayPause={handlePlayPause}
+          onExpand={exitMiniPlayer}
+          onClose={() => window.electronAPI?.closeWindow()}
+          onOpenNowPlaying={() => {
+            exitMiniPlayer();
+            setIsNowPlayingOpen(true);
+          }}
+        />
+      </Suspense>
     );
   }
 
   return (
     <div className="fq-app">
-      <div className="fq-ambient" aria-hidden="true" />
-      <div className="fq-grain" aria-hidden="true" />
+      {!nowPlayingOpaque && (
+        <>
+          <div className="fq-ambient" aria-hidden="true" />
+          <div className="fq-grain" aria-hidden="true" />
+        </>
+      )}
 
       {/* 1. Custom Frameless Windows TitleBar */}
       <TitleBar />
 
-      {/* 2. Workspace: icon rail + content */}
+      {/* 2. Workspace: icon rail + active page (unmounted while fullscreen Now Playing covers viewport) */}
+      {!nowPlayingOpaque && (
       <div className="fq-body">
         <Sidebar
           currentView={currentView}
@@ -2079,6 +2149,7 @@ export const App: React.FC = () => {
 
           <div className="fq-main-body">
             <div className="fq-scroll" key={`${currentView}:${activeParam || ''}`}>
+              <Suspense fallback={<div style={{ padding: '40px', color: 'var(--text-muted)', fontSize: '12.5px' }}>Loading…</div>}>
           {currentView === 'home' && (
             <HomeView
                   onTrackContextMenu={(e, track) => { e.preventDefault(); setContextMenu({ x: e.clientX, y: e.clientY, track }); }} onPlayTrack={handlePlayTrack}
@@ -2278,22 +2349,26 @@ export const App: React.FC = () => {
               onNavigate={handleNavigate}
             />
           )}
+              </Suspense>
             </div>
 
-            {currentView === 'home' && (
-              <HomeLyricsRail
-                isOpen={isHomeLyricsOpen && !!currentTrack}
-                track={currentTrack}
-                onSeek={handleSeek}
-                onClose={() => setIsHomeLyricsOpen(false)}
-              />
+            {currentView === 'home' && homeLyricsMounted && !!currentTrack && (
+              <Suspense fallback={null}>
+                <HomeLyricsRail
+                  isOpen={isHomeLyricsOpen && !!currentTrack}
+                  track={currentTrack}
+                  onSeek={handleSeek}
+                  onClose={() => setIsHomeLyricsOpen(false)}
+                />
+              </Suspense>
             )}
           </div>
         </div>
       </div>
+      )}
 
-      {/* 3. Persistent Bottom Liquid-Glass Player Bar (hidden when idle) */}
-      {currentTrack && (
+      {/* 3. Persistent Bottom Liquid-Glass Player Bar (unmounted when idle or covered by fullscreen Now Playing) */}
+      {currentTrack && !isNowPlayingOpen && (
       <PlayerBar
         currentTrack={currentTrack}
         isPlaying={isPlaying}
@@ -2333,6 +2408,8 @@ export const App: React.FC = () => {
       )}
 
       {/* 4. Full-Screen Now Playing Modal with 3D Flip Card & Synced Lyrics */}
+      {nowPlayingMounted && currentTrack && (
+      <Suspense fallback={null}>
       <NowPlayingModal
         isOpen={isNowPlayingOpen}
         onClose={() => setIsNowPlayingOpen(false)}
@@ -2389,8 +2466,12 @@ export const App: React.FC = () => {
           });
         }}
       />
+      </Suspense>
+      )}
 
       {/* 5. Up-Next Queue Drawer */}
+      {queueMounted && (
+      <Suspense fallback={null}>
       <QueueDrawer
         isOpen={isQueueOpen}
         onClose={() => setIsQueueOpen(false)}
@@ -2403,8 +2484,12 @@ export const App: React.FC = () => {
         onMoveTrack={handleMoveQueueTrack}
         onPlayNext={handlePlayNextInQueue}
       />
+      </Suspense>
+      )}
 
       {/* 6. Add to Playlist Dialog */}
+      {addToPlaylistMounted && (
+      <Suspense fallback={null}>
       <AddToPlaylistModal
         isOpen={isAddToPlaylistOpen}
         onClose={() => setIsAddToPlaylistOpen(false)}
@@ -2420,13 +2505,19 @@ export const App: React.FC = () => {
           pushToast(`Playlist “${title}” created`, 'success');
         }}
       />
+      </Suspense>
+      )}
 
       {/* 6b. What's new after an update */}
+      {whatsNewMounted && whatsNewEntries.length > 0 && (
+      <Suspense fallback={null}>
       <WhatsNewModal
         isOpen={isWhatsNewOpen}
         entries={whatsNewEntries}
         onClose={closeWhatsNew}
       />
+      </Suspense>
+      )}
 
       {/* 7. Glass Create / Rename + Delete confirm + Toasts (replaces prompt/confirm/alert) */}
       <CreatePlaylistDialog
@@ -2492,41 +2583,47 @@ export const App: React.FC = () => {
           pushToast(`Removed ${removed} duplicate cop${removed === 1 ? 'y' : 'ies'}`, 'success');
         }}
       />
-              {contextMenu && (
-          <TrackContextMenu
-            x={contextMenu.x}
-            y={contextMenu.y}
-            track={contextMenu.track}
-            isLiked={libraryStore.isLiked(contextMenu.track.id)}
-            trimDb={libraryStore.getTrackTrim(contextMenu.track.id)}
-            onTrimAdjust={d => libraryStore.adjustTrackTrim(contextMenu.track.id, d)}
-            onTrimReset={() => libraryStore.resetTrackTrim(contextMenu.track.id)}
-            isDownloaded={libraryStore.isDownloaded(contextMenu.track.id)}
-            downloadPct={dlProgress[contextMenu.track.id] ?? null}
-            onDownload={() => handleDownloadTrack(contextMenu.track)}
-            onRemoveDownload={() => handleRemoveDownload(contextMenu.track.id)}
-            onClose={() => setContextMenu(null)}
-            onPlay={() => handlePlayTrack(contextMenu.track)}
-            onPlayNext={() => handlePlayNextTrack(contextMenu.track)}
-            onAddToQueue={() => {
-              setQueue(prev => [...prev, contextMenu.track]);
-              pushToast('Added to queue', 'success');
-            }}
-            onAddToPlaylist={() => {
-              setTrackForPlaylist(contextMenu.track);
-              setIsAddToPlaylistOpen(true);
-            }}
-            onToggleLike={() => handleToggleLike(contextMenu.track)}
-          />
+        {contextMenu && (
+          <Suspense fallback={null}>
+            <TrackContextMenu
+              x={contextMenu.x}
+              y={contextMenu.y}
+              track={contextMenu.track}
+              isLiked={libraryStore.isLiked(contextMenu.track.id)}
+              trimDb={libraryStore.getTrackTrim(contextMenu.track.id)}
+              onTrimAdjust={d => libraryStore.adjustTrackTrim(contextMenu.track.id, d)}
+              onTrimReset={() => libraryStore.resetTrackTrim(contextMenu.track.id)}
+              isDownloaded={libraryStore.isDownloaded(contextMenu.track.id)}
+              downloadPct={dlProgress[contextMenu.track.id] ?? null}
+              onDownload={() => handleDownloadTrack(contextMenu.track)}
+              onRemoveDownload={() => handleRemoveDownload(contextMenu.track.id)}
+              onClose={() => setContextMenu(null)}
+              onPlay={() => handlePlayTrack(contextMenu.track)}
+              onPlayNext={() => handlePlayNextTrack(contextMenu.track)}
+              onAddToQueue={() => {
+                setQueue(prev => [...prev, contextMenu.track]);
+                pushToast('Added to queue', 'success');
+              }}
+              onAddToPlaylist={() => {
+                setTrackForPlaylist(contextMenu.track);
+                setIsAddToPlaylistOpen(true);
+              }}
+              onToggleLike={() => handleToggleLike(contextMenu.track)}
+            />
+          </Suspense>
         )}
-      <CommandPalette
-        isOpen={isPaletteOpen}
-        onClose={() => setIsPaletteOpen(false)}
-        commands={paletteCommands}
-        tracks={paletteTracks}
-        currentTrackId={currentTrack?.id ?? null}
-        onPlayTrack={track => handlePlayTrack(track)}
-      />
+      {isPaletteOpen && (
+        <Suspense fallback={null}>
+          <CommandPalette
+            isOpen={isPaletteOpen}
+            onClose={() => setIsPaletteOpen(false)}
+            commands={paletteCommands}
+            tracks={paletteTracks}
+            currentTrackId={currentTrack?.id ?? null}
+            onPlayTrack={track => handlePlayTrack(track)}
+          />
+        </Suspense>
+      )}
       <HyperModeOverlay />
       <ToastStack toasts={toasts} />
     </div>

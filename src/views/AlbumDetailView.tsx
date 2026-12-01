@@ -16,6 +16,8 @@ interface AlbumDetailViewProps {
   onTrackContextMenu?: (e: React.MouseEvent, track: MediaTrack) => void;
 }
 
+const albumCache = new Map<string, AlbumDetails>();
+
 export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
   albumId,
   onBack,
@@ -25,13 +27,27 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
   isLiked,
   onTrackContextMenu,
 }) => {
-  const [album, setAlbum] = useState<AlbumDetails | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  const initial = albumCache.get(albumId) || null;
+  const [album, setAlbum] = useState<AlbumDetails | null>(initial);
+  const [isLoading, setIsLoading] = useState(!initial);
 
   useEffect(() => {
+    const hit = albumCache.get(albumId);
+    if (hit) {
+      setAlbum(hit);
+      setIsLoading(false);
+      return;
+    }
     let isMounted = true;
     setIsLoading(true);
     ytMusicService.getAlbum(albumId).then(res => {
+      if (res) {
+        albumCache.set(albumId, res);
+        if (albumCache.size > 20) {
+          const oldest = albumCache.keys().next().value;
+          if (oldest) albumCache.delete(oldest);
+        }
+      }
       if (isMounted) {
         setAlbum(res);
         setIsLoading(false);

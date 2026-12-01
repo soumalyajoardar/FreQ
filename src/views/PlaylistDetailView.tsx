@@ -207,21 +207,28 @@ export const PlaylistDetailView: React.FC<PlaylistDetailViewProps> = ({
           </div>
         )}
 
-        {tracks.map((track, idx) => (
+        {tracks.map((track, idx) => {
+          const hasSearchableTitle =
+            !!track.title?.trim() &&
+            !/^song unavailable$/i.test(track.title.trim()) &&
+            !/^\[?(deleted|private|unavailable)/i.test(track.title.trim());
+          const canAttemptPlay = !track.unavailable || hasSearchableTitle;
+          return (
           <div
             key={`${track.id}-${idx}`}
             className="fq-trow"
             onContextMenu={e => onTrackContextMenu?.(e, track)}
             onMouseEnter={() => { if (!track.unavailable) playbackManager.scheduleHoverPrefetch(track); }}
             onMouseLeave={() => { if (!track.unavailable) playbackManager.cancelHoverPrefetch(track.id); }}
-            style={track.unavailable ? { opacity: 0.56 } : undefined}
+            style={track.unavailable && !hasSearchableTitle ? { opacity: 0.56 } : track.unavailable ? { opacity: 0.82 } : undefined}
           >
             <span className="fq-tnum">{String(idx + 1).padStart(2, '0')}</span>
 
             <div
               className="fq-tmain"
               onClick={() => onPlayTrack(track, playableTracks.length > 0 ? playableTracks : tracks)}
-              style={{ cursor: track.unavailable ? 'not-allowed' : 'pointer' }}
+              title={track.unavailable && hasSearchableTitle ? 'Click to fetch & play from YouTube' : undefined}
+              style={{ cursor: canAttemptPlay ? 'pointer' : 'not-allowed' }}
             >
               <SquareArt
                 src={track.artworkUrl}
@@ -233,7 +240,7 @@ export const PlaylistDetailView: React.FC<PlaylistDetailViewProps> = ({
                   borderRadius: '8px',
                   objectFit: 'cover',
                   flexShrink: 0,
-                  filter: track.unavailable ? 'grayscale(0.9) brightness(0.65)' : undefined,
+                  filter: track.unavailable && !hasSearchableTitle ? 'grayscale(0.9) brightness(0.65)' : undefined,
                 }}
               />
               <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
@@ -252,19 +259,19 @@ export const PlaylistDetailView: React.FC<PlaylistDetailViewProps> = ({
                         fontSize: '10px',
                         fontWeight: 600,
                         letterSpacing: '0.01em',
-                        color: '#fca5a5',
-                        backgroundColor: 'rgba(239, 68, 68, 0.16)',
-                        border: '1px solid rgba(239, 68, 68, 0.34)',
+                        color: hasSearchableTitle ? '#fde68a' : '#fca5a5',
+                        backgroundColor: hasSearchableTitle ? 'rgba(245, 158, 11, 0.16)' : 'rgba(239, 68, 68, 0.16)',
+                        border: hasSearchableTitle ? '1px solid rgba(245, 158, 11, 0.34)' : '1px solid rgba(239, 68, 68, 0.34)',
                         flexShrink: 0,
                       }}
                     >
                       <Ban size={10} />
-                      Song unavailable
+                      {hasSearchableTitle ? 'Fetch YouTube' : 'Song unavailable'}
                     </span>
                   )}
                 </span>
                 <span className="fq-tsub">
-                  {track.unavailable ? `${track.artist} · ${track.unavailableReason || 'Song unavailable'}` : track.artist}
+                  {track.unavailable ? `${track.artist} · ${hasSearchableTitle ? 'Click to try YouTube' : (track.unavailableReason || 'Song unavailable')}` : track.artist}
                 </span>
               </div>
             </div>
@@ -333,7 +340,8 @@ export const PlaylistDetailView: React.FC<PlaylistDetailViewProps> = ({
               )}
             </div>
           </div>
-        ))}
+          );
+        })}
 
         {empty && (
           <div

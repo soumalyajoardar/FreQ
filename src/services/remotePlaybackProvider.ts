@@ -38,6 +38,8 @@ class YtMusicRemoteProvider implements RemotePlaybackProvider {
   }
 
   private async resolveInternal(track: MediaTrack): Promise<PlaybackSource> {
+    const isYtId = /^[A-Za-z0-9_-]{11}$/.test(track.id);
+
     // 0. Tracks that came from JioSaavn already carry a direct stream. Only a
     //    missing downloadUrl needs a lookup by id.
     if (track.id.startsWith(SAAVN_PREFIX)) {
@@ -51,20 +53,22 @@ class YtMusicRemoteProvider implements RemotePlaybackProvider {
       }
     }
 
-    // 1. Local yt-dlp bridge (own network first).
-    try {
-      if (window.electronAPI?.getStreamUrl) {
-        const s = await window.electronAPI.getStreamUrl(track.id);
-        if (s?.streamUrl && isValidHttpsUrl(s.streamUrl)) {
-          return {
-            kind: 'remote',
-            url: s.streamUrl,
-            expiresAtMs: s.expiresAtMs ?? parseExpiryFromUrl(s.streamUrl),
-          };
+    // 1. Local yt-dlp bridge (own network first) for valid YouTube IDs.
+    if (isYtId) {
+      try {
+        if (window.electronAPI?.getStreamUrl) {
+          const s = await window.electronAPI.getStreamUrl(track.id);
+          if (s?.streamUrl && isValidHttpsUrl(s.streamUrl)) {
+            return {
+              kind: 'remote',
+              url: s.streamUrl,
+              expiresAtMs: s.expiresAtMs ?? parseExpiryFromUrl(s.streamUrl),
+            };
+          }
         }
+      } catch {
+        // Fall through to cloud.
       }
-    } catch {
-      // Fall through to cloud.
     }
 
     // Browser preview has no bridge — stream straight from the cloud endpoint.
@@ -72,29 +76,32 @@ class YtMusicRemoteProvider implements RemotePlaybackProvider {
       return { kind: 'remote', url: `${CLOUD_BASE}/api/stream/${encodeURIComponent(track.id)}` };
     }
 
-    // 2. Cloud yt-dlp fallback.
-    try {
-      const res = await fetch(`${CLOUD_BASE}/api/playback/${encodeURIComponent(track.id)}`);
-      if (!res.ok) return { kind: 'unavailable' };
-      const data: any = await res.json();
-      const url = data?.streamUrl;
-      if (data?.available && typeof url === 'string' && isValidHttpsUrl(url)) {
-        const expiresIn = typeof data.expiresIn === 'number' && data.expiresIn > 0
-          ? Date.now() + data.expiresIn * 1000
-          : null;
-        return {
-          kind: 'remote',
-          url,
-          mimeType: data.mimeType || 'audio/webm',
-          expiresAtMs: expiresIn ?? parseExpiryFromUrl(url),
-        };
+    // 2. Cloud yt-dlp fallback (only valid for YouTube video IDs).
+    if (isYtId) {
+      try {
+        const res = await fetch(`${CLOUD_BASE}/api/playback/${encodeURIComponent(track.id)}`);
+        if (res.ok) {
+          const data: any = await res.json();
+          const url = data?.streamUrl;
+          if (data?.available && typeof url === 'string' && isValidHttpsUrl(url)) {
+            const expiresIn = typeof data.expiresIn === 'number' && data.expiresIn > 0
+              ? Date.now() + data.expiresIn * 1000
+              : null;
+            return {
+              kind: 'remote',
+              url,
+              mimeType: data.mimeType || 'audio/webm',
+              expiresAtMs: expiresIn ?? parseExpiryFromUrl(url),
+            };
+          }
+        }
+      } catch {
+        // Fall through below.
       }
-    } catch {
-      // Unavailable below.
     }
 
     // 3. JioSaavn by title — an independent catalog/stream when YouTube
-    //    extraction is blocked or the cloud extractor is down.
+    //    extraction is blocked, the ID is non-YouTube (Spotify/SoundCloud), or cloud is down.
     try {
       const url = await jioSaavnService.resolveStreamByTitle(track.title, track.artist);
       if (url && isValidHttpsUrl(url)) {
