@@ -13,6 +13,16 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '3.3.1',
+    date: '2026-12-03',
+    title: 'Hyper Mode Alt+Tab black-screen fix & compositor surface recovery',
+    items: [
+      'Fixed a Windows bug in Hyper Mode where Alt+Tabbing back after playing a fullscreen or borderless game could leave the app window black while buttons stayed clickable.',
+      'Prevented Chromium native window occlusion and background throttling from evicting the compositor surface while FreQ sits behind a game, and removed 1 FPS offscreen frame-rate clamping on the live window.',
+      'Added automatic compositor repaint and GPU surface recovery when regaining focus, restoring from minimize/tray, or recovering from GPU/display mode resets.',
+    ],
+  },
+  {
     version: '3.3.0',
     date: '2026-12-01',
     title: 'Single-page rendering, YouTube search & fallback, Pink theme & Glass timelines',
