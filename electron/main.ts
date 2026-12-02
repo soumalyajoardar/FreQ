@@ -10,6 +10,7 @@ import {
   globalShortcut,
   screen,
   nativeImage,
+  powerMonitor,
 } from 'electron';
 import { autoUpdater } from 'electron-updater';
 import path from 'path';
@@ -43,7 +44,9 @@ process.on('unhandledRejection', err => log('Unhandled Rejection:', err));
 
 let mainWindow: BrowserWindow | null = null;
 let hyperModeActive = false;
+let gpuRecoveryNeeded = false;
 let syncWindowPowerMode: (() => void) | null = null;
+let requestSurfaceRecovery: ((withDwmRefresh?: boolean) => void) | null = null;
 
 // Only ever hand http(s) URLs to the OS browser. Anything else (file:, ms-msdt:,
 // javascript:, custom protocol handlers) is treated as hostile.
@@ -86,6 +89,11 @@ function applyPin() {
 // Required for Windows toast notifications to attribute correctly.
 if (process.platform === 'win32') {
   app.setAppUserModelId('com.freq.music');
+  // Prevent Windows occlusion tracking from evicting the DirectComposition / D3D11
+  // compositor surface when a fullscreen/borderless game covers FreQ, which otherwise
+  // causes a black window (with clickable DOM) upon Alt+Tab return.
+  app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+  app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 }
 
 // ---------------------------------------------------------------------------
@@ -651,8 +659,62 @@ function createWindow() {
       return;
     }
   });
+  let repaintTimers: ReturnType<typeof setTimeout>[] = [];
+  let dwmOpacityTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const clearRepaintTimers = () => {
+    for (const timer of repaintTimers) clearTimeout(timer);
+    repaintTimers = [];
+  };
+
+  const triggerSurfaceRepaint = (withDwmRefresh = false) => {
+    if (!mainWindow || mainWindow.isDestroyed() || mainWindow.isMinimized() || !mainWindow.isVisible()) return;
+    try {
+      mainWindow.webContents.invalidate();
+    } catch {}
+    try {
+      mainWindow.webContents.send('desktop-force-repaint');
+    } catch {}
+    if (withDwmRefresh && process.platform === 'win32') {
+      try {
+        mainWindow.setOpacity(0.996);
+        if (dwmOpacityTimer) clearTimeout(dwmOpacityTimer);
+        dwmOpacityTimer = setTimeout(() => {
+          dwmOpacityTimer = null;
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            try { mainWindow.setOpacity(1); } catch {}
+          }
+        }, 36);
+      } catch {}
+    }
+  };
+
+  const scheduleSurfaceRecovery = (withDwmRefresh = false) => {
+    clearRepaintTimers();
+    if (!mainWindow || mainWindow.isDestroyed() || mainWindow.isMinimized() || !mainWindow.isVisible()) return;
+    const needsDwm = withDwmRefresh || gpuRecoveryNeeded;
+    if (needsDwm) gpuRecoveryNeeded = false;
+    triggerSurfaceRepaint(needsDwm);
+    // Re-nudge after fullscreen DXGI/DWM transitions settle (~140ms & ~420ms after WM_SETFOCUS).
+    for (const delay of [140, 420]) {
+      repaintTimers.push(
+        setTimeout(() => {
+          triggerSurfaceRepaint(false);
+        }, delay),
+      );
+    }
+  };
+  requestSurfaceRecovery = scheduleSurfaceRecovery;
+
   mainWindow.on('closed', () => {
     log('mainWindow closed event');
+    clearRepaintTimers();
+    if (dwmOpacityTimer) {
+      clearTimeout(dwmOpacityTimer);
+      dwmOpacityTimer = null;
+    }
+    syncWindowPowerMode = null;
+    requestSurfaceRecovery = null;
     mainWindow = null;
   });
 
@@ -685,13 +747,12 @@ function createWindow() {
     if (!mainWindow || mainWindow.isDestroyed()) return;
     const hidden = hiddenOrMin !== undefined ? hiddenOrMin : (mainWindow.isMinimized() || !mainWindow.isVisible());
     const lowPower = hidden || (hyperModeActive && windowBlurred);
+    // Only throttle Chromium timers/visibility when genuinely minimized or hidden.
+    // Leaving backgroundThrottling active while visible behind a fullscreen game (or
+    // focused in Hyper Mode) lets Windows/Chromium evict the compositor surface and
+    // stall repaints on Alt+Tab, producing a black window with clickable DOM buttons.
     try {
-      mainWindow.webContents.setBackgroundThrottling(lowPower || hyperModeActive);
-    } catch {}
-    try {
-      // Lower compositor frame cadence when unfocused/hidden in Hyper Mode so an
-      // unminimized window sitting behind a game consumes near-zero GPU/CPU.
-      mainWindow.webContents.setFrameRate(lowPower ? 1 : hyperModeActive ? 30 : 60);
+      mainWindow.webContents.setBackgroundThrottling(hidden);
     } catch {}
     if (lowPower || hyperModeActive) {
       try { canvasCache.clear(); } catch {}
@@ -710,15 +771,18 @@ function createWindow() {
     windowBlurred = false;
     if (mainWindow?.isMaximized() || mainWindow?.isFullScreen()) applyPin();
     applyWindowPowerMode();
+    scheduleSurfaceRecovery(gpuRecoveryNeeded);
   });
   mainWindow.on('blur', () => {
     windowBlurred = true;
+    clearRepaintTimers();
     if (mainWindow?.isMaximized() || mainWindow?.isFullScreen()) applyPin();
     applyWindowPowerMode();
   });
 
   // Track window bounds on minimize/restore for frameless custom chrome
   mainWindow.on('minimize', () => {
+    clearRepaintTimers();
     applyWindowPowerMode(true);
     const bounds = mainWindow?.getBounds();
     if (bounds) mainWindow?.webContents.send('window-minimized', { bounds });
@@ -733,16 +797,19 @@ function createWindow() {
     }
   });
   mainWindow.on('hide', () => {
+    clearRepaintTimers();
     applyWindowPowerMode(true);
   });
   mainWindow.on('restore', () => {
     applyWindowPowerMode(false);
     applyPin();
-    mainWindow.webContents.send('window-restored');
+    mainWindow?.webContents.send('window-restored');
+    scheduleSurfaceRecovery(gpuRecoveryNeeded);
   });
   mainWindow.on('show', () => {
     if (mainWindow && !mainWindow.isMinimized()) {
       applyWindowPowerMode(false);
+      scheduleSurfaceRecovery(gpuRecoveryNeeded);
     }
   });
 
@@ -1122,6 +1189,26 @@ app.whenReady().then(() => {
       createWindow();
     }
   });
+
+  // Recover compositor surface if a fullscreen game triggers a GPU process reset
+  // or display mode change while FreQ sits in the background.
+  app.on('child-process-gone', (_event, details) => {
+    if (details.type !== 'GPU') return;
+    log('GPU child process gone:', details.reason, details.exitCode);
+    gpuRecoveryNeeded = true;
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isMinimized() && mainWindow.isVisible()) {
+      requestSurfaceRecovery?.(true);
+    }
+  });
+
+  const handleOsDisplayResume = () => {
+    gpuRecoveryNeeded = true;
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isMinimized() && mainWindow.isVisible()) {
+      requestSurfaceRecovery?.(true);
+    }
+  };
+  powerMonitor.on('resume', handleOsDisplayResume);
+  powerMonitor.on('unlock-screen', handleOsDisplayResume);
 
   // We are running, so any leftover installer in the updater cache has already
   // been applied (or abandoned). Sweep it a few seconds after launch so a

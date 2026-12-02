@@ -38,6 +38,32 @@ function setLowPower(next: boolean) {
 let initialized = false;
 let windowMinimizedOrHidden = false;
 let windowBlurred = typeof document !== 'undefined' ? !document.hasFocus() : false;
+let repaintRaf1 = 0;
+let repaintRaf2 = 0;
+
+/**
+ * Forces Blink/Viz to emit a fresh full-viewport CompositorFrame when returning
+ * from a fullscreen game or GPU surface reset, even while CSS animations and
+ * transitions are disabled in Hyper/Low-Power mode.
+ */
+export function forceCompositorRepaint() {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return;
+  if (document.hidden) return;
+  const target = document.getElementById('root') || document.body;
+  if (!target) return;
+
+  if (repaintRaf1) cancelAnimationFrame(repaintRaf1);
+  if (repaintRaf2) cancelAnimationFrame(repaintRaf2);
+
+  target.style.opacity = '0.999';
+  repaintRaf1 = requestAnimationFrame(() => {
+    repaintRaf1 = 0;
+    repaintRaf2 = requestAnimationFrame(() => {
+      repaintRaf2 = 0;
+      target.style.opacity = '';
+    });
+  });
+}
 
 function syncBackgroundIdle() {
   const docHidden = typeof document !== 'undefined' && document.hidden;
@@ -49,6 +75,10 @@ function syncBackgroundIdle() {
 
 function recompute() {
   const docHidden = typeof document !== 'undefined' && document.hidden;
+  if (hyperTransition === 'entering' && (windowMinimizedOrHidden || docHidden)) {
+    setHyperMode(true);
+    return;
+  }
   const changed = setLowPower(isHyperMode || windowMinimizedOrHidden || docHidden);
   syncBackgroundIdle();
   if (changed) notify();
@@ -110,18 +140,40 @@ export function initPowerMode() {
   if (initialized || typeof window === 'undefined') return;
   initialized = true;
 
-  document.addEventListener('visibilitychange', recompute);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && document.hasFocus()) {
+      windowMinimizedOrHidden = false;
+    }
+    recompute();
+    if (!document.hidden) {
+      forceCompositorRepaint();
+    }
+  });
   window.addEventListener('blur', () => {
     windowBlurred = true;
     recompute();
   });
   window.addEventListener('focus', () => {
+    const wasIdle = windowBlurred || windowMinimizedOrHidden;
     windowBlurred = false;
+    if (!document.hidden) {
+      windowMinimizedOrHidden = false;
+    }
     recompute();
+    if (wasIdle || isHyperMode) {
+      forceCompositorRepaint();
+    }
   });
-  window.electronAPI?.onPowerModeChange?.(minimized => {
-    windowMinimizedOrHidden = !!minimized;
+  window.electronAPI?.onPowerModeChange?.(lowPower => {
+    const prev = windowMinimizedOrHidden;
+    windowMinimizedOrHidden = !!lowPower;
     recompute();
+    if (prev && !windowMinimizedOrHidden) {
+      forceCompositorRepaint();
+    }
+  });
+  window.electronAPI?.onForceRepaint?.(() => {
+    forceCompositorRepaint();
   });
   recompute();
 }
