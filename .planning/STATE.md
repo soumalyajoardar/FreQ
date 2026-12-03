@@ -24,3 +24,4 @@
 | 261128-web-publish-freq-site | 2026-11-28 | complete | Publish FreQ website landing page to GitHub Pages |
 | 261203-fix-hyper-alt-tab-blackout | 2026-12-03 | complete | Fix Hyper Mode Alt+Tab black-screen bug on Windows |
 | 261203-startup-runtime-perf | 2026-12-03 | complete | Startup & runtime performance optimizations (discovery SWR cache, artwork, DSP/store, Electron I/O, CSS compositing) |
+| 261203-release-v3.3.6 | 2026-12-03 | complete | Release FreQ Desktop v3.3.6 (build installers, copy to freq release, push tag & publish GitHub Release) |

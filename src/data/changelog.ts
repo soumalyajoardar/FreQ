@@ -13,6 +13,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '3.3.6',
+    date: '2026-12-03',
+    title: 'Startup & runtime performance overhaul (cache-first Home, faster artwork & smoother UI)',
+    items: [
+      'Eliminated the cold-launch yt-dlp subprocess storm by routing Home rails and mood shelves through cloud-first discovery with bounded concurrency and persistent stale-while-revalidate caching — Home opens instantly from cached rails while refreshing quietly in the background.',
+      'Load only the active daypart hero background on demand, added subtle first-launch skeleton rails, and memoized Home rail cards, sections, and album groups to eliminate redundant re-renders.',
+      'Sped up artwork loading across track grids by skipping high-res 404 waterfalls on compact thumbnails, caching resolved artwork URLs, removing hidden duplicate blur layers on cover cards, and enabling async image decoding.',
+      'Added O(1) liked and downloaded track lookups, coalesced 250 ms disk writes with clean shutdown flushes, lazy SnR reverb buffer creation, and no-op guards across audio DSP controls.',
+      'Streamlined Electron startup and UI compositing with buffered async debug logging, flicker-free window reveal on ready-to-show, deferred updater and Jump List refreshes, view-scoped smart playlist/duplicate checks, offscreen content-visibility skipping, and flattened scrubber blurs.',
+    ],
+  },
+  {
     version: '3.3.1',
     date: '2026-12-03',
     title: 'Hyper Mode Alt+Tab black-screen fix & compositor surface recovery',
