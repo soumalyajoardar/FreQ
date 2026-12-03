@@ -222,7 +222,7 @@ class AudioEngine {
       this.wetGainNode.gain.value = 0.0;
 
       this.convolverNode = this.audioCtx.createConvolver();
-      this.convolverNode.buffer = this.createReverbImpulse(this.audioCtx, 2.5, 2.0);
+      // Reverb impulse (240k samples) is generated lazily only when SnR reverb is actually active.
 
       // Route dry signal: source -> highpass -> bass (sub) -> bassPunch (kick) -> EQ -> HD Clarity -> HD Air -> trim -> dryGain
       this.sourceNode.connect(this.highpassNode);
@@ -697,6 +697,7 @@ class AudioEngine {
   }
 
   public setAudioMode(mode: AudioMode) {
+    if (this.audioMode === mode) return;
     this.audioMode = mode;
     this.applyAudioFlavor(mode);
   }
@@ -707,7 +708,9 @@ class AudioEngine {
 
   // Custom SnR tempo (0.5–1.0). Applies live when SnR is active.
   public setSnrRate(rate: number) {
-    this.snrRate = Math.min(1, Math.max(0.5, rate));
+    const next = Math.min(1, Math.max(0.5, rate));
+    if (this.snrRate === next) return;
+    this.snrRate = next;
     if (this.audioMode === 'SNR') this.applyAudioFlavor('SNR');
   }
 
@@ -717,7 +720,9 @@ class AudioEngine {
 
   // Custom SnR reverb send (0–1). Applies live when SnR is active.
   public setSnrReverb(amount: number) {
-    this.snrReverb = Math.min(1, Math.max(0, amount));
+    const next = Math.min(1, Math.max(0, amount));
+    if (this.snrReverb === next) return;
+    this.snrReverb = next;
     if (this.audioMode === 'SNR') this.applyAudioFlavor('SNR');
   }
 
@@ -727,7 +732,9 @@ class AudioEngine {
 
   // Custom Nightcore speed (1.0–1.5). Applies live when Nightcore is active.
   public setNightcoreRate(rate: number) {
-    this.nightcoreRate = Math.min(1.5, Math.max(1.0, rate));
+    const next = Math.min(1.5, Math.max(1.0, rate));
+    if (this.nightcoreRate === next) return;
+    this.nightcoreRate = next;
     if (this.audioMode === 'NIGHTCORE') this.applyAudioFlavor('NIGHTCORE');
   }
 
@@ -737,7 +744,9 @@ class AudioEngine {
 
   // Bass booster amount (0–1). Scales dual-stage sub-shelf (up to +24 dB) and tactile punch (up to +18 dB).
   public setBassBoost(amount: number) {
-    this.bassBoost = Math.min(1, Math.max(0, amount));
+    const next = Math.min(1, Math.max(0, amount));
+    if (this.bassBoost === next) return;
+    this.bassBoost = next;
     this.applyBass();
   }
 
@@ -747,7 +756,9 @@ class AudioEngine {
 
   // 3D Stereo Widener (0–1). 0 = standard stereo, 1 = ultra-wide holographic soundstage
   public setStereoWidth(amount: number) {
-    this.stereoWidth = Math.min(1, Math.max(0, amount));
+    const next = Math.min(1, Math.max(0, amount));
+    if (this.stereoWidth === next) return;
+    this.stereoWidth = next;
     this.applyStereoAndHd();
   }
 
@@ -757,7 +768,9 @@ class AudioEngine {
 
   // High-Definition (HD) Audio Enhancer (0–1). 0 = off, 1 = crystal clear studio HD definition & air
   public setHdClarity(amount: number) {
-    this.hdClarity = Math.min(1, Math.max(0, amount));
+    const next = Math.min(1, Math.max(0, amount));
+    if (this.hdClarity === next) return;
+    this.hdClarity = next;
     this.applyStereoAndHd();
   }
 
@@ -773,13 +786,25 @@ class AudioEngine {
    * against the untouched dry stereo image (0 = bypass, 1 = fully placed).
    */
   public setSpatial(enabled: boolean, angle?: number, intensity?: number) {
-    this.spatialEnabled = !!enabled;
-    if (typeof angle === 'number' && Number.isFinite(angle)) {
-      this.spatialAngle = Math.max(-180, Math.min(180, angle));
+    const nextEnabled = !!enabled;
+    const nextAngle =
+      typeof angle === 'number' && Number.isFinite(angle)
+        ? Math.max(-180, Math.min(180, angle))
+        : this.spatialAngle;
+    const nextIntensity =
+      typeof intensity === 'number' && Number.isFinite(intensity)
+        ? Math.max(0, Math.min(1, intensity))
+        : this.spatialIntensity;
+    if (
+      this.spatialEnabled === nextEnabled &&
+      this.spatialAngle === nextAngle &&
+      this.spatialIntensity === nextIntensity
+    ) {
+      return;
     }
-    if (typeof intensity === 'number' && Number.isFinite(intensity)) {
-      this.spatialIntensity = Math.max(0, Math.min(1, intensity));
-    }
+    this.spatialEnabled = nextEnabled;
+    this.spatialAngle = nextAngle;
+    this.spatialIntensity = nextIntensity;
     this.applySpatial();
   }
 
@@ -899,9 +924,11 @@ class AudioEngine {
 
   // 5-band EQ gains in dB. Heard in SnR/Nightcore — Normal stays flat.
   public setEqGains(gains: number[]) {
-    this.eqGains = [0, 1, 2, 3, 4].map(i =>
+    const next = [0, 1, 2, 3, 4].map(i =>
       Number.isFinite(gains[i]) ? Math.min(EQ_MAX_DB, Math.max(EQ_MIN_DB, gains[i])) : 0,
     );
+    if (next.every((v, i) => v === this.eqGains[i])) return;
+    this.eqGains = next;
     this.applyEq();
   }
 
@@ -911,7 +938,9 @@ class AudioEngine {
 
   // Stereo balance (-1…+1). Heard in SnR/Nightcore — Normal stays centered.
   public setBalance(pan: number) {
-    this.balance = Number.isFinite(pan) ? Math.min(1, Math.max(-1, pan)) : 0;
+    const next = Number.isFinite(pan) ? Math.min(1, Math.max(-1, pan)) : 0;
+    if (this.balance === next) return;
+    this.balance = next;
     this.applyBalance();
   }
 
@@ -921,7 +950,9 @@ class AudioEngine {
 
   // Auto volume leveling. Bypassed in Normal.
   public setAutoLevel(on: boolean) {
-    this.autoLevel = !!on;
+    const next = !!on;
+    if (this.autoLevel === next) return;
+    this.autoLevel = next;
   }
 
   public getAutoLevel(): boolean {
@@ -930,7 +961,13 @@ class AudioEngine {
 
   // Per-track volume trim in dB (-12…+12). Ignored in Normal.
   public setTrackTrims(trims: Record<string, number>) {
-    this.trackTrims = { ...(trims || {}) };
+    const src = trims || {};
+    const srcKeys = Object.keys(src);
+    const curKeys = Object.keys(this.trackTrims);
+    if (srcKeys.length === curKeys.length && srcKeys.every(k => src[k] === this.trackTrims[k])) {
+      return;
+    }
+    this.trackTrims = { ...src };
     this.applyTrim();
   }
 
@@ -1113,6 +1150,12 @@ class AudioEngine {
     this.levelGainNode.gain.setTargetAtTime(next, t, 0.4);
   }
 
+  private ensureReverbImpulse() {
+    if (this.audioCtx && this.convolverNode && !this.convolverNode.buffer) {
+      this.convolverNode.buffer = this.createReverbImpulse(this.audioCtx, 2.5, 2.0);
+    }
+  }
+
   private applyAudioFlavor(mode: AudioMode) {
     const audioEl = this.audio as any;
     const effectiveMode: AudioMode = this.hyperBypass ? 'NORMAL' : mode;
@@ -1126,6 +1169,7 @@ class AudioEngine {
       this.applyBass();
     } else if (effectiveMode === 'SNR') {
       // SnR: custom slowed tempo + custom reverb send, pitched down
+      if (this.snrReverb > 0) this.ensureReverbImpulse();
       if ('preservesPitch' in audioEl) audioEl.preservesPitch = false;
       if ('mozPreservesPitch' in audioEl) audioEl.mozPreservesPitch = false;
       if (this.dryGainNode) this.dryGainNode.gain.value = 0.85;

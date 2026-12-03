@@ -24,23 +24,80 @@ const execFileAsync = promisify(execFile);
 
 const logFile = path.join(__dirname, '../freq-debug.log');
 const MAX_LOG_BYTES = 5 * 1024 * 1024;
-let logWriteCount = 0;
+let logWritesSinceStat = 0;
+let pendingLogChunks: string[] = [];
+let logFlushTimer: ReturnType<typeof setTimeout> | null = null;
+let logFlushing = false;
+
+function flushLogAsync() {
+  if (logFlushing || pendingLogChunks.length === 0) return;
+  logFlushing = true;
+  const batch = pendingLogChunks.join('');
+  pendingLogChunks = [];
+  const shouldCheckSize = logWritesSinceStat >= 200;
+  if (shouldCheckSize) logWritesSinceStat = 0;
+  const rotateIfNeeded = shouldCheckSize
+    ? fs.promises
+        .stat(logFile)
+        .then(s => (s.size > MAX_LOG_BYTES ? fs.promises.writeFile(logFile, '') : undefined))
+        .catch(() => {})
+    : Promise.resolve();
+  rotateIfNeeded
+    .then(() => fs.promises.appendFile(logFile, batch))
+    .catch(() => {})
+    .finally(() => {
+      logFlushing = false;
+      if (pendingLogChunks.length > 0 && !logFlushTimer) {
+        logFlushTimer = setTimeout(() => {
+          logFlushTimer = null;
+          flushLogAsync();
+        }, 200);
+      }
+    });
+}
+
+function flushLogSync() {
+  if (logFlushTimer) {
+    clearTimeout(logFlushTimer);
+    logFlushTimer = null;
+  }
+  if (pendingLogChunks.length === 0) return;
+  const batch = pendingLogChunks.join('');
+  pendingLogChunks = [];
+  try {
+    fs.appendFileSync(logFile, batch);
+  } catch {}
+}
+
 function log(...args: any[]) {
   const msg = `[${new Date().toISOString()}] ${args.map(a => typeof a === 'object' ? JSON.stringify(a) : String(a)).join(' ')}\n`;
-  try { fs.appendFileSync(logFile, msg); } catch {}
+  pendingLogChunks.push(msg);
   // Keep the debug log bounded — renderer console forwarding can otherwise
   // grow this file without limit over a long session.
-  logWriteCount += 1;
-  if (logWriteCount % 200 === 0) {
-    try {
-      if (fs.statSync(logFile).size > MAX_LOG_BYTES) fs.writeFileSync(logFile, '');
-    } catch {}
+  logWritesSinceStat += 1;
+  if (pendingLogChunks.length >= 32) {
+    if (logFlushTimer) {
+      clearTimeout(logFlushTimer);
+      logFlushTimer = null;
+    }
+    flushLogAsync();
+  } else if (!logFlushTimer) {
+    logFlushTimer = setTimeout(() => {
+      logFlushTimer = null;
+      flushLogAsync();
+    }, 200);
   }
   console.log(...args);
 }
 
-process.on('uncaughtException', err => log('Uncaught Exception:', err));
-process.on('unhandledRejection', err => log('Unhandled Rejection:', err));
+process.on('uncaughtException', err => {
+  log('Uncaught Exception:', err);
+  flushLogSync();
+});
+process.on('unhandledRejection', err => {
+  log('Unhandled Rejection:', err);
+  flushLogSync();
+});
 
 let mainWindow: BrowserWindow | null = null;
 let hyperModeActive = false;
@@ -619,8 +676,21 @@ function createWindow() {
       // Remote thumbnails and audio do not need it disabled.
       webSecurity: true,
     },
-    show: true,
+    show: false,
   });
+
+  const revealMainWindow = () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (!mainWindow.isMaximized()) mainWindow.maximize();
+    applyPin();
+    if (!mainWindow.isVisible()) mainWindow.show();
+    mainWindow.focus();
+  };
+
+  const showSafetyTimer = setTimeout(() => {
+    log('mainWindow safety reveal triggered');
+    revealMainWindow();
+  }, 1500);
 
   // Lock aspect ratio to 16:9
   // mainWindow.setAspectRatio(16 / 9); // Unlocked for responsive snapping
@@ -720,11 +790,13 @@ function createWindow() {
 
   mainWindow.once('ready-to-show', () => {
     log('mainWindow ready-to-show');
+    clearTimeout(showSafetyTimer);
     // Open close to fullscreen (frameless custom chrome handles the rest)
-    mainWindow?.maximize();
-    applyPin();
-    mainWindow?.show();
-    mainWindow?.focus();
+    revealMainWindow();
+  });
+
+  mainWindow.once('closed', () => {
+    clearTimeout(showSafetyTimer);
   });
 
   // Handle window maximize state changes
@@ -1181,7 +1253,7 @@ app.whenReady().then(() => {
   createWindow();
   createTray();
   registerGlobalHotkeys();
-  refreshJumpList();
+  setTimeout(() => refreshJumpList(), 2000);
   handleLaunchArgs(process.argv);
 
   app.on('activate', () => {
@@ -1250,9 +1322,11 @@ app.on('will-quit', () => {
   } catch {}
   tray = null;
   discordRpcManager.destroy();
+  flushLogSync();
 });
 app.on('quit', () => {
   log('app quit fired');
+  flushLogSync();
 });
 
 // Window control IPC handlers

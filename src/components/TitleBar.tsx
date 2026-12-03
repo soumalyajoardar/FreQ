@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Minus, Square, Copy, X } from 'lucide-react';
 
-export const TitleBar: React.FC = () => {
+export const TitleBar: React.FC = React.memo(() => {
   const [isMaximized, setIsMaximized] = useState(false);
 
   useEffect(() => {
@@ -102,4 +102,4 @@ export const TitleBar: React.FC = () => {
       </div>
     </header>
   );
-};
+});

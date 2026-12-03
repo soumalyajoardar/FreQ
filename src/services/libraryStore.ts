@@ -120,10 +120,27 @@ export class LibraryStore {
   private shortcuts: Record<ShortcutAction, ShortcutBinding> = { ...DEFAULT_SHORTCUTS };
 
   private listeners: Set<Listener> = new Set();
+  private likedIdSet: Set<string> = new Set();
+  private downloadedIdSet: Set<string> = new Set();
+  private persistTimer: number | null = null;
+  private persistDirty = false;
   private isLoaded = false;
 
   constructor() {
     this.init();
+    if (typeof window !== 'undefined') {
+      const flush = () => this.flushPersist();
+      window.addEventListener('pagehide', flush);
+      window.addEventListener('beforeunload', flush);
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') flush();
+      });
+    }
+  }
+
+  private rebuildIndexSets() {
+    this.likedIdSet = new Set(this.likedTracks.map(t => t.id));
+    this.downloadedIdSet = new Set(this.downloaded.map(d => d.track.id));
   }
 
   private async init() {
@@ -229,12 +246,40 @@ export class LibraryStore {
     } catch (e) {
       console.error('Failed to load library:', e);
     } finally {
+      this.rebuildIndexSets();
       this.isLoaded = true;
       this.notify();
     }
   }
 
-  private async persist() {
+  private persist() {
+    this.persistDirty = true;
+    if (typeof window === 'undefined') {
+      void this.writePersistNow();
+      return;
+    }
+    if (this.persistTimer !== null) {
+      window.clearTimeout(this.persistTimer);
+    }
+    this.persistTimer = window.setTimeout(() => {
+      this.persistTimer = null;
+      void this.writePersistNow();
+    }, 250);
+  }
+
+  public flushPersist() {
+    if (typeof window !== 'undefined' && this.persistTimer !== null) {
+      window.clearTimeout(this.persistTimer);
+      this.persistTimer = null;
+    }
+    if (this.persistDirty) {
+      void this.writePersistNow();
+    }
+  }
+
+  private async writePersistNow() {
+    if (!this.persistDirty) return;
+    this.persistDirty = false;
     const payload: StoredLibrary = {
       likedTracks: this.likedTracks,
       userPlaylists: this.userPlaylists,
@@ -289,7 +334,7 @@ export class LibraryStore {
   }
 
   public isLiked(trackId: string): boolean {
-    return this.likedTracks.some(t => t.id === trackId);
+    return this.likedIdSet.has(trackId);
   }
 
   public toggleLike(track: MediaTrack): boolean {
@@ -297,8 +342,10 @@ export class LibraryStore {
     let nowLiked = false;
     if (index >= 0) {
       this.likedTracks.splice(index, 1);
+      this.likedIdSet.delete(track.id);
     } else {
       this.likedTracks.unshift(track);
+      this.likedIdSet.add(track.id);
       nowLiked = true;
     }
     this.persist();
@@ -550,6 +597,7 @@ export class LibraryStore {
 
   public setAudioMode(mode: AudioMode) {
     if (mode !== 'SNR' && mode !== 'NIGHTCORE' && mode !== 'NORMAL') return;
+    if (this.audioMode === mode) return;
     this.audioMode = mode;
     this.persist();
     this.notify();
@@ -560,7 +608,9 @@ export class LibraryStore {
   }
 
   public setSnrRate(rate: number) {
-    this.snrRate = Math.min(1, Math.max(0.5, rate));
+    const next = Math.min(1, Math.max(0.5, rate));
+    if (this.snrRate === next) return;
+    this.snrRate = next;
     this.persist();
     this.notify();
   }
@@ -570,7 +620,9 @@ export class LibraryStore {
   }
 
   public setSnrReverb(amount: number) {
-    this.snrReverb = Math.min(1, Math.max(0, amount));
+    const next = Math.min(1, Math.max(0, amount));
+    if (this.snrReverb === next) return;
+    this.snrReverb = next;
     this.persist();
     this.notify();
   }
@@ -580,7 +632,9 @@ export class LibraryStore {
   }
 
   public setNightcoreRate(rate: number) {
-    this.nightcoreRate = Math.min(1.5, Math.max(1.0, rate));
+    const next = Math.min(1.5, Math.max(1.0, rate));
+    if (this.nightcoreRate === next) return;
+    this.nightcoreRate = next;
     this.persist();
     this.notify();
   }
@@ -590,7 +644,9 @@ export class LibraryStore {
   }
 
   public setBassBoost(amount: number) {
-    this.bassBoost = Math.min(1, Math.max(0, amount));
+    const next = Math.min(1, Math.max(0, amount));
+    if (this.bassBoost === next) return;
+    this.bassBoost = next;
     this.persist();
     this.notify();
   }
@@ -600,7 +656,9 @@ export class LibraryStore {
   }
 
   public setStereoWidth(amount: number) {
-    this.stereoWidth = Math.min(1, Math.max(0, amount));
+    const next = Math.min(1, Math.max(0, amount));
+    if (this.stereoWidth === next) return;
+    this.stereoWidth = next;
     this.persist();
     this.notify();
   }
@@ -610,7 +668,9 @@ export class LibraryStore {
   }
 
   public setHdClarity(amount: number) {
-    this.hdClarity = Math.min(1, Math.max(0, amount));
+    const next = Math.min(1, Math.max(0, amount));
+    if (this.hdClarity === next) return;
+    this.hdClarity = next;
     this.persist();
     this.notify();
   }
@@ -628,13 +688,25 @@ export class LibraryStore {
   }
 
   public setSpatial(enabled: boolean, angle?: number, intensity?: number) {
-    this.spatialEnabled = !!enabled;
-    if (typeof angle === 'number' && Number.isFinite(angle)) {
-      this.spatialAngle = Math.min(180, Math.max(-180, angle));
+    const nextEnabled = !!enabled;
+    const nextAngle =
+      typeof angle === 'number' && Number.isFinite(angle)
+        ? Math.min(180, Math.max(-180, angle))
+        : this.spatialAngle;
+    const nextIntensity =
+      typeof intensity === 'number' && Number.isFinite(intensity)
+        ? Math.min(1, Math.max(0, intensity))
+        : this.spatialIntensity;
+    if (
+      this.spatialEnabled === nextEnabled &&
+      this.spatialAngle === nextAngle &&
+      this.spatialIntensity === nextIntensity
+    ) {
+      return;
     }
-    if (typeof intensity === 'number' && Number.isFinite(intensity)) {
-      this.spatialIntensity = Math.min(1, Math.max(0, intensity));
-    }
+    this.spatialEnabled = nextEnabled;
+    this.spatialAngle = nextAngle;
+    this.spatialIntensity = nextIntensity;
     this.persist();
     this.notify();
   }
@@ -645,9 +717,11 @@ export class LibraryStore {
   }
 
   public setEqGains(gains: number[]) {
-    this.eqGains = [0, 1, 2, 3, 4].map(i =>
+    const next = [0, 1, 2, 3, 4].map(i =>
       Number.isFinite(gains[i]) ? Math.min(12, Math.max(-12, gains[i])) : 0,
     );
+    if (next.every((v, i) => v === this.eqGains[i])) return;
+    this.eqGains = next;
     this.persist();
     this.notify();
   }
@@ -657,7 +731,9 @@ export class LibraryStore {
   }
 
   public setBalance(pan: number) {
-    this.balance = Number.isFinite(pan) ? Math.min(1, Math.max(-1, pan)) : 0;
+    const next = Number.isFinite(pan) ? Math.min(1, Math.max(-1, pan)) : 0;
+    if (this.balance === next) return;
+    this.balance = next;
     this.persist();
     this.notify();
   }
@@ -667,7 +743,9 @@ export class LibraryStore {
   }
 
   public setAutoLevel(on: boolean) {
-    this.autoLevel = !!on;
+    const next = !!on;
+    if (this.autoLevel === next) return;
+    this.autoLevel = next;
     this.persist();
     this.notify();
   }
@@ -779,6 +857,7 @@ export class LibraryStore {
     for (const pl of this.userPlaylists) {
       pl.tracks = pl.tracks.filter(keep);
     }
+    this.rebuildIndexSets();
     this.persist();
     this.notify();
     return removed;
@@ -790,7 +869,7 @@ export class LibraryStore {
   }
 
   public isDownloaded(trackId: string): boolean {
-    return this.downloaded.some(d => d.track.id === trackId);
+    return this.downloadedIdSet.has(trackId);
   }
 
   public getDownloadedBytes(): number {
@@ -803,6 +882,7 @@ export class LibraryStore {
       { track, path: filePath, sizeBytes: sizeBytes || 0, downloadedAt: Date.now() },
       ...this.downloaded.filter(d => d.track.id !== track.id),
     ].slice(0, 1000);
+    this.downloadedIdSet.add(track.id);
     this.persist();
     this.notify();
   }
@@ -812,6 +892,7 @@ export class LibraryStore {
     const found = this.downloaded.find(d => d.track.id === trackId);
     if (!found) return null;
     this.downloaded = this.downloaded.filter(d => d.track.id !== trackId);
+    this.downloadedIdSet.delete(trackId);
     this.persist();
     this.notify();
     return found.path;
@@ -884,8 +965,9 @@ export class LibraryStore {
     if (Array.isArray(data?.likedTracks)) {
       for (const t of data.likedTracks) {
         const vt = validTrack(t);
-        if (vt && !this.likedTracks.some(x => x.id === vt.id)) {
+        if (vt && !this.likedIdSet.has(vt.id)) {
           this.likedTracks.unshift(vt);
+          this.likedIdSet.add(vt.id);
           tracks += 1;
         }
       }

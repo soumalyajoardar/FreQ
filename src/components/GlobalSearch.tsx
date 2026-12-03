@@ -15,7 +15,7 @@ interface GlobalSearchProps {
 
 // Global command bar: search lives in the app chrome so it is reachable from
 // every view, not just Home.
-export const GlobalSearch: React.FC<GlobalSearchProps> = ({
+export const GlobalSearch: React.FC<GlobalSearchProps> = React.memo(({
   onSearchSubmit,
   onPlayTrack,
   onTrackContextMenu,
@@ -392,4 +392,4 @@ export const GlobalSearch: React.FC<GlobalSearchProps> = ({
       </div>
     </div>
   );
-};
+});

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Play,
   Disc3,
@@ -24,10 +24,20 @@ import { SquareArt } from '../components/SquareArt';
 import { shuffle } from '../utils/shuffle';
 import { useLowPowerMode } from '../services/powerMode';
 
-import bgMorning from '../assets/backgrounds/app_background_morning.jpg';
-import bgAfternoon from '../assets/backgrounds/app_background_afternoon.jpg';
-import bgEvening from '../assets/backgrounds/app_background_evening.jpg';
-import bgNight from '../assets/backgrounds/app_background_night.jpg';
+type Daypart = 'morning' | 'afternoon' | 'evening' | 'night';
+
+function loadAtmosphericBackground(part: Daypart): Promise<string> {
+  switch (part) {
+    case 'morning':
+      return import('../assets/backgrounds/app_background_morning.jpg').then(m => m.default);
+    case 'afternoon':
+      return import('../assets/backgrounds/app_background_afternoon.jpg').then(m => m.default);
+    case 'evening':
+      return import('../assets/backgrounds/app_background_evening.jpg').then(m => m.default);
+    default:
+      return import('../assets/backgrounds/app_background_night.jpg').then(m => m.default);
+  }
+}
 
 interface HomeViewProps {
   onPlayTrack: (track: MediaTrack, playlist?: MediaTrack[]) => void;
@@ -73,17 +83,34 @@ function daypart(): keyof typeof MOOD_ICONS {
   return 'night';
 }
 
+const CARD_ART_STYLE: React.CSSProperties = { width: '100%', height: '100%', objectFit: 'cover' };
+const PLAY_ICON_STYLE: React.CSSProperties = { marginLeft: '2px' };
+const EQ_WRAP_STYLE: React.CSSProperties = { display: 'flex', alignItems: 'flex-end', gap: '2px', height: '14px' };
+const EQ_BAR_STYLES: React.CSSProperties[] = [0, 1, 2].map(i => ({
+  width: '2.5px',
+  height: '100%',
+  borderRadius: '2px',
+  background: 'currentColor',
+  transformOrigin: 'bottom',
+  animation: `freqEq 0.9s ease-in-out ${i * 0.15}s infinite`,
+}));
+
 const TrackCard: React.FC<{
   track: MediaTrack;
   isCurrent: boolean;
   isPlaying: boolean;
-  onPlay: () => void;
-  onContextMenu?: (e: React.MouseEvent) => void;
-}> = ({ track, isCurrent, isPlaying, onPlay, onContextMenu }) => (
+  openPlayerOnCurrent?: boolean;
+  onPlayTrack: (track: MediaTrack, playlist?: MediaTrack[]) => void;
+  onOpenPlayer?: () => void;
+  onTrackContextMenu?: (e: React.MouseEvent, track: MediaTrack) => void;
+}> = React.memo(({ track, isCurrent, isPlaying, openPlayerOnCurrent, onPlayTrack, onOpenPlayer, onTrackContextMenu }) => (
   <div
     className={`fq-card${isCurrent ? ' is-current' : ''}`}
-    onClick={onPlay}
-    onContextMenu={onContextMenu}
+    onClick={() => {
+      if (openPlayerOnCurrent && isCurrent) onOpenPlayer?.();
+      else onPlayTrack(track);
+    }}
+    onContextMenu={onTrackContextMenu ? e => onTrackContextMenu(e, track) : undefined}
     onMouseEnter={() => playbackManager.scheduleHoverPrefetch(track)}
     onMouseLeave={() => playbackManager.cancelHoverPrefetch(track.id)}
     role="button"
@@ -94,7 +121,7 @@ const TrackCard: React.FC<{
         src={track.artworkUrl}
         videoId={track.id}
         alt={track.title}
-        style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+        style={CARD_ART_STYLE}
       />
       {isCurrent && (
         <span className="fq-eq" aria-hidden="true">
@@ -105,34 +132,23 @@ const TrackCard: React.FC<{
       )}
       <span className="fq-card-play">
         {isCurrent && isPlaying ? (
-          <span style={{ display: 'flex', alignItems: 'flex-end', gap: '2px', height: '14px' }}>
-            {[0, 1, 2].map(i => (
-              <span
-                key={i}
-                style={{
-                  width: '2.5px',
-                  height: '100%',
-                  borderRadius: '2px',
-                  background: 'currentColor',
-                  transformOrigin: 'bottom',
-                  animation: `freqEq 0.9s ease-in-out ${i * 0.15}s infinite`,
-                }}
-              />
+          <span style={EQ_WRAP_STYLE}>
+            {EQ_BAR_STYLES.map((barStyle, i) => (
+              <span key={i} style={barStyle} />
             ))}
           </span>
         ) : (
-          <Play size={15} fill="currentColor" style={{ marginLeft: '2px' }} />
+          <Play size={15} fill="currentColor" style={PLAY_ICON_STYLE} />
         )}
       </span>
     </div>
     <div className="fq-card-title">{track.title}</div>
     <div className="fq-card-meta">{track.artist}</div>
   </div>
-);
+));
 
-const moodTracksCache = new Map<string, MediaTrack[]>();
-const regionalHomeCache = new Map<string, { sections: CatalogSection[]; fetchedAt: number }>();
-const HOME_CACHE_TTL_MS = 10 * 60 * 1000;
+const SKELETON_RAILS = [0, 1];
+const SKELETON_CARDS = [0, 1, 2, 3, 4, 5];
 
 const HomeViewComponent: React.FC<HomeViewProps> = ({
   onPlayTrack,
@@ -144,26 +160,38 @@ const HomeViewComponent: React.FC<HomeViewProps> = ({
   onTrackContextMenu,
   region = 'IN',
 }) => {
-  const initialCachedHome = regionalHomeCache.get(region);
+  const initialCachedHome = ytMusicService.readCachedRegionalHome(region);
   const [sections, setSections] = useState<CatalogSection[]>(() => initialCachedHome?.sections || []);
-  const [isLoading, setIsLoading] = useState(() => !initialCachedHome);
+  const [isLoading, setIsLoading] = useState(() => !initialCachedHome || initialCachedHome.sections.length === 0);
   const [moodIdx, setMoodIdx] = useState(() => Math.floor(Math.random() * 4));
-  const [moodTracks, setMoodTracks] = useState<MediaTrack[]>([]);
+  const [moodTracks, setMoodTracks] = useState<MediaTrack[]>(() => {
+    const p = daypart();
+    const lines = regionDef(region).moods[p];
+    const first = lines[0]?.query;
+    return first ? (ytMusicService.getCachedMoodTracks(first)?.tracks.slice(0, 20) || []) : [];
+  });
 
-  const getAtmosphericBackground = () => {
-    const h = new Date().getHours();
-    if (h >= 5 && h < 12) return bgMorning;
-    if (h >= 12 && h < 17) return bgAfternoon;
-    if (h >= 17 && h < 22) return bgEvening;
-    return bgNight;
-  };
+  const part = daypart();
+  const [heroBgUrl, setHeroBgUrl] = useState<string>('');
 
   useEffect(() => {
-    const cached = regionalHomeCache.get(region);
+    let alive = true;
+    loadAtmosphericBackground(part)
+      .then(url => {
+        if (alive) setHeroBgUrl(url);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [part]);
+
+  useEffect(() => {
+    const cached = ytMusicService.readCachedRegionalHome(region);
     if (cached && cached.sections.length > 0) {
       setSections(cached.sections);
       setIsLoading(false);
-      if (Date.now() - cached.fetchedAt < HOME_CACHE_TTL_MS) {
+      if (!cached.stale) {
         return;
       }
     } else {
@@ -171,11 +199,10 @@ const HomeViewComponent: React.FC<HomeViewProps> = ({
     }
     let isMounted = true;
     ytMusicService.getRegionalHome(region).then(res => {
-      if (res.sections && res.sections.length > 0) {
-        regionalHomeCache.set(region, { sections: res.sections, fetchedAt: Date.now() });
-      }
       if (isMounted) {
-        setSections(res.sections);
+        if (res.sections && res.sections.length > 0) {
+          setSections(res.sections);
+        }
         setIsLoading(false);
       }
     });
@@ -192,7 +219,6 @@ const HomeViewComponent: React.FC<HomeViewProps> = ({
     return () => clearInterval(t);
   }, [lowPower]);
 
-  const part = daypart();
   const defLines = regionDef(region).moods[part];
   const line = defLines[moodIdx % defLines.length];
   const mood: MoodLine = {
@@ -204,91 +230,91 @@ const HomeViewComponent: React.FC<HomeViewProps> = ({
   // Load real thumbnails/tracks for the active mood banner so the hero art reflects
   // that specific mood (e.g. "Midday energy?"), rather than unrelated recent history.
   useEffect(() => {
-    const cached = moodTracksCache.get(mood.query);
-    if (cached) {
-      setMoodTracks(cached);
-      return;
+    const cached = ytMusicService.getCachedMoodTracks(mood.query);
+    if (cached && cached.tracks.length > 0) {
+      const usable = cached.tracks.filter(t => !!t.id && !!t.artworkUrl).slice(0, 20);
+      setMoodTracks(usable);
+      if (!cached.stale) return;
     }
     let alive = true;
     ytMusicService
-      .search(mood.query)
+      .searchMoodTracks(mood.query)
       .then(res => {
         const usable = res.filter(t => !!t.id && !!t.artworkUrl).slice(0, 20);
-        moodTracksCache.set(mood.query, usable);
         if (alive) setMoodTracks(usable);
       })
       .catch(() => {
-        if (alive) setMoodTracks([]);
+        if (alive && !cached) setMoodTracks([]);
       });
     return () => {
       alive = false;
     };
   }, [mood.query]);
 
-  // Album groups from every rail plus your own history.
-  const albumSource: MediaTrack[] = [
-    ...sections.flatMap(s =>
-      s.items
-        .filter(i => i.type === 'song')
-        .map(i => ({
-          id: i.id,
-          title: i.title,
-          artist: i.artist || 'Unknown Artist',
-          album: i.album || 'Single',
-          durationSeconds: i.durationSeconds || 194,
-          artworkUrl: i.artworkUrl,
-          provider: 'youtube_music',
-        } as MediaTrack))
-    ),
-    ...recentlyPlayed,
-  ];
+  // Pre-build memoized song lists per section so card references remain stable.
+  const preparedSections = useMemo(
+    () =>
+      sections.map(section => {
+        const songs: MediaTrack[] = section.items
+          .filter(item => item.type === 'song')
+          .map(item => ({
+            id: item.id,
+            title: item.title,
+            artist: item.artist || 'Unknown Artist',
+            album: item.album || 'Single',
+            durationSeconds: item.durationSeconds || 194,
+            artworkUrl: item.artworkUrl,
+            provider: 'youtube_music',
+          }));
+        return { title: section.title, songs };
+      }),
+    [sections]
+  );
 
-  const albumGroups = Array.from(
-    albumSource
-      .reduce((map, t) => {
-        const key = (t.album || '').trim();
-        if (!key || key.toLowerCase() === 'single') return map;
-        if (!map.has(key))
-          map.set(key, { title: key, artist: t.artist, artworkUrl: t.artworkUrl, tracks: [t] });
-        else {
-          const g = map.get(key)!;
-          if (!g.tracks.some(x => x.id === t.id)) g.tracks.push(t);
-          if (!g.artworkUrl && t.artworkUrl) g.artworkUrl = t.artworkUrl;
-        }
-        return map;
-      }, new Map<string, { title: string; artist: string; artworkUrl: string | null; tracks: MediaTrack[] }>())
-      .values()
-  )
-    .filter(g => g.tracks.length >= 1 && g.artworkUrl)
-    .sort((a, b) => b.tracks.length - a.tracks.length)
-    .slice(0, 14);
+  // Album groups from every rail plus your own history.
+  const albumSource = useMemo<MediaTrack[]>(
+    () => [...preparedSections.flatMap(s => s.songs), ...recentlyPlayed],
+    [preparedSections, recentlyPlayed]
+  );
+
+  const albumGroups = useMemo(
+    () =>
+      Array.from(
+        albumSource
+          .reduce((map, t) => {
+            const key = (t.album || '').trim();
+            if (!key || key.toLowerCase() === 'single') return map;
+            if (!map.has(key))
+              map.set(key, { title: key, artist: t.artist, artworkUrl: t.artworkUrl, tracks: [t] });
+            else {
+              const g = map.get(key)!;
+              if (!g.tracks.some(x => x.id === t.id)) g.tracks.push(t);
+              if (!g.artworkUrl && t.artworkUrl) g.artworkUrl = t.artworkUrl;
+            }
+            return map;
+          }, new Map<string, { title: string; artist: string; artworkUrl: string | null; tracks: MediaTrack[] }>())
+          .values()
+      )
+        .filter(g => g.tracks.length >= 1 && g.artworkUrl)
+        .sort((a, b) => b.tracks.length - a.tracks.length)
+        .slice(0, 14),
+    [albumSource]
+  );
 
   // Collage art for the hero: active mood's own songs first, regional catalog while loading.
-  const moodArtPool = moodTracks.length > 0 ? moodTracks : albumSource;
-  const collage = Array.from(
-    new Map(
-      moodArtPool
-        .filter(t => !!t.artworkUrl)
-        .map(t => [t.id, t.artworkUrl as string])
-    ).values()
-  ).slice(0, 3);
+  const collage = useMemo(() => {
+    const moodArtPool = moodTracks.length > 0 ? moodTracks : albumSource;
+    return Array.from(
+      new Map(
+        moodArtPool
+          .filter(t => !!t.artworkUrl)
+          .map(t => [t.id, t.artworkUrl as string])
+      ).values()
+    ).slice(0, 3);
+  }, [moodTracks, albumSource]);
 
-  const heroSongs = sections.flatMap(s =>
-    s.items
-      .filter(i => i.type === 'song')
-      .map(
-        i =>
-          ({
-            id: i.id,
-            title: i.title,
-            artist: i.artist || 'Unknown Artist',
-            album: i.album || 'Single',
-            durationSeconds: i.durationSeconds || 194,
-            artworkUrl: i.artworkUrl,
-            provider: 'youtube_music',
-          } as MediaTrack)
-      )
-  );
+  const heroSongs = useMemo(() => preparedSections.flatMap(s => s.songs), [preparedSections]);
+  const recentSlice = useMemo(() => recentlyPlayed.slice(0, 8), [recentlyPlayed]);
 
   const shuffleSomething = () => {
     const pool = recentlyPlayed.length > 0 ? recentlyPlayed : heroSongs;
@@ -307,7 +333,7 @@ const HomeViewComponent: React.FC<HomeViewProps> = ({
       >
         <div
           className="fq-hero-bg"
-          style={{ backgroundImage: `url(${getAtmosphericBackground()})` }}
+          style={heroBgUrl ? { backgroundImage: `url(${heroBgUrl})` } : undefined}
         />
         <div className="fq-hero-scrim" />
 
@@ -368,14 +394,14 @@ const HomeViewComponent: React.FC<HomeViewProps> = ({
         {collage.length > 0 && (
           <div className="fq-hero-art" aria-hidden="true">
             {collage.map((src, i) => (
-              <img key={`${src}-${i}`} src={src} alt="" loading="lazy" />
+              <img key={`${src}-${i}`} src={src} alt="" loading="lazy" decoding="async" />
             ))}
           </div>
         )}
       </section>
 
       {/* Recently played */}
-      {recentlyPlayed.length > 0 && (
+      {recentSlice.length > 0 && (
         <section className="fq-section">
           <div className="fq-section-head">
             <div className="fq-section-title-wrap">
@@ -384,26 +410,22 @@ const HomeViewComponent: React.FC<HomeViewProps> = ({
                 Pick up where you left off
               </span>
             </div>
-            <span className="fq-kicker">{recentlyPlayed.slice(0, 8).length} tracks</span>
+            <span className="fq-kicker">{recentSlice.length} tracks</span>
           </div>
 
           <div className="fq-rail">
-            {recentlyPlayed.slice(0, 8).map(track => {
-              const isCurrent = !!currentTrackId && track.id === currentTrackId;
-              return (
-                <TrackCard
-                  key={track.id}
-                  track={track}
-                  isCurrent={isCurrent}
-                  isPlaying={isPlaying}
-                  onPlay={() => {
-                    if (isCurrent) onOpenPlayer?.();
-                    else onPlayTrack(track);
-                  }}
-                  onContextMenu={e => onTrackContextMenu?.(e, track)}
-                />
-              );
-            })}
+            {recentSlice.map(track => (
+              <TrackCard
+                key={track.id}
+                track={track}
+                isCurrent={!!currentTrackId && track.id === currentTrackId}
+                isPlaying={isPlaying}
+                openPlayerOnCurrent
+                onPlayTrack={onPlayTrack}
+                onOpenPlayer={onOpenPlayer}
+                onTrackContextMenu={onTrackContextMenu}
+              />
+            ))}
           </div>
         </section>
       )}
@@ -435,10 +457,10 @@ const HomeViewComponent: React.FC<HomeViewProps> = ({
                   <SquareArt
                     src={alb.artworkUrl}
                     alt={alb.title}
-                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                    style={CARD_ART_STYLE}
                   />
                   <span className="fq-card-play">
-                    <Play size={15} fill="currentColor" style={{ marginLeft: '2px' }} />
+                    <Play size={15} fill="currentColor" style={PLAY_ICON_STYLE} />
                   </span>
                 </div>
                 <div className="fq-card-title">{alb.title}</div>
@@ -453,79 +475,67 @@ const HomeViewComponent: React.FC<HomeViewProps> = ({
 
       {/* Catalog rails */}
       {isLoading ? (
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '48px 0',
-            color: 'var(--text-muted)',
-            fontSize: '12.5px',
-          }}
-        >
-          Loading discovery rails…
-        </div>
-      ) : (
-        sections.map((section, sIdx) => {
-          const songs = section.items
-            .filter(item => item.type === 'song')
-            .map(item => ({
-              id: item.id,
-              title: item.title,
-              artist: item.artist || 'Unknown Artist',
-              album: item.album || 'Single',
-              durationSeconds: item.durationSeconds || 194,
-              artworkUrl: item.artworkUrl,
-              provider: 'youtube_music',
-            }));
-
-          return (
-            <section key={sIdx} className="fq-section">
-              <div className="fq-section-head">
-                <div className="fq-section-title-wrap">
-                  <h2 className="fq-h2">{section.title}</h2>
+        SKELETON_RAILS.map(rIdx => (
+          <section key={`skel-${rIdx}`} className="fq-section" aria-hidden="true">
+            <div className="fq-section-head">
+              <div className="fq-section-title-wrap">
+                <div
+                  style={{
+                    width: rIdx === 0 ? '180px' : '140px',
+                    height: '20px',
+                    borderRadius: '6px',
+                    background: 'rgba(255,255,255,0.06)',
+                  }}
+                />
+              </div>
+            </div>
+            <div className="fq-rail">
+              {SKELETON_CARDS.map(cIdx => (
+                <div key={cIdx} className="fq-card" style={{ pointerEvents: 'none', opacity: 0.7 }}>
+                  <div className="fq-card-media" style={{ background: 'rgba(255,255,255,0.05)' }} />
+                  <div style={{ width: '78%', height: '13px', borderRadius: '4px', background: 'rgba(255,255,255,0.06)', marginTop: '4px' }} />
+                  <div style={{ width: '52%', height: '11px', borderRadius: '4px', background: 'rgba(255,255,255,0.04)' }} />
                 </div>
-                {songs.length > 0 && (
-                  <button
-                    className="fq-btn fq-btn-ghost"
-                    onClick={() => {
-                      const shuffled = shuffle(songs);
-                      onPlayTrack(shuffled[0], shuffled);
-                    }}
-                    title={`Shuffle ${section.title}`}
-                  >
-                    <Shuffle size={13} />
-                    Shuffle
-                  </button>
-                )}
+              ))}
+            </div>
+          </section>
+        ))
+      ) : (
+        preparedSections.map((section, sIdx) => (
+          <section key={section.title || sIdx} className="fq-section">
+            <div className="fq-section-head">
+              <div className="fq-section-title-wrap">
+                <h2 className="fq-h2">{section.title}</h2>
               </div>
+              {section.songs.length > 0 && (
+                <button
+                  className="fq-btn fq-btn-ghost"
+                  onClick={() => {
+                    const shuffled = shuffle(section.songs);
+                    onPlayTrack(shuffled[0], shuffled);
+                  }}
+                  title={`Shuffle ${section.title}`}
+                >
+                  <Shuffle size={13} />
+                  Shuffle
+                </button>
+              )}
+            </div>
 
-              <div className="fq-rail">
-                {section.items.map((item, iIdx) => {
-                  const trackObj: MediaTrack = {
-                    id: item.id,
-                    title: item.title,
-                    artist: item.artist || 'Unknown Artist',
-                    album: item.album || 'Single',
-                    durationSeconds: item.durationSeconds || 194,
-                    artworkUrl: item.artworkUrl,
-                    provider: 'youtube_music',
-                  };
-                  return (
-                    <TrackCard
-                      key={iIdx}
-                      track={trackObj}
-                      isCurrent={!!currentTrackId && item.id === currentTrackId}
-                      isPlaying={isPlaying}
-                      onPlay={() => onPlayTrack(trackObj)}
-                      onContextMenu={e => onTrackContextMenu?.(e, trackObj)}
-                    />
-                  );
-                })}
-              </div>
-            </section>
-          );
-        })
+            <div className="fq-rail">
+              {section.songs.map((trackObj, iIdx) => (
+                <TrackCard
+                  key={trackObj.id ? `${trackObj.id}-${iIdx}` : iIdx}
+                  track={trackObj}
+                  isCurrent={!!currentTrackId && trackObj.id === currentTrackId}
+                  isPlaying={isPlaying}
+                  onPlayTrack={onPlayTrack}
+                  onTrackContextMenu={onTrackContextMenu}
+                />
+              ))}
+            </div>
+          </section>
+        ))
       )}
     </div>
   );

@@ -122,7 +122,7 @@ const PlayerTimeline: React.FC<{
   );
 };
 
-export const PlayerBar: React.FC<PlayerBarProps> = ({
+export const PlayerBar: React.FC<PlayerBarProps> = React.memo(({
   currentTrack,
   isPlaying,
   isLoading = false,
@@ -457,4 +457,4 @@ export const PlayerBar: React.FC<PlayerBarProps> = ({
       </footer>
     </div>
   );
-};
+});

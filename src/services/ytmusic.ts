@@ -284,6 +284,35 @@ class YtMusicService {
     return [];
   }
 
+  /**
+   * Discovery search for broad Home rails and mood shelves: uses cloud catalog
+   * and JioSaavn without spawning heavy yt-dlp subprocesses unless both fail.
+   */
+  async searchDiscovery(query: string): Promise<MediaTrack[]> {
+    if (!query || query.trim().length < 2) return [];
+    const trimmed = query.trim();
+
+    const catalog = await this.searchCatalog(trimmed);
+    if (catalog.length >= 4) {
+      return catalog;
+    }
+
+    try {
+      const saavnResults = await jioSaavnService.search(trimmed, 24);
+      if (saavnResults.length > 0) {
+        if (catalog.length === 0) return saavnResults;
+        return mergeCatalogAndYouTube(trimmed, catalog, saavnResults);
+      }
+    } catch (saavnErr) {
+      console.warn('JioSaavn discovery fallback failed:', saavnErr);
+    }
+
+    if (catalog.length > 0) return catalog;
+
+    // Only spawn yt-dlp if both cloud catalog and JioSaavn returned nothing.
+    return this.searchYouTube(trimmed);
+  }
+
   async getHome(): Promise<{ sections: CatalogSection[] }> {
     try {
       const res = await fetch(`${BASE_URL}/api/home`);
@@ -365,45 +394,167 @@ class YtMusicService {
     }
   }
   // Regional home: curated rails per listening country (India default).
-  // Cached 10 min per region. Each rail holds songs.
+  // Cached 10 min fresh in memory + localStorage SWR cache for instant cold start.
   private regionalHomeCache: { at: number; region: string; sections: CatalogSection[] } = { at: 0, region: '', sections: [] };
+  private inflightRegionalHome: Map<string, Promise<{ sections: CatalogSection[] }>> = new Map();
+  private moodMemCache: Map<string, { at: number; tracks: MediaTrack[] }> = new Map();
 
-  async getRegionalHome(regionCode: string): Promise<{ sections: CatalogSection[] }> {
-    const def = regionDef(regionCode);
-    if (
-      Date.now() - this.regionalHomeCache.at < 10 * 60 * 1000 &&
-      this.regionalHomeCache.region === def.code &&
-      this.regionalHomeCache.sections.length > 0
-    ) {
-      return { sections: this.regionalHomeCache.sections };
+  private static readonly HOME_STORAGE_KEY = 'freq_home_cache_v1';
+  private static readonly HOME_FRESH_TTL_MS = 10 * 60 * 1000;
+  private static readonly HOME_STALE_TTL_MS = 24 * 60 * 60 * 1000;
+
+  private readHomeStorage(): {
+    regions?: Record<string, { at: number; sections: CatalogSection[] }>;
+    moods?: Record<string, { at: number; tracks: MediaTrack[] }>;
+  } {
+    try {
+      const raw = localStorage.getItem(YtMusicService.HOME_STORAGE_KEY);
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
     }
-    const results: (CatalogSection | null)[] = await Promise.all(
-      def.rails.map(async rail => {
-        try {
-          const tracks = (await this.search(rail.query)).slice(0, 12);
-          if (tracks.length === 0) return null;
-          return {
-            title: rail.title,
-            items: tracks.map(t => ({
-              type: 'song' as const,
-              id: t.id,
-              title: t.title,
-              artist: t.artist,
-              artistId: null as string | null,
-              album: t.album,
-              year: null as string | null,
-              durationSeconds: t.durationSeconds,
-              artworkUrl: t.artworkUrl,
-            })),
-          };
-        } catch {
-          return null;
+  }
+
+  private writeHomeStorage(mutator: (data: {
+    regions?: Record<string, { at: number; sections: CatalogSection[] }>;
+    moods?: Record<string, { at: number; tracks: MediaTrack[] }>;
+  }) => void): void {
+    try {
+      const data = this.readHomeStorage();
+      mutator(data);
+      localStorage.setItem(YtMusicService.HOME_STORAGE_KEY, JSON.stringify(data));
+    } catch {
+      // Ignore storage quota or serialization failures.
+    }
+  }
+
+  readCachedRegionalHome(regionCode: string): { sections: CatalogSection[]; stale: boolean } | null {
+    const def = regionDef(regionCode);
+    const now = Date.now();
+    if (this.regionalHomeCache.region === def.code && this.regionalHomeCache.sections.length > 0) {
+      const age = now - this.regionalHomeCache.at;
+      if (age < YtMusicService.HOME_STALE_TTL_MS) {
+        return { sections: this.regionalHomeCache.sections, stale: age >= YtMusicService.HOME_FRESH_TTL_MS };
+      }
+    }
+    const stored = this.readHomeStorage().regions?.[def.code];
+    if (stored && Array.isArray(stored.sections) && stored.sections.length > 0) {
+      const age = now - (stored.at || 0);
+      if (age < YtMusicService.HOME_STALE_TTL_MS) {
+        this.regionalHomeCache = { at: stored.at, region: def.code, sections: stored.sections };
+        return { sections: stored.sections, stale: age >= YtMusicService.HOME_FRESH_TTL_MS };
+      }
+    }
+    return null;
+  }
+
+  getCachedMoodTracks(query: string): { tracks: MediaTrack[]; stale: boolean } | null {
+    const key = query.trim().toLowerCase();
+    if (!key) return null;
+    const now = Date.now();
+    const mem = this.moodMemCache.get(key);
+    if (mem && mem.tracks.length > 0) {
+      const age = now - mem.at;
+      if (age < YtMusicService.HOME_STALE_TTL_MS) {
+        return { tracks: mem.tracks, stale: age >= YtMusicService.HOME_FRESH_TTL_MS };
+      }
+    }
+    const stored = this.readHomeStorage().moods?.[key];
+    if (stored && Array.isArray(stored.tracks) && stored.tracks.length > 0) {
+      const age = now - (stored.at || 0);
+      if (age < YtMusicService.HOME_STALE_TTL_MS) {
+        this.moodMemCache.set(key, stored);
+        return { tracks: stored.tracks, stale: age >= YtMusicService.HOME_FRESH_TTL_MS };
+      }
+    }
+    return null;
+  }
+
+  async searchMoodTracks(query: string, forceRefresh = false): Promise<MediaTrack[]> {
+    const key = query.trim().toLowerCase();
+    if (!key) return [];
+    if (!forceRefresh) {
+      const cached = this.getCachedMoodTracks(key);
+      if (cached && !cached.stale) return cached.tracks;
+    }
+    const tracks = (await this.searchDiscovery(query)).slice(0, 12);
+    if (tracks.length > 0) {
+      const entry = { at: Date.now(), tracks };
+      this.moodMemCache.set(key, entry);
+      this.writeHomeStorage(data => {
+        const moods = { ...(data.moods || {}), [key]: entry };
+        const entries = Object.entries(moods).sort((a, b) => b[1].at - a[1].at).slice(0, 8);
+        data.moods = Object.fromEntries(entries);
+      });
+    }
+    return tracks;
+  }
+
+  async getRegionalHome(regionCode: string, forceRefresh = false): Promise<{ sections: CatalogSection[] }> {
+    const def = regionDef(regionCode);
+    if (!forceRefresh) {
+      const cached = this.readCachedRegionalHome(def.code);
+      if (cached && !cached.stale) {
+        return { sections: cached.sections };
+      }
+    }
+
+    const existing = this.inflightRegionalHome.get(def.code);
+    if (existing) return existing;
+
+    const task = (async (): Promise<{ sections: CatalogSection[] }> => {
+      const results: (CatalogSection | null)[] = new Array(def.rails.length).fill(null);
+      let cursor = 0;
+      const concurrency = Math.min(3, def.rails.length);
+      const workers = Array.from({ length: concurrency }, async () => {
+        while (cursor < def.rails.length) {
+          const idx = cursor++;
+          const rail = def.rails[idx];
+          try {
+            const tracks = (await this.searchDiscovery(rail.query)).slice(0, 12);
+            if (tracks.length === 0) continue;
+            results[idx] = {
+              title: rail.title,
+              items: tracks.map(t => ({
+                type: 'song' as const,
+                id: t.id,
+                title: t.title,
+                artist: t.artist,
+                artistId: null as string | null,
+                album: t.album,
+                year: null as string | null,
+                durationSeconds: t.durationSeconds,
+                artworkUrl: t.artworkUrl,
+              })),
+            };
+          } catch {
+            // Skip failed rail without blocking sibling rails.
+          }
         }
-      })
-    );
-    const sections = results.filter((s): s is CatalogSection => s !== null);
-    if (sections.length > 0) this.regionalHomeCache = { at: Date.now(), region: def.code, sections };
-    return { sections };
+      });
+
+      await Promise.all(workers);
+      const sections = results.filter((s): s is CatalogSection => s !== null);
+      if (sections.length > 0) {
+        const at = Date.now();
+        this.regionalHomeCache = { at, region: def.code, sections };
+        this.writeHomeStorage(data => {
+          const regions = { ...(data.regions || {}), [def.code]: { at, sections } };
+          const entries = Object.entries(regions).sort((a, b) => b[1].at - a[1].at).slice(0, 4);
+          data.regions = Object.fromEntries(entries);
+        });
+      }
+      return { sections };
+    })();
+
+    this.inflightRegionalHome.set(def.code, task);
+    try {
+      return await task;
+    } finally {
+      this.inflightRegionalHome.delete(def.code);
+    }
   }
 
   async getWatch(trackId: string, limit = 25): Promise<MediaTrack[]> {

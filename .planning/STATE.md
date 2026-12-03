@@ -2,7 +2,7 @@
 
 > **Active Phase**: `Phase 1: Project Scaffolding & Desktop Shell`
 > **Milestone**: `v1.0.0 Desktop MVP`
-> **Last Status Update**: 2026-09-30
+> **Last Status Update**: 2026-12-03
 
 ## Current Context
 - `S:\PROJECTS\WAVE\Android` analyzed thoroughly (FreQ Android architecture, UI design system, audio flavors, LRCLIB synced lyrics, AutoplayEngine, and YTMusic backend).
@@ -23,3 +23,4 @@
 | 261121-win-fixes-vtsl-devmode | 2026-11-21 | complete | Audio device dedup, post-update changelog fix, enhanced stereo widener, Developer Mode, VTSL simulation |
 | 261128-web-publish-freq-site | 2026-11-28 | complete | Publish FreQ website landing page to GitHub Pages |
 | 261203-fix-hyper-alt-tab-blackout | 2026-12-03 | complete | Fix Hyper Mode Alt+Tab black-screen bug on Windows |
+| 261203-startup-runtime-perf | 2026-12-03 | complete | Startup & runtime performance optimizations (discovery SWR cache, artwork, DSP/store, Electron I/O, CSS compositing) |

@@ -143,14 +143,19 @@ export const App: React.FC = () => {
       }
     });
 
-    // Check once on startup.
-    setUpdateChecking(true);
-    window.electronAPI.checkForUpdates().catch(err => {
-      setUpdateChecking(false);
-      setUpdateError(String(err));
-    });
+    // Defer update check until after initial paint & discovery rails settle.
+    const updateTimer = window.setTimeout(() => {
+      setUpdateChecking(true);
+      window.electronAPI?.checkForUpdates().catch(err => {
+        setUpdateChecking(false);
+        setUpdateError(String(err));
+      });
+    }, 4500);
 
-    return cleanup;
+    return () => {
+      window.clearTimeout(updateTimer);
+      cleanup();
+    };
   }, []);
 
   // "What's new" — shown once per version, and only after a real update: the
@@ -1533,8 +1538,9 @@ export const App: React.FC = () => {
     pushToast('Download removed', 'info');
   };
 
-  // Smart Playlists: rule-based virtual lists (auto-refresh with taste).
+  // Smart Playlists: rule-based virtual lists (computed only when viewing Library).
   const smartPlaylists: SmartMix[] = useMemo(() => {
+    if (currentView !== 'library') return [];
     const out: SmartMix[] = [];
     const byCount = [...playStats].sort((a, b) => b.count - a.count);
     if (byCount.length >= 5) {
@@ -1569,10 +1575,11 @@ export const App: React.FC = () => {
       });
     }
     return out;
-  }, [playStats, likedTracks, userPlaylists]);
+  }, [currentView, playStats, likedTracks, userPlaylists]);
 
-  // Duplicate groups across liked + playlists, for the cleanup tool.
+  // Duplicate groups across liked + playlists (computed only in Settings cleanup).
   const duplicateGroups: DuplicateGroup[] = useMemo(() => {
+    if (currentView !== 'settings') return [];
     const counts = new Map<string, { title: string; artist: string; copies: number }>();
     const all = [...likedTracks, ...userPlaylists.flatMap(p => p.tracks)];
     for (const t of all) {
@@ -1586,7 +1593,7 @@ export const App: React.FC = () => {
       .map(([key, v]) => ({ key, ...v }))
       .sort((a, b) => b.copies - a.copies)
       .slice(0, 50);
-  }, [likedTracks, userPlaylists]);
+  }, [currentView, likedTracks, userPlaylists]);
 
   const downloadTextFile = (name: string, text: string, mime: string) => {
     const blob = new Blob([text], { type: `${mime};charset=utf-8` });
@@ -1778,11 +1785,14 @@ export const App: React.FC = () => {
     });
   }, [currentTrack?.id, currentTrack?.title, currentTrack?.artist, isPlaying]);
 
-  // Jump list: last tracks, newest first.
+  // Jump list: last tracks, newest first (debounced off startup critical path).
   useEffect(() => {
-    window.electronAPI?.updateJumpList?.(
-      recentlyPlayed.slice(0, 8).map(t => ({ id: t.id, title: t.title, artist: t.artist })),
-    );
+    const timer = window.setTimeout(() => {
+      window.electronAPI?.updateJumpList?.(
+        recentlyPlayed.slice(0, 8).map(t => ({ id: t.id, title: t.title, artist: t.artist })),
+      );
+    }, 1500);
+    return () => window.clearTimeout(timer);
   }, [recentlyPlayed]);
 
   // Track-change toast, only when the app is in the background.
@@ -2052,35 +2062,37 @@ export const App: React.FC = () => {
     return out;
   }, [currentTrack, recentlyPlayed, likedTracks, userPlaylists]);
 
-  const paletteCommands: PaletteCommand[] = [
-    { id: 'nav-home', label: 'Go to Home', hint: 'Navigation', keywords: 'start dashboard', icon: <Home size={15} />, run: () => handleNavigate('home') },
-    { id: 'nav-search', label: 'Search music', hint: 'Navigation', keywords: 'find songs youtube', icon: <Search size={15} />, run: () => handleNavigate('search') },
-    { id: 'nav-library', label: 'Open Your Library', hint: 'Navigation', keywords: 'playlists liked downloads', icon: <Library size={15} />, run: () => handleNavigate('library') },
-    { id: 'nav-stats', label: 'Open Insights', hint: 'Navigation', keywords: 'stats history minutes', icon: <BarChart3 size={15} />, run: () => handleNavigate('stats') },
-    { id: 'nav-party', label: 'Open Listen Together', hint: 'Party', keywords: 'party room sync friends', icon: <Radio size={15} />, run: () => handleNavigate('party') },
-    { id: 'nav-settings', label: 'Open Settings', hint: 'Navigation', keywords: 'preferences desktop hotkeys tray', icon: <Settings size={15} />, run: () => handleNavigate('settings') },
-    { id: 'transport-toggle', label: isPlaying ? 'Pause playback' : 'Play', hint: 'Playback', keywords: 'play pause space', icon: isPlaying ? <Pause size={15} /> : <Play size={15} />, run: handlePlayPause },
-    { id: 'transport-next', label: 'Next track', hint: 'Playback', keywords: 'skip forward', icon: <SkipForward size={15} />, run: handleNext },
-    { id: 'transport-prev', label: 'Previous track', hint: 'Playback', keywords: 'skip back', icon: <SkipBack size={15} />, run: handlePrev },
-    { id: 'toggle-shuffle', label: isShuffle ? 'Turn shuffle off' : 'Turn shuffle on', hint: 'Playback', keywords: 'random', icon: <Shuffle size={15} />, run: handleToggleShuffle },
-    { id: 'toggle-repeat', label: `Repeat: ${repeatMode.toLowerCase()}`, hint: 'Playback', keywords: 'loop cycle', icon: <Repeat size={15} />, run: handleToggleRepeat },
-    ...(currentTrack
-      ? [{
-          id: 'like-current',
-          label: libraryStore.isLiked(currentTrack.id) ? 'Remove current track from Liked Songs' : 'Like current track',
-          hint: 'Library',
-          keywords: 'heart favourite favorite',
-          icon: <Heart size={15} />,
-          run: () => handleToggleLike(),
-        }]
-      : []),
-    { id: 'flavor-normal', label: 'Audio flavour: Normal', hint: audioMode === 'NORMAL' ? 'Current' : 'Switch', keywords: 'studio dry original', icon: <Sparkles size={15} />, run: () => handleAudioModeChange('NORMAL') },
-    { id: 'flavor-snr', label: 'Audio flavour: SnR', hint: audioMode === 'SNR' ? 'Current' : 'Switch', keywords: 'slowed reverb', icon: <Sparkles size={15} />, run: () => handleAudioModeChange('SNR') },
-    { id: 'flavor-nightcore', label: 'Audio flavour: Nightcore', hint: audioMode === 'NIGHTCORE' ? 'Current' : 'Switch', keywords: 'fast pitch', icon: <Sparkles size={15} />, run: () => handleAudioModeChange('NIGHTCORE') },
-    { id: 'spatial-origin', label: `Spatial audio: ${spatialEnabled ? 'On' : 'Off'}`, hint: hyperMode ? 'Disabled in Hyper Mode' : (spatialEnabled ? 'Bypass spatial stage' : 'Place the mix around you'), keywords: 'origin sounds spatial 3d direction immersive', icon: <Sparkles size={15} />, run: () => handleSpatialChange({ enabled: !spatialEnabled }) },
-    { id: 'hyper-mode', label: hyperMode ? 'Exit Hyper Mode (Gaming)' : 'Enter Hyper Mode (Gaming)', hint: hyperMode ? 'Restore visuals & Audio DSP' : 'Zero-lag FPS boost', keywords: 'hyper gaming fps boost valorant performance', icon: <Zap size={15} />, run: () => triggerHyperMode() },
-    { id: 'mini-player', label: isMiniMode ? 'Exit mini player' : 'Enter mini player', hint: 'Window', keywords: 'compact float always on top', icon: <Maximize2 size={15} />, run: isMiniMode ? exitMiniPlayer : enterMiniPlayer },
-  ];
+  const paletteCommands: PaletteCommand[] = isPaletteOpen
+    ? [
+        { id: 'nav-home', label: 'Go to Home', hint: 'Navigation', keywords: 'start dashboard', icon: <Home size={15} />, run: () => handleNavigate('home') },
+        { id: 'nav-search', label: 'Search music', hint: 'Navigation', keywords: 'find songs youtube', icon: <Search size={15} />, run: () => handleNavigate('search') },
+        { id: 'nav-library', label: 'Open Your Library', hint: 'Navigation', keywords: 'playlists liked downloads', icon: <Library size={15} />, run: () => handleNavigate('library') },
+        { id: 'nav-stats', label: 'Open Insights', hint: 'Navigation', keywords: 'stats history minutes', icon: <BarChart3 size={15} />, run: () => handleNavigate('stats') },
+        { id: 'nav-party', label: 'Open Listen Together', hint: 'Party', keywords: 'party room sync friends', icon: <Radio size={15} />, run: () => handleNavigate('party') },
+        { id: 'nav-settings', label: 'Open Settings', hint: 'Navigation', keywords: 'preferences desktop hotkeys tray', icon: <Settings size={15} />, run: () => handleNavigate('settings') },
+        { id: 'transport-toggle', label: isPlaying ? 'Pause playback' : 'Play', hint: 'Playback', keywords: 'play pause space', icon: isPlaying ? <Pause size={15} /> : <Play size={15} />, run: handlePlayPause },
+        { id: 'transport-next', label: 'Next track', hint: 'Playback', keywords: 'skip forward', icon: <SkipForward size={15} />, run: handleNext },
+        { id: 'transport-prev', label: 'Previous track', hint: 'Playback', keywords: 'skip back', icon: <SkipBack size={15} />, run: handlePrev },
+        { id: 'toggle-shuffle', label: isShuffle ? 'Turn shuffle off' : 'Turn shuffle on', hint: 'Playback', keywords: 'random', icon: <Shuffle size={15} />, run: handleToggleShuffle },
+        { id: 'toggle-repeat', label: `Repeat: ${repeatMode.toLowerCase()}`, hint: 'Playback', keywords: 'loop cycle', icon: <Repeat size={15} />, run: handleToggleRepeat },
+        ...(currentTrack
+          ? [{
+              id: 'like-current',
+              label: libraryStore.isLiked(currentTrack.id) ? 'Remove current track from Liked Songs' : 'Like current track',
+              hint: 'Library',
+              keywords: 'heart favourite favorite',
+              icon: <Heart size={15} />,
+              run: () => handleToggleLike(),
+            }]
+          : []),
+        { id: 'flavor-normal', label: 'Audio flavour: Normal', hint: audioMode === 'NORMAL' ? 'Current' : 'Switch', keywords: 'studio dry original', icon: <Sparkles size={15} />, run: () => handleAudioModeChange('NORMAL') },
+        { id: 'flavor-snr', label: 'Audio flavour: SnR', hint: audioMode === 'SNR' ? 'Current' : 'Switch', keywords: 'slowed reverb', icon: <Sparkles size={15} />, run: () => handleAudioModeChange('SNR') },
+        { id: 'flavor-nightcore', label: 'Audio flavour: Nightcore', hint: audioMode === 'NIGHTCORE' ? 'Current' : 'Switch', keywords: 'fast pitch', icon: <Sparkles size={15} />, run: () => handleAudioModeChange('NIGHTCORE') },
+        { id: 'spatial-origin', label: `Spatial audio: ${spatialEnabled ? 'On' : 'Off'}`, hint: hyperMode ? 'Disabled in Hyper Mode' : (spatialEnabled ? 'Bypass spatial stage' : 'Place the mix around you'), keywords: 'origin sounds spatial 3d direction immersive', icon: <Sparkles size={15} />, run: () => handleSpatialChange({ enabled: !spatialEnabled }) },
+        { id: 'hyper-mode', label: hyperMode ? 'Exit Hyper Mode (Gaming)' : 'Enter Hyper Mode (Gaming)', hint: hyperMode ? 'Restore visuals & Audio DSP' : 'Zero-lag FPS boost', keywords: 'hyper gaming fps boost valorant performance', icon: <Zap size={15} />, run: () => triggerHyperMode() },
+        { id: 'mini-player', label: isMiniMode ? 'Exit mini player' : 'Enter mini player', hint: 'Window', keywords: 'compact float always on top', icon: <Maximize2 size={15} />, run: isMiniMode ? exitMiniPlayer : enterMiniPlayer },
+      ]
+    : [];
 
   // Mini mode is a full-window replacement: no titlebar, rail, player bar or
   // overlays. The same React tree keeps audio and queue state untouched.
