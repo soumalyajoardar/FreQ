@@ -13,6 +13,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '3.3.7',
+    date: '2026-12-04',
+    title: 'Restored punchy sub-bass, kick impact & transient-friendly mastering limiter',
+    items: [
+      'Retuned the Bass booster curve with deeper 58 Hz sub-bass foundation (up to +20 dB) and stronger 95 Hz tactile kick punch (up to +14 dB) so bass hits with physical weight without muddying vocals.',
+      'Fixed overly aggressive broadband headroom attenuation that previously pulled 100 Hz kick punch below unity under default settings and QHD 4D — moderate and QHD presets now retain rich, full-bodied low end.',
+      'Retuned the mastering limiter with a 10 ms attack, softer knee, 12:1 ratio, and 120 ms release so kick-drum transients hit cleanly before peak protection engages.',
+      'Ensured the audio engine applies active flavor and bass curves immediately when initializing the Web Audio DSP graph.',
+    ],
+  },
+  {
     version: '3.3.6',
     date: '2026-12-03',
     title: 'Startup & runtime performance overhaul (cache-first Home, faster artwork & smoother UI)',

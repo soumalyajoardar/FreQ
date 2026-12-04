@@ -26,3 +26,4 @@
 | 261203-startup-runtime-perf | 2026-12-03 | complete | Startup & runtime performance optimizations (discovery SWR cache, artwork, DSP/store, Electron I/O, CSS compositing) |
 | 261203-release-v3.3.6 | 2026-12-03 | complete | Release FreQ Desktop v3.3.6 (build installers, copy to freq release, push tag & publish GitHub Release) |
 | 261204-restore-punchy-bass | 2026-12-04 | complete | Retune sub/kick punch shelves, headroom curve, and limiter attack in audioEngine.ts |
+| 261204-release-v3.3.7 | 2026-12-04 | complete | Release FreQ Desktop v3.3.7 (build installers, copy to freq release, push tag & publish GitHub Release) |
