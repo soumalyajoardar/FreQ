@@ -15,12 +15,14 @@ export const CHANGELOG: ChangelogEntry[] = [
   {
     version: '3.3.8',
     date: '2026-12-05',
-    title: 'Balanced bass restored — tighter low end, same clean mastering',
+    title: 'Balanced bass restored, faster song start, and a visual refresh',
     items: [
-      'Reverted the v3.3.7 bass retune: the 60 Hz sub-shelf is back to +18 dB and the 100 Hz kick punch to +8 dB at full boost, so the low end stays warm and tight instead of boomy.',
-      'Restored the previous headroom curve (bass 18, HD 5.0, width 3.5) and mastering limiter (-2.0 dB threshold, 4 dB knee, 20:1, 3 ms attack, 200 ms release, 0.95 ceiling) so peaks are caught cleanly without pumping.',
-      'At the default 40% bass booster this is +7.2 dB sub and +3.2 dB kick punch — the balance FreQ shipped before 3.3.7.',
-      'No other changes: flavours, HD 3D / QHD 4D presets, playback and desktop integration are unchanged from 3.3.7.',
+      'Balanced bass restored: the 60 Hz sub-shelf is back to +18 dB and the 100 Hz kick punch to +8 dB at full boost, with the previous headroom curve and mastering limiter (-2.0 dB threshold, 20:1, 3 ms attack, 200 ms release, 0.95 ceiling) — warm and tight instead of boomy. At the default 40% booster that is +7.2 dB sub and +3.2 dB kick punch.',
+      'Faster song start: the next queued track is resolved ~3 seconds into the current song (instead of the last 30), the first few search results are quietly pre-resolved, and yt-dlp skips the YouTube webpage/config fetch — so pressing play and skipping are near-instant.',
+      'Visual refresh: cleaner navigation with an accent pill for the active item, a slimmer player dock, and cards that scale on wide monitors.',
+      'Fonts bundled offline: Inter and Instrument Serif now ship with the app (no Google Fonts request), for a faster, offline-safe start.',
+      'Library safety: saves are now atomic (temp file + rename) with a rolling backup and automatic restore, so a crash mid-save can no longer corrupt your library; unreadable files are kept aside instead of overwritten.',
+      'Download progress now moves correctly (yt-dlp reports on stdout), window size/position and maximised state are remembered between launches, the default audio flavour on a fresh install is Normal, and GPU load is lower thanks to reduced backdrop blur.',
     ],
   },
   {

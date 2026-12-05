@@ -127,6 +127,31 @@ class PlaybackManager {
     }
   }
 
+  private warmQueue: MediaTrack[] = [];
+  private warmRunning = false;
+
+  /**
+   * Quietly pre-resolves the first few tracks of a list (search results, a
+   * playlist) one at a time, so pressing play is near-instant. Skipped in
+   * Hyper/low-power mode.
+   */
+  warmTracks(tracks: MediaTrack[] | undefined, max = 3): void {
+    if (this.hoverPrefetchBlocked || !tracks?.length) return;
+    this.warmQueue = tracks
+      .filter(t => t?.id && !t.mediaUri && !t.unavailable && !this.isSourceFresh(this.sourceCache.get(t.id)))
+      .slice(0, max);
+    if (this.warmRunning) return;
+    this.warmRunning = true;
+    const step = async () => {
+      while (this.warmQueue.length && !this.hoverPrefetchBlocked) {
+        const t = this.warmQueue.shift()!;
+        try { await this.resolveSource(t); } catch {}
+      }
+      this.warmRunning = false;
+    };
+    setTimeout(() => { void step(); }, 250);
+  }
+
   /** Call when the current track changes — each boundary prefetches once. */
   resetPrefetch(): void {
     this.prefetchKey = null;
@@ -144,7 +169,9 @@ class PlaybackManager {
     progressSeconds: number,
   ): boolean {
     if (!current || !next) return false;
-    if (!shouldPrefetchNext(durationSeconds, progressSeconds, true)) return false;
+    // Resolve the next track early (stream URLs stay valid for hours) so the
+    // transition and any skip-forward are instant, not just in the last 30s.
+    if (progressSeconds < 3 || !shouldPrefetchNext(durationSeconds, progressSeconds, true, durationSeconds)) return false;
     const key = `${current.id}->${next.id}`;
     if (this.prefetchKey === key) return false;
     this.prefetchKey = key;

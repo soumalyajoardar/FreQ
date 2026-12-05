@@ -1,0 +1,75 @@
+/* ==========================================================================
+   FreQ visual refresh (loaded after index.css; delete the import in main.tsx
+   to revert). Goals: calmer hierarchy, better laptop fit, wide-monitor polish.
+   ========================================================================== */
+:root {
+  --playerbar-height: 92px;
+  --sidebar-width: 236px;
+  --radius-card: 16px;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+}
+@media (max-height: 760px) { :root { --playerbar-height: 80px; } }
+
+html { color-scheme: dark; }
+body { font-feature-settings: 'cv11', 'ss01', 'tnum' 0; -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+
+/* Keyboard focus is visible everywhere, mouse focus stays quiet */
+:focus-visible { outline: 2px solid rgba(var(--accent-rgb), 0.9); outline-offset: 2px; border-radius: 8px; }
+button:focus:not(:focus-visible) { outline: none; }
+
+/* Richer, static ambient (no blur filters = cheap on integrated GPUs) */
+.fq-ambient {
+  background:
+    radial-gradient(900px 480px at 12% -10%, rgba(var(--accent-rgb), 0.16), transparent 65%),
+    radial-gradient(700px 420px at 95% 0%, rgba(var(--accent-rgb), 0.07), transparent 60%),
+    radial-gradient(1000px 600px at 55% 115%, rgba(var(--accent-rgb), 0.06), transparent 65%);
+}
+.fq-grain { display: none; }
+
+/* ---- Sidebar ---------------------------------------------------------- */
+.fq-sidebar { padding: 12px 10px; gap: 12px; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; }
+.fq-sidebar::-webkit-scrollbar { display: none; }
+.fq-nav { text-align: left; height: 40px; border-radius: 12px; gap: 12px; }
+.fq-nav .fq-label { text-align: left; }
+.fq-nav.is-active {
+  background: linear-gradient(90deg, rgba(var(--accent-rgb), 0.20), rgba(var(--accent-rgb), 0.05));
+  box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb), 0.18);
+}
+.fq-nav.is-active::before { left: -10px; width: 3px; border-radius: 0 3px 3px 0; box-shadow: 0 0 12px rgba(var(--accent-rgb), 0.7); }
+.fq-nav.is-active svg { color: var(--accent-cyan); }
+.fq-sidebar-section { flex: 0 0 auto; }
+.fq-sidebar-section:has(.fq-playlist-row) { flex: 1 1 0; min-height: 140px; overflow-y: auto; scrollbar-width: thin; }
+.fq-sidebar-section:has(.fq-playlist-row) > * { flex-shrink: 0; }
+.fq-playlist-row { flex-shrink: 0; }
+.fq-playlist-row { height: 48px; border-radius: 12px; }
+@media (max-height: 700px) { .fq-playlist-row { height: 42px; } .fq-nav { height: 36px; } }
+.fq-flavor-btn.is-active { background: linear-gradient(180deg, #fff, #e9e4f5); }
+
+/* ---- Top bar: align to the same centred column as the page ----------- */
+.fq-topbar { padding-inline: max(30px, calc((100% - 1680px) / 2 + 30px)); }
+
+/* ---- Cards ----------------------------------------------------------- */
+.fq-card-media { border-radius: var(--radius-card); }
+.fq-card:hover .fq-card-media { transform: translateY(-5px) scale(1.012); box-shadow: 0 24px 44px rgba(0,0,0,.55), 0 0 0 1px rgba(var(--accent-rgb), .35); }
+.fq-card-title { letter-spacing: -0.012em; }
+.fq-section-title, .fq-section-head h2 { letter-spacing: -0.03em; }
+/* Let cards grow on big monitors instead of leaving dead space */
+@media (min-width: 1900px) { .fq-card { width: 200px; } }
+@media (min-width: 2400px) { .fq-card { width: 224px; } .fq-view { max-width: 2000px; } .fq-topbar { padding-inline: max(30px, calc((100% - 2000px) / 2 + 30px)); } }
+
+/* ---- Hero ------------------------------------------------------------ */
+.fq-hero { border-radius: 26px; box-shadow: 0 30px 70px -30px rgba(var(--accent-rgb), .35), 0 0 0 1px rgba(255,255,255,.06); }
+.fq-hero-title { letter-spacing: -0.02em; }
+@media (max-height: 760px) { .fq-hero { max-height: 280px; } }
+
+/* ---- Player dock: slimmer on laptops --------------------------------- */
+.fq-dock { box-shadow: 0 -10px 40px rgba(0,0,0,.35), 0 0 0 1px rgba(255,255,255,.07); }
+@media (max-height: 760px) { .fq-dock-art { transform: scale(.9); transform-origin: left center; } }
+
+/* ---- Scrollbars & selection ------------------------------------------ */
+::selection { background: rgba(var(--accent-rgb), .35); color: #fff; }
+.fq-scroll { scrollbar-gutter: stable; }
+
+/* ---- Toast sits above the dock, never on top of content ---------------- */
+@media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
+@media (prefers-reduced-transparency: reduce) { * { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; } }

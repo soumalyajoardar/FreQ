@@ -197,6 +197,9 @@ const SearchViewComponent: React.FC<SearchViewProps> = ({
   );
 
   const topResult = results[0];
+  useEffect(() => {
+    if (results.length > 0) playbackManager.warmTracks(results, 3);
+  }, [results]);
   const hadQuery = query.trim().length > 0;
 
   const renderTrackItem = (track: MediaTrack, idx: number, trackList: MediaTrack[]) => (

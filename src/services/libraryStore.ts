@@ -99,7 +99,7 @@ export class LibraryStore {
   private searchHistory: string[] = [];
   private discordClientId: string = '';
   private playStats: PlayStatEntry[] = [];
-  private audioMode: AudioMode = 'SNR';
+  private audioMode: AudioMode = 'NORMAL';
   private snrRate: number = 0.8;
   private snrReverb: number = 0.55;
   private nightcoreRate: number = 1.2;
@@ -316,6 +316,7 @@ export class LibraryStore {
       }
     } catch (e) {
       console.error('Failed to persist library:', e);
+      this.persistDirty = true;
     }
   }
 

@@ -17,6 +17,7 @@ import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
 import { execFile, spawn } from 'child_process';
+import { pathToFileURL } from 'url';
 import { promisify } from 'util';
 import { discordRpcManager, DiscordActivityPayload } from './discordRpc';
 
@@ -658,11 +659,38 @@ function getLibraryFilePath(): string {
   return path.join(userDataDir, 'freq_library.json');
 }
 
+// Remember window size/position and maximised state between launches.
+function windowStatePath() { return path.join(app.getPath('userData'), 'window-state.json'); }
+function loadWindowState(): { width: number; height: number; x?: number; y?: number; maximized: boolean } {
+  try {
+    const st = JSON.parse(fs.readFileSync(windowStatePath(), 'utf-8'));
+    if (st && Number.isFinite(st.width) && Number.isFinite(st.height)) {
+      const visible = Number.isFinite(st.x) && Number.isFinite(st.y) &&
+        screen.getAllDisplays().some(d => {
+          const b = d.workArea;
+          return st.x! + 80 > b.x && st.x! < b.x + b.width - 80 && st.y! + 40 > b.y && st.y! < b.y + b.height - 40;
+        });
+      return { width: Math.max(700, st.width), height: Math.max(460, st.height), x: visible ? st.x : undefined, y: visible ? st.y : undefined, maximized: !!st.maximized };
+    }
+  } catch {}
+  return { width: 1536, height: 864, maximized: true };
+}
+function saveWindowState() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  try {
+    const b = mainWindow.getNormalBounds();
+    fs.writeFileSync(windowStatePath(), JSON.stringify({ ...b, maximized: mainWindow.isMaximized() }));
+  } catch {}
+}
+
 function createWindow() {
   log('createWindow called');
+  const winState = loadWindowState();
   mainWindow = new BrowserWindow({
-    width: 1536,
-    height: 864,
+    width: winState.width,
+    height: winState.height,
+    x: winState.x,
+    y: winState.y,
     minWidth: 700,
     minHeight: 460,
     frame: false, // Frameless for custom liquid-glass titlebar
@@ -681,7 +709,7 @@ function createWindow() {
 
   const revealMainWindow = () => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
-    if (!mainWindow.isMaximized()) mainWindow.maximize();
+    if (winState.maximized && !mainWindow.isMaximized()) mainWindow.maximize();
     applyPin();
     if (!mainWindow.isVisible()) mainWindow.show();
     mainWindow.focus();
@@ -695,6 +723,7 @@ function createWindow() {
   // Lock aspect ratio to 16:9
   // mainWindow.setAspectRatio(16 / 9); // Unlocked for responsive snapping
 
+  mainWindow.on('close', saveWindowState);
   mainWindow.webContents.on('did-fail-load', (e, code, desc, url) => {
     log('did-fail-load:', code, desc, url);
   });
@@ -895,7 +924,8 @@ function createWindow() {
   // from the app itself is treated as an external link.
   mainWindow.webContents.on('will-navigate', (event, url) => {
     const devUrl = process.env.VITE_DEV_SERVER_URL;
-    const internal = url.startsWith('file://') || (!!devUrl && url.startsWith(devUrl));
+    const appIndex = pathToFileURL(path.join(__dirname, '../dist/index.html')).href;
+    const internal = url.split('#')[0].split('?')[0] === appIndex || (!!devUrl && url.startsWith(devUrl));
     if (internal) return;
     event.preventDefault();
     openExternalSafe(url);
@@ -1243,7 +1273,8 @@ app.whenReady().then(() => {
       callback(!wantsVideo);
       return;
     }
-    callback(true);
+    // Everything except media (handled above) and a short safe list is denied.
+    callback(permission === 'speaker-selection' || permission === 'fullscreen');
   });
   ses.setPermissionCheckHandler((_wc, permission: any, _origin: any, details: any) => {
     if (permission === 'media') return details?.mediaType !== 'video';
@@ -1549,7 +1580,7 @@ async function resolveStreamUrl(videoId: string) {
   const ytdlp = resolveYtDlp();
   const fastAttempt = {
     url: `https://www.youtube.com/watch?v=${videoId}`,
-    extraArgs: ['--extractor-args', 'youtube:player_client=android', '--no-warnings'],
+    extraArgs: ['--extractor-args', 'youtube:player_client=android;player_skip=webpage,configs', '--no-warnings'],
   };
   const fallbackAttempts: { url: string; extraArgs: string[] }[] = [
     { url: `https://www.youtube.com/watch?v=${videoId}`, extraArgs: ['--no-warnings'] },
@@ -1870,14 +1901,17 @@ ipcMain.handle('download-track', async (event, videoId: string) => {
       ],
       { timeout: 10 * 60 * 1000 },
     );
-    child.stderr.on('data', (chunk: Buffer) => {
+    const onProgress = (chunk: Buffer) => {
       const m = /(\d+(?:\.\d+)?)%/.exec(chunk.toString());
       if (m) {
         try {
           event.sender.send('download-progress', { videoId, pct: parseFloat(m[1]) });
         } catch {}
       }
-    });
+    };
+    // yt-dlp prints [download] progress on stdout; keep stderr for completeness.
+    child.stdout?.on('data', onProgress);
+    child.stderr?.on('data', onProgress);
     child.on('error', reject);
     child.on('close', code => {
       if (code === 0) resolve();
@@ -2201,13 +2235,18 @@ ipcMain.handle('import-playlist-link', async (_event, url: string) => {
 // Local Library Storage IPC
 ipcMain.handle('get-library-data', async () => {
   const filePath = getLibraryFilePath();
-  try {
-    if (fs.existsSync(filePath)) {
-      const data = fs.readFileSync(filePath, 'utf-8');
-      return JSON.parse(data);
+  // Try the main file, then the last-known-good backup. A corrupt main file is
+  // kept aside (never overwritten silently) so the user's data can be recovered.
+  for (const candidate of [filePath, filePath + '.bak']) {
+    try {
+      if (!fs.existsSync(candidate)) continue;
+      const parsed = JSON.parse(fs.readFileSync(candidate, 'utf-8'));
+      if (candidate !== filePath) log('Library restored from backup');
+      return parsed;
+    } catch (e) {
+      console.error('Failed to read library file:', candidate, e);
+      try { fs.copyFileSync(candidate, `${candidate}.corrupt-${Date.now()}`); } catch {}
     }
-  } catch (e) {
-    console.error('Failed to read library file:', e);
   }
   return null;
 });
@@ -2215,13 +2254,19 @@ ipcMain.handle('get-library-data', async () => {
 ipcMain.handle('save-library-data', async (_event, payload: any) => {
   const filePath = getLibraryFilePath();
   try {
-    const json = JSON.stringify(payload, null, 2);
+    const json = JSON.stringify(payload);
     if (typeof json !== 'string') return { success: false, error: 'Library payload is not serialisable' };
     // Guard against a runaway/compromised renderer filling the disk.
     if (json.length > 64 * 1024 * 1024) {
       return { success: false, error: 'Library data exceeds the 64 MB limit' };
     }
-    fs.writeFileSync(filePath, json, 'utf-8');
+    // Atomic write: temp file then rename, so a crash mid-write cannot truncate the library.
+    const tmp = filePath + '.tmp';
+    fs.writeFileSync(tmp, json, 'utf-8');
+    if (fs.existsSync(filePath)) {
+      try { fs.copyFileSync(filePath, filePath + '.bak'); } catch {}
+    }
+    fs.renameSync(tmp, filePath);
     return { success: true };
   } catch (e: any) {
     console.error('Failed to save library file:', e);
