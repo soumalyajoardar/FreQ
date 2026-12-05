@@ -29,3 +29,4 @@
 | 261204-release-v3.3.7 | 2026-12-04 | complete | Release FreQ Desktop v3.3.7 (build installers, copy to freq release, push tag & publish GitHub Release) |
 | 261205-themes-artists-colors-xmas | 2026-12-05 | complete | Verify reviewed build + Dark/Light/Auto theme, 18 pop colors, Spotify-style artist pages, and Christmas snow/snowmen |
 | 261205-flush-shell-light-dock | 2026-12-05 | complete | Remove outer shell padding/island borders and bottom dark tint in light theme |
+| 261205-fix-light-tints | 2026-12-05 | complete | Fix light-theme dark tints on buttons, timelines, PartyView, Hyper mode, and Player screen blur |

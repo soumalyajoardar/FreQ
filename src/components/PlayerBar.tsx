@@ -372,7 +372,6 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(({
               letterSpacing: '0.1em',
               fontWeight: 700,
               borderColor: !hyperMode && isQhd ? 'rgba(248, 113, 113, 0.4)' : 'var(--line)',
-              backgroundColor: 'rgba(var(--ink-rgb), 0.035)',
               cursor: hyperMode ? 'not-allowed' : 'pointer',
               opacity: hyperMode ? 0.42 : 1,
               userSelect: 'none',

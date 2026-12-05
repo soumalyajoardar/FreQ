@@ -369,7 +369,7 @@ export const PartyView: React.FC<PartyViewProps> = ({
                   }}
                 >
                   <span className="fq-kicker" style={{ fontSize: '9px' }}>Party status</span>
-                  <div style={{ display: 'flex', gap: '2px', padding: '2px', borderRadius: '8px', background: 'rgba(0, 0, 0, 0.35)' }}>
+                  <div style={{ display: 'flex', gap: '2px', padding: '2px', borderRadius: '8px', background: 'rgba(var(--ink-rgb), 0.08)' }}>
                     {(['private', 'public'] as PartyPrivacy[]).map(option => {
                       const active = privacy === option;
                       return (
@@ -461,7 +461,7 @@ export const PartyView: React.FC<PartyViewProps> = ({
                 padding: '13px 16px',
                 borderRadius: '14px',
                 border: '1px solid var(--line)',
-                background: 'rgba(0, 0, 0, 0.28)',
+                background: 'rgba(var(--ink-rgb), 0.04)',
               }}
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: '13px', minWidth: 0 }}>
@@ -635,7 +635,7 @@ export const PartyView: React.FC<PartyViewProps> = ({
                 from your Discord presence when the room is public.
               </p>
 
-              <div className="fq-set-row" style={{ background: 'rgba(0,0,0,0.22)' }}>
+              <div className="fq-set-row" style={{ background: 'rgba(var(--ink-rgb), 0.03)' }}>
                 <Music size={14} color="var(--accent-cyan)" />
                 <span style={{ fontSize: '11.5px', color: 'var(--text-secondary)', textAlign: 'right', lineHeight: 1.5 }}>
                   {currentTrack ? `Starting with “${currentTrack.title}”` : 'Pick songs as you go'}

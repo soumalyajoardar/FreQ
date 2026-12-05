@@ -204,74 +204,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
   if (!modalVisible || !currentTrack) return null;
 
   const upcoming = queue.slice(queueIndex + 1);
-
-  const iconBtn: React.CSSProperties = hyperMode
-    ? {
-        width: '40px',
-        height: '40px',
-        borderRadius: '12px',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        background: 'rgba(255, 255, 255, 0.08)',
-        border: '1px solid rgba(255, 255, 255, 0.14)',
-        boxShadow: 'none',
-        color: 'var(--text-secondary)',
-      }
-    : {
-        width: '40px',
-        height: '40px',
-        borderRadius: '12px',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        background: 'linear-gradient(165deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.04) 48%, rgba(255, 255, 255, 0.08) 100%)',
-        border: '1px solid rgba(255, 255, 255, 0.18)',
-        boxShadow: 'inset 0 1px 0 rgba(255, 255, 255, 0.28), inset 0 -1px 0 rgba(0, 0, 0, 0.28), 0 6px 18px rgba(0, 0, 0, 0.24)',
-        color: 'var(--text-secondary)',
-        transition: 'background 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.15s ease',
-      };
-
-  const iconBtnActive: React.CSSProperties = hyperMode
-    ? {
-        ...iconBtn,
-        background: '#f2f2f4',
-        borderColor: '#f2f2f4',
-        boxShadow: 'none',
-        color: '#08080c',
-      }
-    : {
-        ...iconBtn,
-        background: 'linear-gradient(160deg, rgba(255, 255, 255, 0.98) 0%, rgba(236, 236, 242, 0.92) 100%)',
-        borderColor: 'rgba(255, 255, 255, 0.65)',
-        boxShadow: 'inset 0 1px 0 #ffffff, 0 8px 22px rgba(255, 255, 255, 0.18)',
-        color: '#08080c',
-      };
-
-  const hoverOn = (e: React.MouseEvent<HTMLButtonElement>, active = false) => {
-    if (active) return;
-    if (hyperMode) {
-      e.currentTarget.style.background = 'rgba(255, 255, 255, 0.13)';
-      e.currentTarget.style.color = '#fff';
-      e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.22)';
-      return;
-    }
-    e.currentTarget.style.background = 'linear-gradient(165deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.07) 48%, rgba(255, 255, 255, 0.12) 100%)';
-    e.currentTarget.style.color = '#fff';
-    e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.28)';
-  };
-  const hoverOff = (e: React.MouseEvent<HTMLButtonElement>, active = false) => {
-    if (active) return;
-    if (hyperMode) {
-      e.currentTarget.style.background = 'rgba(255, 255, 255, 0.08)';
-      e.currentTarget.style.color = 'var(--text-secondary)';
-      e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.14)';
-      return;
-    }
-    e.currentTarget.style.background = 'linear-gradient(165deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.04) 48%, rgba(255, 255, 255, 0.08) 100%)';
-    e.currentTarget.style.color = 'var(--text-secondary)';
-    e.currentTarget.style.borderColor = 'rgba(255, 255, 255, 0.16)';
-  };
+  const hasCanvas = !!(canvasOn && canvasUrl);
 
   const flavors: { id: AudioMode; label: string }[] = [
     { id: 'SNR', label: 'SnR' },
@@ -281,7 +214,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
 
   return (
     <div
-      className="fq-np-root"
+      className={`fq-np-root${hasCanvas ? ' is-canvas-mode' : ''}${showLyrics ? ' is-lyrics-mode' : ''}`}
       style={{
         position: 'fixed',
         top: 'var(--titlebar-height)',
@@ -291,7 +224,6 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
         zIndex: 9000,
         display: 'flex',
         flexDirection: 'column',
-        backgroundColor: '#07070a',
         overflow: 'hidden',
         animation: modalClosing
           ? 'freqSlideDownOut 0.2s ease'
@@ -299,7 +231,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
       }}
     >
       {showLyrics ? (
-        <Suspense fallback={<div style={{ width: '100%', height: '100%', backgroundColor: '#07070a' }} />}>
+        <Suspense fallback={<div className="fq-np-fallback" style={{ width: '100%', height: '100%' }} />}>
           <LyricalStageView
             track={currentTrack}
             lyrics={lyrics}
@@ -329,7 +261,6 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
             backgroundImage: `url(${currentTrack.artworkUrl})`,
             backgroundSize: 'cover',
             backgroundPosition: 'center',
-            filter: 'blur(58px) brightness(0.58) saturate(1.35)',
             transform: 'scale(1.12)',
             zIndex: 1,
             pointerEvents: 'none',
@@ -355,12 +286,10 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
 
       {/* Fine grain + vignette */}
       <div
+        className="np-vignette"
         style={{
           position: 'absolute',
           inset: 0,
-          background: canvasOn && canvasUrl
-            ? 'linear-gradient(180deg, rgba(6,6,10,0.52) 0%, rgba(6,6,10,0.22) 45%, rgba(6,6,10,0.72) 100%)'
-            : 'radial-gradient(120% 90% at 50% 0%, rgba(255,255,255,0.06), transparent 62%), radial-gradient(100% 100% at 50% 100%, rgba(0,0,0,0.42), transparent 62%)',
           zIndex: 3,
           pointerEvents: 'none',
         }}
@@ -368,12 +297,10 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
 
       {/* Readability scrim */}
       <div
+        className="np-scrim"
         style={{
           position: 'absolute',
           inset: 0,
-          backgroundColor: canvasOn && canvasUrl ? 'rgba(7, 7, 10, 0.14)' : 'rgba(7, 7, 10, 0.28)',
-          backdropFilter: canvasOn && canvasUrl ? 'none' : 'blur(6px)',
-          WebkitBackdropFilter: canvasOn && canvasUrl ? 'none' : 'blur(6px)',
           zIndex: 4,
           pointerEvents: 'none',
         }}
@@ -397,9 +324,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
           <button
             onClick={onClose}
             title="Collapse player"
-            style={iconBtn}
-            onMouseEnter={e => hoverOn(e)}
-            onMouseLeave={e => hoverOff(e)}
+            className="np-icon-btn"
           >
             <ChevronDown size={19} />
           </button>
@@ -415,16 +340,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
             <button
               onClick={onToggleLike}
               title={isLiked ? 'Liked' : 'Like'}
-              style={{
-                ...iconBtn,
-                color: isLiked ? 'var(--accent-cyan)' : 'var(--text-secondary)',
-                borderColor: isLiked ? 'rgba(var(--accent-rgb), 0.42)' : 'rgba(255, 255, 255, 0.16)',
-                background: isLiked
-                  ? 'linear-gradient(165deg, rgba(var(--accent-rgb), 0.24) 0%, rgba(var(--accent-rgb), 0.1) 100%)'
-                  : iconBtn.background,
-              }}
-              onMouseEnter={e => { if (!isLiked) hoverOn(e); }}
-              onMouseLeave={e => { if (!isLiked) hoverOff(e); }}
+              className={`np-icon-btn${isLiked ? ' is-liked' : ''}`}
             >
               <Heart
                 key={String(isLiked)}
@@ -436,27 +352,21 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
             <button
               onClick={() => setShowLyrics(v => !v)}
               title={showLyrics ? 'Hide lyrics' : 'Show lyrics'}
-              style={showLyrics ? iconBtnActive : iconBtn}
-              onMouseEnter={e => hoverOn(e, showLyrics)}
-              onMouseLeave={e => hoverOff(e, showLyrics)}
+              className={`np-icon-btn${showLyrics ? ' is-active' : ''}`}
             >
               <LyricsIcon size={17} />
             </button>
             <button
               onClick={() => onOpenAddToPlaylist(currentTrack)}
               title="Add to playlist"
-              style={iconBtn}
-              onMouseEnter={e => hoverOn(e)}
-              onMouseLeave={e => hoverOff(e)}
+              className="np-icon-btn"
             >
               <PlusCircle size={17} />
             </button>
             <button
               onClick={() => setShowQueue((v: boolean) => !v)}
               title={showQueue ? 'Hide up next' : 'Up next'}
-              style={showQueue ? iconBtnActive : iconBtn}
-              onMouseEnter={e => hoverOn(e, showQueue)}
-              onMouseLeave={e => hoverOff(e, showQueue)}
+              className={`np-icon-btn${showQueue ? ' is-active' : ''}`}
             >
               <PanelRight size={17} />
             </button>
@@ -464,9 +374,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
               <button
                 onClick={onShare}
                 title="Save share card"
-                style={iconBtn}
-                onMouseEnter={e => hoverOn(e)}
-                onMouseLeave={e => hoverOff(e)}
+                className="np-icon-btn"
               >
                 <Share2 size={17} />
               </button>
@@ -480,7 +388,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
             {/* Artwork (click thumbnail to toggle looping Video Canvas background) */}
             <div
               key={currentTrack.id + (showLyrics ? '-lyrics' : '')}
-              className={showLyrics ? 'np-lyrics' : undefined}
+              className={showLyrics ? 'np-lyrics' : 'np-art-frame'}
               onClick={showLyrics || hyperMode ? undefined : toggleCanvas}
               title={
                 showLyrics
@@ -504,26 +412,33 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
                 overflow: 'hidden',
                 position: 'relative',
                 cursor: hyperMode ? 'default' : 'pointer',
-                boxShadow: canvasOn && canvasUrl
-                  ? '0 26px 72px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(var(--accent-rgb), 0.35)'
-                  : '0 26px 64px rgba(0, 0, 0, 0.7)',
-                border: '1px solid rgba(255, 255, 255, 0.14)',
-                backgroundColor: '#101015',
                 animation: 'freqArtIn 0.35s cubic-bezier(0.16, 1, 0.3, 1)',
               }}
             >
               {currentTrack.artworkUrl ? (
                 <>
-                  <SafeArtwork src={currentTrack.artworkUrl} videoId={currentTrack.id} alt="" style={{
+                  <div
+                    className="np-art-glow"
+                    style={{
                       position: 'absolute',
                       inset: 0,
                       width: '100%',
                       height: '100%',
-                      objectFit: 'cover',
-                      filter: 'blur(28px) brightness(0.65) saturate(1.4)',
                       transform: 'scale(1.25)',
                       pointerEvents: 'none',
-                    }} />
+                    }}
+                  >
+                    <SafeArtwork
+                      src={currentTrack.artworkUrl}
+                      videoId={currentTrack.id}
+                      alt=""
+                      style={{
+                        width: '100%',
+                        height: '100%',
+                        objectFit: 'cover',
+                      }}
+                    />
+                  </div>
                   <SafeArtwork src={currentTrack.artworkUrl} videoId={currentTrack.id} alt={currentTrack.title} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />
                 </>
               ) : (
@@ -535,6 +450,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
               )}
               {!showLyrics && (
                 <span
+                  className={`np-canvas-badge${canvasOn ? ' is-on' : ''}`}
                   style={{
                     position: 'absolute',
                     right: '10px',
@@ -546,9 +462,6 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
                     height: '24px',
                     padding: '0 9px',
                     borderRadius: '999px',
-                    backgroundColor: 'rgba(8, 8, 12, 0.72)',
-                    border: canvasOn ? '1px solid rgba(var(--accent-rgb), 0.45)' : '1px solid rgba(255, 255, 255, 0.16)',
-                    color: canvasOn ? '#fff' : 'rgba(255, 255, 255, 0.78)',
                     fontSize: '10px',
                     fontWeight: 600,
                     letterSpacing: '0.02em',
@@ -561,14 +474,14 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
                       height: '6px',
                       borderRadius: '50%',
                       backgroundColor: hyperMode
-                        ? 'rgba(255, 255, 255, 0.35)'
+                        ? 'rgba(var(--ink-rgb), 0.35)'
                         : canvasLoading
                           ? '#facc15'
                           : canvasOn && canvasUrl
                             ? 'var(--accent-cyan)'
                             : canvasOn && canvasFailed
                               ? '#f87171'
-                              : 'rgba(255, 255, 255, 0.45)',
+                              : 'rgba(var(--ink-rgb), 0.45)',
                     }}
                   />
                   {hyperMode ? 'Canvas off (Hyper)' : canvasLoading ? 'Loading canvas…' : canvasOn && canvasFailed ? 'Canvas unavailable' : canvasOn ? 'Canvas' : 'Tap for Canvas'}
@@ -578,7 +491,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
 
             {/* Title + artist */}
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', overflow: 'hidden', width: '100%', gap: '5px', padding: '2px 0' }}>
-              <h2 style={{ fontFamily: 'var(--font-serif)', fontSize: 'clamp(26px, 3.4vh, 36px)', fontWeight: 400, lineHeight: 1.02, color: '#fff', letterSpacing: '-0.02em', textAlign: 'center', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' }}>
+              <h2 className="np-title" style={{ fontFamily: 'var(--font-serif)', fontSize: 'clamp(26px, 3.4vh, 36px)', fontWeight: 400, lineHeight: 1.02, letterSpacing: '-0.02em', textAlign: 'center', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' }}>
                 {currentTrack.title}
               </h2>
               <span
@@ -633,43 +546,10 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
                 <button
                   onClick={onPlayPause}
                   title={isPlaying ? 'Pause' : 'Play'}
-                  style={
-                    hyperMode
-                      ? {
-                          width: '64px',
-                          height: '64px',
-                          borderRadius: '50%',
-                          background: 'rgb(var(--accent-rgb))',
-                          border: '1px solid rgba(255, 255, 255, 0.22)',
-                          color: '#ffffff',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          boxShadow: 'none',
-                        }
-                      : {
-                          width: '64px',
-                          height: '64px',
-                          borderRadius: '50%',
-                          background:
-                            'radial-gradient(120% 100% at 20% 0%, rgba(255, 255, 255, 0.32) 0%, transparent 56%), linear-gradient(145deg, rgba(var(--accent-rgb), 0.36) 0%, rgba(var(--accent-rgb), 0.16) 55%, rgba(255, 255, 255, 0.08) 100%)',
-                          border: '1px solid rgba(var(--accent-rgb), 0.5)',
-                          backdropFilter: 'blur(16px) saturate(180%)',
-                          WebkitBackdropFilter: 'blur(16px) saturate(180%)',
-                          color: '#ffffff',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          boxShadow:
-                            'inset 0 1px 0 rgba(255, 255, 255, 0.52), inset 0 -1px 0 rgba(var(--accent-rgb), 0.24), inset 0 0 20px rgba(var(--accent-rgb), 0.18), 0 12px 30px rgba(var(--accent-rgb), 0.26)',
-                          transition: 'transform 0.15s',
-                        }
-                  }
-                  onMouseEnter={e => { if (!hyperMode) e.currentTarget.style.transform = 'scale(1.06)'; }}
-                  onMouseLeave={e => { if (!hyperMode) e.currentTarget.style.transform = 'scale(1)'; }}
+                  className="np-play-btn"
                 >
                   {isLoading ? (
-                    <div style={{ width: '27px', height: '27px', borderRadius: '50%', border: '3px solid rgba(255, 255, 255, 0.26)', borderTopColor: '#ffffff', animation: 'freqSpin 0.8s linear infinite' }} />
+                    <div style={{ width: '27px', height: '27px', borderRadius: '50%', border: '3px solid rgba(var(--ink-rgb), 0.24)', borderTopColor: 'currentColor', animation: 'freqSpin 0.8s linear infinite' }} />
                   ) : isPlaying ? (
                     <Pause size={27} fill="currentColor" />
                   ) : (
@@ -728,22 +608,18 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
                   </button>
                 {showSleep && (
                   <div
+                    className="np-sleep-menu"
                     style={{
                       position: 'absolute',
                       bottom: 'calc(100% + 12px)',
                       left: '50%',
                       transform: 'translateX(-50%)',
-                      backgroundColor: 'rgba(12, 12, 17, 0.97)',
-                      backdropFilter: 'blur(20px)',
-                      WebkitBackdropFilter: 'blur(20px)',
-                      border: '1px solid var(--line-strong)',
                       borderRadius: '13px',
                       padding: '6px',
                       display: 'flex',
                       flexDirection: 'column',
                       gap: '1px',
                       minWidth: '156px',
-                      boxShadow: '0 20px 48px rgba(0, 0, 0, 0.6)',
                       animation: 'freqRiseIn 0.2s ease',
                       zIndex: 30,
                     }}
@@ -762,17 +638,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
                         <button
                           key={opt.label}
                           onClick={() => { onSetSleep?.(opt.value); setShowSleep(false); }}
-                          style={{
-                            padding: '8px 11px',
-                            borderRadius: '8px',
-                            fontSize: '12.5px',
-                            fontWeight: active ? 650 : 500,
-                            color: active ? '#fff' : 'var(--text-secondary)',
-                            backgroundColor: active ? 'rgba(255, 255, 255, 0.08)' : 'transparent',
-                            textAlign: 'left',
-                          }}
-                          onMouseEnter={e => { if (!active) e.currentTarget.style.backgroundColor = 'rgba(255,255,255,0.05)'; }}
-                          onMouseLeave={e => { if (!active) e.currentTarget.style.backgroundColor = 'transparent'; }}
+                          className={`np-sleep-opt${active ? ' is-active' : ''}`}
                         >
                           {opt.label}
                         </button>
@@ -786,8 +652,9 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
 
             {/* Audio flavor segmented control */}
             <div
+              className="np-flavor-wrap"
               title={hyperMode ? 'Audio flavors bypassed in Hyper Mode' : undefined}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: '2px', padding: '3px', borderRadius: '999px', border: '1px solid var(--line)', background: 'rgba(255, 255, 255, 0.035)', opacity: hyperMode ? 0.42 : 1 }}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '2px', padding: '3px', borderRadius: '999px', opacity: hyperMode ? 0.42 : 1 }}
             >
               {flavors.map(f => {
                 const active = !hyperMode && audioMode === f.id;
@@ -796,20 +663,8 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
                     key={f.id}
                     disabled={hyperMode}
                     onClick={() => onAudioModeChange(f.id)}
-                    style={{
-                      padding: '5px 16px',
-                      borderRadius: '999px',
-                      fontSize: '11px',
-                      fontWeight: 650,
-                      letterSpacing: '-0.005em',
-                      backgroundColor: active ? '#f2f2f4' : 'transparent',
-                      color: active ? '#0a0a0f' : 'var(--text-muted)',
-                      border: '1px solid transparent',
-                      cursor: hyperMode ? 'not-allowed' : 'pointer',
-                      transition: 'all 0.15s ease',
-                    }}
-                    onMouseEnter={e => { if (!active && !hyperMode) e.currentTarget.style.color = 'var(--text-primary)'; }}
-                    onMouseLeave={e => { if (!active && !hyperMode) e.currentTarget.style.color = 'var(--text-muted)'; }}
+                    className={`np-flavor-btn${active ? ' is-active' : ''}`}
+                    style={{ cursor: hyperMode ? 'not-allowed' : 'pointer' }}
                   >
                     {f.label}
                   </button>
@@ -829,11 +684,6 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
               top: '84px',
               bottom: '5vh',
               zIndex: 20,
-              backgroundColor: 'rgba(11, 11, 16, 0.94)',
-              backdropFilter: 'blur(26px) saturate(150%)',
-              WebkitBackdropFilter: 'blur(26px) saturate(150%)',
-              border: '1px solid var(--line-strong)',
-              boxShadow: '0 30px 80px rgba(0, 0, 0, 0.65)',
               borderRadius: '20px',
               padding: '16px',
               display: 'flex',
@@ -874,8 +724,6 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
                       animation: 'freqRiseIn 0.3s ease both',
                       animationDelay: `${Math.min(i, 12) * 30}ms`,
                     }}
-                    onMouseEnter={e => { e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.055)'; }}
-                    onMouseLeave={e => { e.currentTarget.style.backgroundColor = 'transparent'; }}
                   >
                     <SquareArt
                       src={track.artworkUrl || freqIcon}
