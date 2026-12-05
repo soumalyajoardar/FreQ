@@ -52,7 +52,7 @@ export const WhatsNewModal: React.FC<{
               fontSize: 23,
               fontWeight: 400,
               letterSpacing: '-0.02em',
-              color: '#fff',
+              color: 'var(--text-strong)',
               lineHeight: 1.2,
             }}
           >

@@ -11,6 +11,7 @@ import {
   Radio,
   DownloadCloud,
   Sparkles,
+  Users,
   ChevronsLeft,
   ChevronsRight,
   Pencil,
@@ -99,6 +100,7 @@ const SidebarComponent: React.FC<SidebarProps> = ({
     { id: 'home', label: 'Home', icon: Home },
     { id: 'search', label: 'Search', icon: Search },
     { id: 'library', label: 'Your Library', icon: Library },
+    { id: 'artists', label: 'Artists', icon: Users },
     { id: 'stats', label: 'Insights', icon: BarChart3 },
   ];
 
@@ -143,7 +145,9 @@ const SidebarComponent: React.FC<SidebarProps> = ({
       <nav className="fq-nav-group">
         {navItems.map(item => {
           const Icon = item.icon;
-          const active = currentView === item.id;
+          const active =
+            currentView === item.id ||
+            (item.id === 'artists' && (currentView === 'artist' || currentView === 'artist-local'));
           return (
             <button
               key={item.id}
@@ -311,7 +315,7 @@ const SidebarComponent: React.FC<SidebarProps> = ({
                       width: '38px',
                       height: '38px',
                       borderRadius: '9px',
-                      background: 'rgba(255, 255, 255, 0.045)',
+                      background: 'rgba(var(--ink-rgb), 0.045)',
                       border: '1px solid var(--line)',
                       display: 'grid',
                       placeItems: 'center',
@@ -397,7 +401,7 @@ const SidebarComponent: React.FC<SidebarProps> = ({
             top: Math.max(12, Math.min(playlistMenu.y, window.innerHeight - 108)),
             left: Math.min(playlistMenu.x, window.innerWidth - 188),
             width: '180px',
-            backgroundColor: 'rgba(12, 12, 17, 0.97)',
+            backgroundColor: 'var(--menu-bg, rgba(12, 12, 17, 0.97))',
             backdropFilter: 'blur(24px) saturate(150%)',
             WebkitBackdropFilter: 'blur(24px) saturate(150%)',
             border: '1px solid var(--line-strong)',
@@ -433,7 +437,7 @@ const SidebarComponent: React.FC<SidebarProps> = ({
                 onDeletePlaylist(targetId);
               }}
               className="fq-nav"
-              style={{ height: '32px', fontSize: '12.5px', padding: '0 10px', color: '#f87171' }}
+              style={{ height: '32px', fontSize: '12.5px', padding: '0 10px', color: 'var(--danger-text)' }}
             >
               <Trash2 size={13} />
               <span>Delete playlist</span>

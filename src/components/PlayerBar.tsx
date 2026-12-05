@@ -75,6 +75,7 @@ interface PlayerBarProps {
   partyMembersCount?: number;
   isPartyGuest?: boolean;
   onOpenMiniPlayer?: () => void;
+  onOpenArtist?: (artistName: string) => void;
 }
 
 export function formatTime(seconds: number): string {
@@ -152,6 +153,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(({
   partyMembersCount = 0,
   isPartyGuest = false,
   onOpenMiniPlayer,
+  onOpenArtist,
 }) => {
   const hyperMode = useHyperMode();
   const [isQhd, setIsQhd] = useState<boolean>(() => {
@@ -229,12 +231,20 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(({
             </button>
             <span
               title={currentTrack?.artist}
+              className={onOpenArtist && currentTrack?.artist ? 'fq-artist-link' : undefined}
+              onClick={
+                onOpenArtist && currentTrack?.artist
+                  ? () => onOpenArtist(currentTrack.artist)
+                  : undefined
+              }
               style={{
                 fontSize: '11.5px',
                 color: 'var(--text-muted)',
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
                 whiteSpace: 'nowrap',
+                display: 'inline-block',
+                maxWidth: '100%',
               }}
             >
               {currentTrack?.artist || 'Pick a track to begin'}
@@ -296,8 +306,8 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(({
                     width: '17px',
                     height: '17px',
                     borderRadius: '50%',
-                    border: '2px solid rgba(255, 255, 255, 0.26)',
-                    borderTopColor: '#ffffff',
+                    border: '2px solid rgba(var(--ink-rgb), 0.26)',
+                    borderTopColor: 'var(--accent-ink, #ffffff)',
                     animation: 'freqSpin 0.8s linear infinite',
                   }}
                 />
@@ -362,7 +372,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(({
               letterSpacing: '0.1em',
               fontWeight: 700,
               borderColor: !hyperMode && isQhd ? 'rgba(248, 113, 113, 0.4)' : 'var(--line)',
-              backgroundColor: 'rgba(255, 255, 255, 0.035)',
+              backgroundColor: 'rgba(var(--ink-rgb), 0.035)',
               cursor: hyperMode ? 'not-allowed' : 'pointer',
               opacity: hyperMode ? 0.42 : 1,
               userSelect: 'none',
@@ -373,7 +383,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(({
                   : isPlaying
                     ? 'textBlinkGreen 1s steps(1, end) infinite'
                     : 'none',
-              color: hyperMode ? 'var(--text-muted)' : isQhd ? '#f87171' : isPlaying ? 'var(--accent-cyan)' : 'var(--text-muted)',
+              color: hyperMode ? 'var(--text-muted)' : isQhd ? 'var(--danger-text)' : isPlaying ? 'var(--accent-cyan)' : 'var(--text-muted)',
               textShadow: hyperMode
                 ? 'none'
                 : isQhd
@@ -390,7 +400,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(({
             onClick={() => (onToggleLyrics ? onToggleLyrics() : onOpenNowPlaying())}
             title="Synced lyrics"
             className="fq-ctrl"
-            style={{ color: isLyricsActive ? '#fff' : 'var(--text-muted)' }}
+            style={{ color: isLyricsActive ? 'var(--accent-cyan)' : 'var(--text-muted)' }}
           >
             <LyricsIcon size={16} />
           </button>

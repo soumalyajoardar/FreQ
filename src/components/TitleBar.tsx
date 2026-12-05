@@ -26,8 +26,8 @@ export const TitleBar: React.FC = React.memo(() => {
         justifyContent: 'space-between',
         padding: '0 8px 0 18px',
         flexShrink: 0,
-        backgroundColor: 'rgba(5, 5, 8, 0.72)',
-        borderBottom: '1px solid rgba(255, 255, 255, 0.045)',
+        backgroundColor: 'var(--titlebar-bg, rgba(5, 5, 8, 0.72))',
+        borderBottom: '1px solid rgba(var(--ink-rgb), 0.045)',
         ...({ WebkitAppRegion: 'drag' } as any),
         zIndex: 9999,
         position: 'relative',
@@ -36,7 +36,7 @@ export const TitleBar: React.FC = React.memo(() => {
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
-          <span style={{ fontSize: '12.5px', fontWeight: 820, letterSpacing: '-0.05em', color: '#f3f3f5' }}>
+          <span style={{ fontSize: '12.5px', fontWeight: 820, letterSpacing: '-0.05em', color: 'var(--text-primary)' }}>
             FreQ
           </span>
           <span style={{ fontSize: '15px', lineHeight: '10px', color: 'var(--accent-cyan)', transform: 'translateY(-1px)' }}>
@@ -44,7 +44,7 @@ export const TitleBar: React.FC = React.memo(() => {
           </span>
         </span>
 
-        <span style={{ width: '1px', height: '11px', backgroundColor: 'rgba(255, 255, 255, 0.1)' }} />
+        <span style={{ width: '1px', height: '11px', backgroundColor: 'rgba(var(--ink-rgb), 0.1)' }} />
 
         <span
           style={{
@@ -88,8 +88,8 @@ export const TitleBar: React.FC = React.memo(() => {
               transition: 'background-color 0.14s ease, color 0.14s ease',
             }}
             onMouseEnter={e => {
-              e.currentTarget.style.backgroundColor = danger ? '#e11d48' : 'rgba(255, 255, 255, 0.07)';
-              e.currentTarget.style.color = '#fff';
+              e.currentTarget.style.backgroundColor = danger ? '#e11d48' : 'rgba(var(--ink-rgb), 0.07)';
+              e.currentTarget.style.color = danger ? '#ffffff' : 'var(--text-strong)';
             }}
             onMouseLeave={e => {
               e.currentTarget.style.backgroundColor = 'transparent';

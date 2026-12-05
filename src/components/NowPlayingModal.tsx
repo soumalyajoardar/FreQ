@@ -67,6 +67,7 @@ interface NowPlayingModalProps {
   sleepRemainingSec?: number;
   onSetSleep?: (minutes: number | null | 'end') => void;
   onShare?: () => void;
+  onOpenArtist?: (artistName: string) => void;
 }
 
 const ModalTimeline: React.FC<{ duration: number; onSeek: (seconds: number) => void }> = ({ duration, onSeek }) => {
@@ -120,6 +121,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
   sleepRemainingSec = 0,
   onSetSleep,
   onShare,
+  onOpenArtist,
 }) => {
   const hyperMode = useHyperMode();
   const [showLyrics, setShowLyrics] = useState(false);
@@ -579,7 +581,18 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
               <h2 style={{ fontFamily: 'var(--font-serif)', fontSize: 'clamp(26px, 3.4vh, 36px)', fontWeight: 400, lineHeight: 1.02, color: '#fff', letterSpacing: '-0.02em', textAlign: 'center', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' }}>
                 {currentTrack.title}
               </h2>
-              <span style={{ fontSize: '12.5px', color: 'var(--text-muted)', fontWeight: 500, letterSpacing: '0.005em' }}>
+              <span
+                className={onOpenArtist && currentTrack.artist ? 'fq-artist-link' : undefined}
+                onClick={
+                  onOpenArtist && currentTrack.artist
+                    ? () => {
+                        onClose();
+                        onOpenArtist(currentTrack.artist);
+                      }
+                    : undefined
+                }
+                style={{ fontSize: '12.5px', color: 'var(--text-muted)', fontWeight: 500, letterSpacing: '0.005em' }}
+              >
                 {currentTrack.artist}
               </span>
             </div>

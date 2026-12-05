@@ -68,7 +68,7 @@ const HomeLyricsRailInner: React.FC<{
         width: '320px',
         margin: 0,
         borderRadius: '20px',
-        backgroundColor: 'rgba(11, 11, 16, 0.94)',
+        backgroundColor: 'var(--menu-bg, rgba(11, 11, 16, 0.94))',
         backdropFilter: 'blur(26px) saturate(150%)',
         WebkitBackdropFilter: 'blur(26px) saturate(150%)',
         border: '1px solid var(--line-strong)',
@@ -103,7 +103,7 @@ const HomeLyricsRailInner: React.FC<{
 
       {track && (
         <div style={{ padding: '0 6px', display: 'flex', flexDirection: 'column', gap: '3px', minWidth: 0 }}>
-          <span style={{ fontFamily: 'var(--font-serif)', fontSize: '22px', lineHeight: 1.05, letterSpacing: '-0.02em', color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          <span style={{ fontFamily: 'var(--font-serif)', fontSize: '22px', lineHeight: 1.05, letterSpacing: '-0.02em', color: 'var(--text-strong)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {track.title}
           </span>
           <span style={{ fontSize: '11.5px', color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -134,8 +134,8 @@ const HomeLyricsRailInner: React.FC<{
                 style={{
                   fontFamily: active ? 'var(--font-serif)' : 'inherit',
                   fontSize: active ? '19px' : '13px',
-                  fontWeight: active ? 400 : 500,
-                  color: active ? '#fff' : 'var(--text-secondary)',
+                  fontWeight: active ? 600 : 500,
+                  color: active ? 'var(--text-strong)' : 'var(--text-secondary)',
                   opacity: active ? 1 : 0.62,
                   lineHeight: 1.35,
                   letterSpacing: active ? '-0.01em' : '0',

@@ -29,11 +29,11 @@ function panelStyle(maxWidth = 440): React.CSSProperties {
     width: `min(${maxWidth}px, calc(100vw - 48px))`,
     borderRadius: '20px',
     padding: '24px',
-    backgroundColor: 'rgba(14, 14, 19, 0.96)',
+    backgroundColor: 'var(--menu-bg, rgba(14, 14, 19, 0.96))',
     backdropFilter: 'blur(24px)',
     WebkitBackdropFilter: 'blur(24px)',
-    border: '1px solid rgba(255,255,255,0.11)',
-    boxShadow: '0 30px 80px rgba(0,0,0,0.65), inset 0 1px 0 rgba(255,255,255,0.05)',
+    border: '1px solid rgba(var(--ink-rgb), 0.11)',
+    boxShadow: '0 30px 80px rgba(0,0,0,0.65), inset 0 1px 0 rgba(var(--ink-rgb), 0.05)',
     display: 'flex',
     flexDirection: 'column',
     gap: '16px',
@@ -117,7 +117,7 @@ export const CreatePlaylistDialog: React.FC<{
   return (
     <GlassModal onClose={linkBusy ? () => {} : onClose} closing={closing}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-        <h3 style={{ fontFamily: 'var(--font-serif)', fontSize: '24px', fontWeight: 400, color: '#fff', letterSpacing: '-0.02em' }}>
+        <h3 style={{ fontFamily: 'var(--font-serif)', fontSize: '24px', fontWeight: 400, color: 'var(--text-strong)', letterSpacing: '-0.02em' }}>
           {mode === 'rename' ? 'Rename playlist' : 'New playlist'}
         </h3>
         <button onClick={linkBusy ? undefined : onClose} disabled={linkBusy} className="fq-icon-btn" style={{ width: '28px', height: '28px', borderRadius: '8px', opacity: linkBusy ? 0.4 : 1 }}>
@@ -133,7 +133,7 @@ export const CreatePlaylistDialog: React.FC<{
             gap: 6,
             padding: 4,
             borderRadius: 12,
-            background: 'rgba(255,255,255,0.04)',
+            background: 'rgba(var(--ink-rgb), 0.04)',
             border: '1px solid var(--line)',
           }}
         >
@@ -147,8 +147,8 @@ export const CreatePlaylistDialog: React.FC<{
               justifyContent: 'center',
               fontSize: 12,
               borderRadius: 9,
-              background: tab === 'blank' ? 'rgba(255,255,255,0.12)' : 'transparent',
-              borderColor: tab === 'blank' ? 'rgba(255,255,255,0.22)' : 'transparent',
+              background: tab === 'blank' ? 'rgba(var(--ink-rgb), 0.12)' : 'transparent',
+              borderColor: tab === 'blank' ? 'rgba(var(--ink-rgb), 0.22)' : 'transparent',
               boxShadow: 'none',
             }}
           >
@@ -195,9 +195,9 @@ export const CreatePlaylistDialog: React.FC<{
               style={{
                 padding: '12px 14px',
                 borderRadius: 12,
-                background: 'rgba(255,255,255,0.05)',
+                background: 'rgba(var(--ink-rgb), 0.05)',
                 border: '1px solid var(--line-strong)',
-                color: '#fff',
+                color: 'var(--text-strong)',
                 fontSize: 12.5,
                 outline: 'none',
               }}
@@ -211,15 +211,15 @@ export const CreatePlaylistDialog: React.FC<{
               style={{
                 padding: '12px 14px',
                 borderRadius: 12,
-                background: 'rgba(255,255,255,0.04)',
+                background: 'rgba(var(--ink-rgb), 0.04)',
                 border: '1px solid var(--line)',
-                color: '#fff',
+                color: 'var(--text-strong)',
                 fontSize: 12.5,
                 outline: 'none',
               }}
             />
             {linkError && (
-              <span style={{ fontSize: 12, color: '#f87171', lineHeight: 1.4 }}>{linkError}</span>
+              <span style={{ fontSize: 12, color: 'var(--danger-text)', lineHeight: 1.4 }}>{linkError}</span>
             )}
           </>
         ) : (
@@ -233,9 +233,9 @@ export const CreatePlaylistDialog: React.FC<{
               style={{
                 padding: '12px 14px',
                 borderRadius: 12,
-                background: 'rgba(255,255,255,0.05)',
+                background: 'rgba(var(--ink-rgb), 0.05)',
                 border: '1px solid var(--line-strong)',
-                color: '#fff',
+                color: 'var(--text-strong)',
                 fontSize: 13.5,
                 outline: 'none',
               }}
@@ -248,9 +248,9 @@ export const CreatePlaylistDialog: React.FC<{
               style={{
                 padding: '12px 14px',
                 borderRadius: 12,
-                background: 'rgba(255,255,255,0.04)',
+                background: 'rgba(var(--ink-rgb), 0.04)',
                 border: '1px solid var(--line)',
-                color: '#fff',
+                color: 'var(--text-strong)',
                 fontSize: 12.5,
                 outline: 'none',
               }}
@@ -295,14 +295,14 @@ export const ConfirmDialog: React.FC<{
       <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
         <div style={{
           width: 40, height: 40, borderRadius: 12, flexShrink: 0,
-          background: danger ? 'rgba(239,68,68,0.14)' : 'rgba(255,255,255,0.12)',
-          border: danger ? '1px solid rgba(239,68,68,0.3)' : '1px solid rgba(255,255,255,0.3)',
+          background: danger ? 'rgba(239,68,68,0.14)' : 'rgba(var(--ink-rgb), 0.12)',
+          border: danger ? '1px solid rgba(239,68,68,0.3)' : '1px solid rgba(var(--ink-rgb), 0.3)',
           display: 'flex', alignItems: 'center', justifyContent: 'center',
         }}>
           <AlertTriangle size={18} color={danger ? '#ef4444' : 'var(--accent-cyan)'} />
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <h3 style={{ fontSize: 16, fontWeight: 650, letterSpacing: '-0.01em', color: '#fff' }}>{title}</h3>
+          <h3 style={{ fontSize: 16, fontWeight: 650, letterSpacing: '-0.01em', color: 'var(--text-strong)' }}>{title}</h3>
           <p style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.55 }}>{message}</p>
         </div>
       </div>
@@ -345,7 +345,7 @@ export const ToastStack: React.FC<{ toasts: ToastItem[] }> = ({ toasts }) => {
           style={{
             display: 'flex', alignItems: 'center', gap: 8,
             padding: '10px 18px', borderRadius: 999,
-            background: isUpdate ? 'rgba(7, 26, 42, 0.95)' : 'rgba(13, 13, 18, 0.95)',
+            background: isUpdate ? 'var(--menu-bg, rgba(7, 26, 42, 0.95))' : 'var(--menu-bg, rgba(13, 13, 18, 0.95))',
             border: t.kind === 'danger'
               ? '1px solid rgba(248,113,113,0.4)'
               : isUpdate
@@ -355,7 +355,7 @@ export const ToastStack: React.FC<{ toasts: ToastItem[] }> = ({ toasts }) => {
               ? '0 12px 32px rgba(0,0,0,0.5), 0 0 18px rgba(56,189,248,0.22)'
               : '0 12px 32px rgba(0,0,0,0.5)',
             backdropFilter: 'blur(16px)',
-            fontSize: 13, fontWeight: 600, color: '#fff',
+            fontSize: 13, fontWeight: 600, color: 'var(--text-strong)',
             animation: 'freqPopIn 0.22s cubic-bezier(0.16,1,0.3,1)',
             maxWidth: 'min(520px, 90vw)',
             overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',

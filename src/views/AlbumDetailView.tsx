@@ -14,6 +14,7 @@ interface AlbumDetailViewProps {
   onToggleLike: (track: MediaTrack) => void;
   isLiked: (trackId: string) => boolean;
   onTrackContextMenu?: (e: React.MouseEvent, track: MediaTrack) => void;
+  onOpenArtist?: (artistName: string) => void;
 }
 
 const albumCache = new Map<string, AlbumDetails>();
@@ -26,6 +27,7 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
   onToggleLike,
   isLiked,
   onTrackContextMenu,
+  onOpenArtist,
 }) => {
   const initial = albumCache.get(albumId) || null;
   const [album, setAlbum] = useState<AlbumDetails | null>(initial);
@@ -100,7 +102,16 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
           <span className="fq-kicker" style={{ color: 'var(--accent-cyan)' }}>Album</span>
           <h1 className="fq-detail-title">{album.title}</h1>
           <div className="fq-detail-meta">
-            {album.artist}
+            {onOpenArtist && album.artist ? (
+              <span
+                className="fq-artist-link"
+                onClick={() => onOpenArtist(album.artist)}
+              >
+                {album.artist}
+              </span>
+            ) : (
+              album.artist
+            )}
             {album.year ? ` · ${album.year}` : ''}
             {` · ${tracks.length} ${tracks.length === 1 ? 'track' : 'tracks'}`}
           </div>
@@ -150,7 +161,21 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
               />
               <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
                 <span className="fq-ttitle">{track.title}</span>
-                <span className="fq-tsub">{track.artist}</span>
+                <span className="fq-tsub">
+                  {onOpenArtist && track.artist ? (
+                    <span
+                      className="fq-artist-link"
+                      onClick={e => {
+                        e.stopPropagation();
+                        onOpenArtist(track.artist);
+                      }}
+                    >
+                      {track.artist}
+                    </span>
+                  ) : (
+                    track.artist
+                  )}
+                </span>
               </div>
             </div>
 

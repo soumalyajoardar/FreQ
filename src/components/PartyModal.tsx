@@ -144,13 +144,13 @@ export const PartyModal: React.FC<PartyModalProps> = ({
   const myId = partyService.getMyMemberId();
 
   const fieldStyle: React.CSSProperties = {
-    backgroundColor: 'rgba(255, 255, 255, 0.045)',
+    backgroundColor: 'rgba(var(--ink-rgb), 0.045)',
     border: '1px solid var(--line-strong)',
     borderRadius: '11px',
     padding: '0 13px',
     height: '42px',
     fontSize: '13px',
-    color: '#fff',
+    color: 'var(--text-strong)',
     outline: 'none',
     fontWeight: 500,
     width: '100%',
@@ -180,10 +180,10 @@ export const PartyModal: React.FC<PartyModalProps> = ({
           width: '100%',
           maxWidth: '540px',
           maxHeight: 'calc(100vh - 60px)',
-          backgroundColor: 'rgba(14, 14, 19, 0.97)',
+          backgroundColor: 'var(--menu-bg, rgba(14, 14, 19, 0.97))',
           borderRadius: '22px',
-          border: '1px solid rgba(255, 255, 255, 0.11)',
-          boxShadow: '0 34px 90px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.05)',
+          border: '1px solid rgba(var(--ink-rgb), 0.11)',
+          boxShadow: '0 34px 90px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(var(--ink-rgb), 0.05)',
           display: 'flex',
           flexDirection: 'column',
           overflow: 'hidden',
@@ -221,7 +221,7 @@ export const PartyModal: React.FC<PartyModalProps> = ({
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }}>
               <span className="fq-kicker" style={{ fontSize: '9px', color: 'var(--text-muted)' }}>Listen together</span>
-              <h2 style={{ fontFamily: 'var(--font-serif)', fontSize: '24px', fontWeight: 400, color: '#fff', margin: 0, letterSpacing: '-0.02em', lineHeight: 1 }}>
+              <h2 style={{ fontFamily: 'var(--font-serif)', fontSize: '24px', fontWeight: 400, color: 'var(--text-strong)', margin: 0, letterSpacing: '-0.02em', lineHeight: 1 }}>
                 Party room
               </h2>
             </div>
@@ -257,12 +257,12 @@ export const PartyModal: React.FC<PartyModalProps> = ({
                 style={{
                   padding: '6px 11px',
                   borderRadius: '999px',
-                  backgroundColor: 'rgba(12, 12, 17, 0.95)',
+                  backgroundColor: 'var(--menu-bg, rgba(12, 12, 17, 0.95))',
                   border: '1px solid var(--line-strong)',
                   boxShadow: '0 10px 24px rgba(0,0,0,0.55)',
                   fontSize: '12px',
                   fontWeight: 560,
-                  color: '#fff',
+                  color: 'var(--text-strong)',
                   display: 'flex',
                   alignItems: 'center',
                   gap: '6px',
@@ -285,7 +285,7 @@ export const PartyModal: React.FC<PartyModalProps> = ({
                 borderRadius: '11px',
                 backgroundColor: 'rgba(248, 113, 113, 0.08)',
                 border: '1px solid rgba(248, 113, 113, 0.28)',
-                color: '#f87171',
+                color: 'var(--danger-text)',
                 fontSize: '12.5px',
                 lineHeight: 1.5,
               }}
@@ -323,7 +323,7 @@ export const PartyModal: React.FC<PartyModalProps> = ({
               <div
                 style={{
                   display: 'flex',
-                  backgroundColor: 'rgba(255, 255, 255, 0.035)',
+                  backgroundColor: 'rgba(var(--ink-rgb), 0.035)',
                   padding: '3px',
                   borderRadius: '12px',
                   border: '1px solid var(--line)',
@@ -361,7 +361,7 @@ export const PartyModal: React.FC<PartyModalProps> = ({
               {activeTab === 'create' ? (
                 <div
                   style={{
-                    backgroundColor: 'rgba(255, 255, 255, 0.022)',
+                    backgroundColor: 'rgba(var(--ink-rgb), 0.022)',
                     borderRadius: '16px',
                     border: '1px solid var(--line)',
                     padding: '22px',
@@ -388,7 +388,7 @@ export const PartyModal: React.FC<PartyModalProps> = ({
                     <Sparkles size={20} />
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                    <h3 style={{ fontSize: '14.5px', fontWeight: 650, color: '#fff', margin: 0, letterSpacing: '-0.01em' }}>
+                    <h3 style={{ fontSize: '14.5px', fontWeight: 650, color: 'var(--text-strong)', margin: 0, letterSpacing: '-0.01em' }}>
                       Host a listening room
                     </h3>
                     <p style={{ fontSize: '12.5px', color: 'var(--text-secondary)', margin: 0, lineHeight: 1.6, maxWidth: '340px' }}>
@@ -409,7 +409,7 @@ export const PartyModal: React.FC<PartyModalProps> = ({
                 <form
                   onSubmit={handleJoin}
                   style={{
-                    backgroundColor: 'rgba(255, 255, 255, 0.022)',
+                    backgroundColor: 'rgba(var(--ink-rgb), 0.022)',
                     borderRadius: '16px',
                     border: '1px solid var(--line)',
                     padding: '22px',
@@ -420,7 +420,7 @@ export const PartyModal: React.FC<PartyModalProps> = ({
                   }}
                 >
                   <div style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', gap: '5px' }}>
-                    <h3 style={{ fontSize: '14.5px', fontWeight: 650, color: '#fff', margin: 0, letterSpacing: '-0.01em' }}>
+                    <h3 style={{ fontSize: '14.5px', fontWeight: 650, color: 'var(--text-strong)', margin: 0, letterSpacing: '-0.01em' }}>
                       Enter a 4-digit code
                     </h3>
                     <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
@@ -444,10 +444,10 @@ export const PartyModal: React.FC<PartyModalProps> = ({
                       fontFamily: 'var(--font-serif)',
                       letterSpacing: '14px',
                       padding: '10px 16px',
-                      backgroundColor: 'rgba(255, 255, 255, 0.045)',
+                      backgroundColor: 'rgba(var(--ink-rgb), 0.045)',
                       border: '1px solid var(--line-strong)',
                       borderRadius: '14px',
-                      color: '#fff',
+                      color: 'var(--text-strong)',
                       outline: 'none',
                       fontVariantNumeric: 'tabular-nums',
                     }}
@@ -484,7 +484,7 @@ export const PartyModal: React.FC<PartyModalProps> = ({
               <div
                 style={{
                   background:
-                    'radial-gradient(120% 140% at 0% 0%, rgba(var(--accent-rgb), 0.13), transparent 62%), rgba(255,255,255,0.022)',
+                    'radial-gradient(120% 140% at 0% 0%, rgba(var(--accent-rgb), 0.13), transparent 62%), rgba(var(--ink-rgb), 0.022)',
                   borderRadius: '16px',
                   border: '1px solid rgba(var(--accent-rgb), 0.24)',
                   padding: '16px 18px',
@@ -516,7 +516,7 @@ export const PartyModal: React.FC<PartyModalProps> = ({
                       style={{
                         fontSize: '30px',
                         fontWeight: 400,
-                        color: '#fff',
+                        color: 'var(--text-strong)',
                         letterSpacing: '4px',
                         fontFamily: 'var(--font-serif)',
                         lineHeight: 1,
@@ -551,7 +551,7 @@ export const PartyModal: React.FC<PartyModalProps> = ({
                   gap: '12px',
                   padding: '11px 14px',
                   borderRadius: '13px',
-                  backgroundColor: 'rgba(255, 255, 255, 0.022)',
+                  backgroundColor: 'rgba(var(--ink-rgb), 0.022)',
                   border: '1px solid var(--line)',
                 }}
               >
@@ -597,7 +597,7 @@ export const PartyModal: React.FC<PartyModalProps> = ({
                           backgroundColor: active
                             ? option === 'public'
                               ? 'var(--accent-cyan)'
-                              : 'rgba(255, 255, 255, 0.14)'
+                              : 'rgba(var(--ink-rgb), 0.14)'
                             : 'transparent',
                           color: active
                             ? option === 'public'
@@ -686,7 +686,7 @@ export const PartyModal: React.FC<PartyModalProps> = ({
                                   borderRadius: '5px',
                                   backgroundColor: 'rgba(233, 184, 114, 0.12)',
                                   border: '1px solid rgba(233, 184, 114, 0.28)',
-                                  color: '#e9b872',
+                                  color: 'var(--warm-text)',
                                   fontWeight: 700,
                                   letterSpacing: '0.04em',
                                 }}
@@ -703,7 +703,7 @@ export const PartyModal: React.FC<PartyModalProps> = ({
                             title="Remove from party"
                             className="fq-icon-btn"
                             style={{ width: '26px', height: '26px', borderRadius: '7px', flexShrink: 0 }}
-                            onMouseEnter={e => { e.currentTarget.style.color = '#f87171'; }}
+                            onMouseEnter={e => { e.currentTarget.style.color = 'var(--danger-text)'; }}
                             onMouseLeave={e => { e.currentTarget.style.color = ''; }}
                           >
                             <UserMinus size={14} />
@@ -732,7 +732,7 @@ export const PartyModal: React.FC<PartyModalProps> = ({
                     width: '42px',
                     height: '42px',
                     borderRadius: '9px',
-                    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+                    backgroundColor: 'rgba(var(--ink-rgb), 0.06)',
                     overflow: 'hidden',
                     flexShrink: 0,
                     display: 'flex',
@@ -778,7 +778,7 @@ export const PartyModal: React.FC<PartyModalProps> = ({
                         width: '34px',
                         height: '34px',
                         fontSize: '15px',
-                        backgroundColor: 'rgba(255, 255, 255, 0.04)',
+                        backgroundColor: 'rgba(var(--ink-rgb), 0.04)',
                         border: '1px solid var(--line)',
                         borderRadius: '9px',
                         cursor: 'pointer',
@@ -788,11 +788,11 @@ export const PartyModal: React.FC<PartyModalProps> = ({
                       }}
                       onMouseEnter={e => {
                         e.currentTarget.style.transform = 'scale(1.1)';
-                        e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.09)';
+                        e.currentTarget.style.backgroundColor = 'rgba(var(--ink-rgb), 0.09)';
                       }}
                       onMouseLeave={e => {
                         e.currentTarget.style.transform = 'scale(1)';
-                        e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.04)';
+                        e.currentTarget.style.backgroundColor = 'rgba(var(--ink-rgb), 0.04)';
                       }}
                     >
                       {emoji}
@@ -809,9 +809,9 @@ export const PartyModal: React.FC<PartyModalProps> = ({
                   width: '100%',
                   height: '40px',
                   justifyContent: 'center',
-                  color: isHost ? '#f87171' : 'var(--text-primary)',
+                  color: isHost ? 'var(--danger-text)' : 'var(--text-primary)',
                   borderColor: isHost ? 'rgba(248, 113, 113, 0.26)' : 'var(--line-strong)',
-                  background: isHost ? 'rgba(248, 113, 113, 0.07)' : 'rgba(255, 255, 255, 0.045)',
+                  background: isHost ? 'rgba(248, 113, 113, 0.07)' : 'rgba(var(--ink-rgb), 0.045)',
                 }}
               >
                 <LogOut size={14} />

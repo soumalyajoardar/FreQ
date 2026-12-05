@@ -43,6 +43,7 @@ interface HomeViewProps {
   onPlayTrack: (track: MediaTrack, playlist?: MediaTrack[]) => void;
   onOpenAlbum: (albumId: string) => void;
   onOpenArtist: (artistId: string) => void;
+  onOpenArtistByName?: (artistName: string) => void;
   onOpenPlaylist: (playlistId: string) => void;
   onToggleLike: (track: MediaTrack) => void;
   isLiked: (trackId: string) => boolean;
@@ -102,8 +103,9 @@ const TrackCard: React.FC<{
   openPlayerOnCurrent?: boolean;
   onPlayTrack: (track: MediaTrack, playlist?: MediaTrack[]) => void;
   onOpenPlayer?: () => void;
+  onOpenArtistByName?: (artistName: string) => void;
   onTrackContextMenu?: (e: React.MouseEvent, track: MediaTrack) => void;
-}> = React.memo(({ track, isCurrent, isPlaying, openPlayerOnCurrent, onPlayTrack, onOpenPlayer, onTrackContextMenu }) => (
+}> = React.memo(({ track, isCurrent, isPlaying, openPlayerOnCurrent, onPlayTrack, onOpenPlayer, onOpenArtistByName, onTrackContextMenu }) => (
   <div
     className={`fq-card${isCurrent ? ' is-current' : ''}`}
     onClick={() => {
@@ -143,7 +145,21 @@ const TrackCard: React.FC<{
       </span>
     </div>
     <div className="fq-card-title">{track.title}</div>
-    <div className="fq-card-meta">{track.artist}</div>
+    <div className="fq-card-meta">
+      {onOpenArtistByName && track.artist && track.artist !== 'Unknown Artist' ? (
+        <span
+          className="fq-artist-link"
+          onClick={e => {
+            e.stopPropagation();
+            onOpenArtistByName(track.artist);
+          }}
+        >
+          {track.artist}
+        </span>
+      ) : (
+        track.artist
+      )}
+    </div>
   </div>
 ));
 
@@ -152,6 +168,7 @@ const SKELETON_CARDS = [0, 1, 2, 3, 4, 5];
 
 const HomeViewComponent: React.FC<HomeViewProps> = ({
   onPlayTrack,
+  onOpenArtistByName,
   recentlyPlayed,
   onSearchSubmit,
   currentTrackId,
@@ -338,7 +355,7 @@ const HomeViewComponent: React.FC<HomeViewProps> = ({
         <div className="fq-hero-scrim" />
 
         <div className="fq-hero-content">
-          <span className="fq-kicker" style={{ color: 'rgba(255,255,255,0.55)' }}>
+          <span className="fq-kicker" style={{ color: 'rgba(var(--ink-rgb), 0.55)' }}>
             Made for you · {DAYPART_LABEL[part] || 'Today'}
           </span>
 
@@ -379,9 +396,9 @@ const HomeViewComponent: React.FC<HomeViewProps> = ({
             <span
               className="fq-chip"
               style={{
-                border: '1px solid rgba(255,255,255,0.12)',
-                background: 'rgba(255,255,255,0.05)',
-                color: 'rgba(255,255,255,0.65)',
+                border: '1px solid rgba(var(--ink-rgb), 0.12)',
+                background: 'rgba(var(--ink-rgb), 0.05)',
+                color: 'rgba(var(--ink-rgb), 0.65)',
                 height: '30px',
               }}
             >
@@ -423,6 +440,7 @@ const HomeViewComponent: React.FC<HomeViewProps> = ({
                 openPlayerOnCurrent
                 onPlayTrack={onPlayTrack}
                 onOpenPlayer={onOpenPlayer}
+                onOpenArtistByName={onOpenArtistByName}
                 onTrackContextMenu={onTrackContextMenu}
               />
             ))}
@@ -465,7 +483,19 @@ const HomeViewComponent: React.FC<HomeViewProps> = ({
                 </div>
                 <div className="fq-card-title">{alb.title}</div>
                 <div className="fq-card-meta">
-                  {alb.artist} · {alb.tracks.length} {alb.tracks.length === 1 ? 'song' : 'songs'}
+                  {onOpenArtistByName && alb.artist && alb.artist !== 'Unknown Artist' ? (
+                    <span
+                      className="fq-artist-link"
+                      onClick={e => {
+                        e.stopPropagation();
+                        onOpenArtistByName(alb.artist);
+                      }}
+                    >
+                      {alb.artist}
+                    </span>
+                  ) : (
+                    alb.artist
+                  )} · {alb.tracks.length} {alb.tracks.length === 1 ? 'song' : 'songs'}
                 </div>
               </div>
             ))}
@@ -484,7 +514,7 @@ const HomeViewComponent: React.FC<HomeViewProps> = ({
                     width: rIdx === 0 ? '180px' : '140px',
                     height: '20px',
                     borderRadius: '6px',
-                    background: 'rgba(255,255,255,0.06)',
+                    background: 'rgba(var(--ink-rgb), 0.06)',
                   }}
                 />
               </div>
@@ -492,9 +522,9 @@ const HomeViewComponent: React.FC<HomeViewProps> = ({
             <div className="fq-rail">
               {SKELETON_CARDS.map(cIdx => (
                 <div key={cIdx} className="fq-card" style={{ pointerEvents: 'none', opacity: 0.7 }}>
-                  <div className="fq-card-media" style={{ background: 'rgba(255,255,255,0.05)' }} />
-                  <div style={{ width: '78%', height: '13px', borderRadius: '4px', background: 'rgba(255,255,255,0.06)', marginTop: '4px' }} />
-                  <div style={{ width: '52%', height: '11px', borderRadius: '4px', background: 'rgba(255,255,255,0.04)' }} />
+                  <div className="fq-card-media" style={{ background: 'rgba(var(--ink-rgb), 0.05)' }} />
+                  <div style={{ width: '78%', height: '13px', borderRadius: '4px', background: 'rgba(var(--ink-rgb), 0.06)', marginTop: '4px' }} />
+                  <div style={{ width: '52%', height: '11px', borderRadius: '4px', background: 'rgba(var(--ink-rgb), 0.04)' }} />
                 </div>
               ))}
             </div>
@@ -530,6 +560,7 @@ const HomeViewComponent: React.FC<HomeViewProps> = ({
                   isCurrent={!!currentTrackId && trackObj.id === currentTrackId}
                   isPlaying={isPlaying}
                   onPlayTrack={onPlayTrack}
+                  onOpenArtistByName={onOpenArtistByName}
                   onTrackContextMenu={onTrackContextMenu}
                 />
               ))}

@@ -61,9 +61,9 @@ export const ImportPlaylistDialog: React.FC<ImportPlaylistDialogProps> = ({
         style={{
           width: 'min(460px, calc(100vw - 48px))',
           borderRadius: '20px',
-          backgroundColor: 'rgba(14, 14, 19, 0.96)',
-          border: '1px solid rgba(255, 255, 255, 0.11)',
-          boxShadow: '0 30px 80px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.05)',
+          backgroundColor: 'var(--menu-bg, rgba(14, 14, 19, 0.96))',
+          border: '1px solid rgba(var(--ink-rgb), 0.11)',
+          boxShadow: '0 30px 80px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(var(--ink-rgb), 0.05)',
           padding: '24px',
           display: 'flex',
           flexDirection: 'column',
@@ -77,7 +77,7 @@ export const ImportPlaylistDialog: React.FC<ImportPlaylistDialogProps> = ({
               width: '34px',
               height: '34px',
               borderRadius: '10px',
-              backgroundColor: 'rgba(255,255,255,0.045)',
+              backgroundColor: 'rgba(var(--ink-rgb), 0.045)',
               border: '1px solid var(--line)',
               display: 'flex',
               alignItems: 'center',
@@ -89,7 +89,7 @@ export const ImportPlaylistDialog: React.FC<ImportPlaylistDialogProps> = ({
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', flex: 1, minWidth: 0 }}>
             <span className="fq-kicker" style={{ fontSize: '9px' }}>Library</span>
-            <h2 style={{ fontFamily: 'var(--font-serif)', fontSize: '25px', fontWeight: 400, letterSpacing: '-0.02em', color: '#fff', lineHeight: 1 }}>
+            <h2 style={{ fontFamily: 'var(--font-serif)', fontSize: '25px', fontWeight: 400, letterSpacing: '-0.02em', color: 'var(--text-strong)', lineHeight: 1 }}>
               Import a playlist
             </h2>
           </div>
@@ -115,10 +115,10 @@ export const ImportPlaylistDialog: React.FC<ImportPlaylistDialogProps> = ({
           spellCheck={false}
           autoFocus
           style={{
-            backgroundColor: 'rgba(255,255,255,0.05)',
+            backgroundColor: 'rgba(var(--ink-rgb), 0.05)',
             border: '1px solid var(--line-strong)',
             borderRadius: '12px',
-            color: '#fff',
+            color: 'var(--text-strong)',
             height: '44px',
             padding: '0 14px',
             fontSize: '12.5px',
@@ -137,7 +137,7 @@ export const ImportPlaylistDialog: React.FC<ImportPlaylistDialogProps> = ({
         />
 
         {error && (
-          <span style={{ fontSize: '12px', color: '#f87171' }}>{error}</span>
+          <span style={{ fontSize: '12px', color: 'var(--danger-text)' }}>{error}</span>
         )}
 
         <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>

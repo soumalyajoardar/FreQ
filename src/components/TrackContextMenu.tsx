@@ -42,12 +42,12 @@ export const TrackContextMenu: React.FC<TrackContextMenuProps> = ({
     top: Math.max(12, Math.min(y, window.innerHeight - 468)),
     left: Math.min(x, window.innerWidth - 236),
     width: '228px',
-    backgroundColor: 'rgba(12, 12, 17, 0.97)',
+    backgroundColor: 'var(--menu-bg, rgba(12, 12, 17, 0.97))',
     backdropFilter: 'blur(24px) saturate(150%)',
     WebkitBackdropFilter: 'blur(24px) saturate(150%)',
     border: '1px solid var(--line-strong)',
     borderRadius: '14px',
-    boxShadow: '0 26px 64px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.05)',
+    boxShadow: '0 26px 64px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(var(--ink-rgb), 0.05)',
     padding: '6px',
     display: 'flex',
     flexDirection: 'column',
@@ -72,7 +72,7 @@ export const TrackContextMenu: React.FC<TrackContextMenuProps> = ({
   };
 
   const enter = (e: React.MouseEvent<HTMLDivElement>) => {
-    e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.06)';
+    e.currentTarget.style.backgroundColor = 'rgba(var(--ink-rgb), 0.06)';
   };
   const leave = (e: React.MouseEvent<HTMLDivElement>) => {
     e.currentTarget.style.backgroundColor = 'transparent';

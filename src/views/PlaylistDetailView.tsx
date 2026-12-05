@@ -25,6 +25,7 @@ interface PlaylistDetailViewProps {
   /** Persist a compressed data URL, or null to clear the custom cover. */
   onChangeCover?: (dataUrl: string | null) => void;
   onRename?: () => void;
+  onOpenArtist?: (artistName: string) => void;
 }
 
 /** Downscale an image file to a square JPEG data URL small enough for localStorage. */
@@ -64,6 +65,7 @@ export const PlaylistDetailView: React.FC<PlaylistDetailViewProps> = ({
   hasCustomCover = false,
   onChangeCover,
   onRename,
+  onOpenArtist,
 }) => {
   const playableTracks = tracks.filter(t => !t.unavailable);
   const unavailableCount = tracks.length - playableTracks.length;
@@ -103,7 +105,7 @@ export const PlaylistDetailView: React.FC<PlaylistDetailViewProps> = ({
               style={{
                 width: '100%',
                 height: '100%',
-                background: 'linear-gradient(145deg, #1a1a24 0%, #0b0b10 100%)',
+                background: 'linear-gradient(145deg, rgba(var(--accent-pop-rgb, var(--accent-rgb)), 0.28) 0%, rgba(var(--ink-rgb), 0.06) 100%)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -259,7 +261,7 @@ export const PlaylistDetailView: React.FC<PlaylistDetailViewProps> = ({
                         fontSize: '10px',
                         fontWeight: 600,
                         letterSpacing: '0.01em',
-                        color: hasSearchableTitle ? '#fde68a' : '#fca5a5',
+                        color: hasSearchableTitle ? 'var(--warm-text)' : 'var(--danger-text)',
                         backgroundColor: hasSearchableTitle ? 'rgba(245, 158, 11, 0.16)' : 'rgba(239, 68, 68, 0.16)',
                         border: hasSearchableTitle ? '1px solid rgba(245, 158, 11, 0.34)' : '1px solid rgba(239, 68, 68, 0.34)',
                         flexShrink: 0,
@@ -271,7 +273,20 @@ export const PlaylistDetailView: React.FC<PlaylistDetailViewProps> = ({
                   )}
                 </span>
                 <span className="fq-tsub">
-                  {track.unavailable ? `${track.artist} · ${hasSearchableTitle ? 'Click to try YouTube' : (track.unavailableReason || 'Song unavailable')}` : track.artist}
+                  {onOpenArtist && track.artist ? (
+                    <span
+                      className="fq-artist-link"
+                      onClick={e => {
+                        e.stopPropagation();
+                        onOpenArtist(track.artist);
+                      }}
+                    >
+                      {track.artist}
+                    </span>
+                  ) : (
+                    track.artist
+                  )}
+                  {track.unavailable ? ` · ${hasSearchableTitle ? 'Click to try YouTube' : (track.unavailableReason || 'Song unavailable')}` : ''}
                 </span>
               </div>
             </div>

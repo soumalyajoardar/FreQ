@@ -63,6 +63,16 @@ interface StoredLibrary {
   regionPicked?: boolean;
   privateMode?: boolean;
   shortcuts?: Record<ShortcutAction, ShortcutBinding>;
+  followedArtists?: FollowedArtist[];
+}
+
+export interface FollowedArtist {
+  id: string;
+  name: string;
+  artworkUrl?: string | null;
+  verified?: boolean;
+  handle?: string | null;
+  followedAt: number;
 }
 
 export interface PlayStatEntry {
@@ -118,6 +128,7 @@ export class LibraryStore {
   private regionPicked: boolean = false;
   private privateMode: boolean = false;
   private shortcuts: Record<ShortcutAction, ShortcutBinding> = { ...DEFAULT_SHORTCUTS };
+  private followedArtists: FollowedArtist[] = [];
 
   private listeners: Set<Listener> = new Set();
   private likedIdSet: Set<string> = new Set();
@@ -191,6 +202,11 @@ export class LibraryStore {
           }
           if (Array.isArray((data as any).downloaded)) this.downloaded = (data as any).downloaded.filter((d: any) => d && d.track && d.track.id && d.path).slice(0, 1000);
           if (Array.isArray((data as any).playStats)) this.playStats = (data as any).playStats.filter((s: any) => s && s.track && s.track.id).slice(0, MAX_STAT_ENTRIES);
+          if (Array.isArray((data as any).followedArtists)) {
+            this.followedArtists = (data as any).followedArtists
+              .filter((a: any) => a && typeof a.id === 'string' && typeof a.name === 'string' && a.name.trim())
+              .slice(0, 500);
+          }
           if (this.discordClientId && window.electronAPI.setDiscordClientId) {
             window.electronAPI.setDiscordClientId(this.discordClientId);
           }
@@ -241,6 +257,11 @@ export class LibraryStore {
           }
           if (Array.isArray((parsed as any).downloaded)) this.downloaded = (parsed as any).downloaded.filter((d: any) => d && d.track && d.track.id && d.path).slice(0, 1000);
           if (Array.isArray(parsed.playStats)) this.playStats = parsed.playStats.filter((s: any) => s && s.track && s.track.id).slice(0, MAX_STAT_ENTRIES);
+          if (Array.isArray((parsed as any).followedArtists)) {
+            this.followedArtists = (parsed as any).followedArtists
+              .filter((a: any) => a && typeof a.id === 'string' && typeof a.name === 'string' && a.name.trim())
+              .slice(0, 500);
+          }
         }
       }
     } catch (e) {
@@ -306,6 +327,7 @@ export class LibraryStore {
       regionPicked: this.regionPicked,
       privateMode: this.privateMode,
       shortcuts: this.shortcuts,
+      followedArtists: this.followedArtists,
     };
 
     try {
@@ -908,10 +930,57 @@ export class LibraryStore {
         exportedAt: Date.now(),
         likedTracks: this.likedTracks,
         userPlaylists: this.userPlaylists,
+        followedArtists: this.followedArtists,
       },
       null,
       2,
     );
+  }
+
+  // --- Followed Artists ---
+  public getFollowedArtists(): FollowedArtist[] {
+    return [...this.followedArtists];
+  }
+
+  public isFollowingArtist(idOrName: string): boolean {
+    const key = (idOrName || '').trim().toLowerCase();
+    if (!key) return false;
+    return this.followedArtists.some(
+      a => a.id.toLowerCase() === key || a.name.trim().toLowerCase() === key,
+    );
+  }
+
+  public toggleFollowArtist(artist: {
+    id: string;
+    name: string;
+    artworkUrl?: string | null;
+    verified?: boolean;
+    handle?: string | null;
+  }): boolean {
+    const cleanName = (artist.name || '').trim();
+    const cleanId = (artist.id || '').trim() || cleanName.toLowerCase();
+    if (!cleanName || !cleanId) return false;
+    const key = cleanName.toLowerCase();
+    const existingIdx = this.followedArtists.findIndex(
+      a => a.id === cleanId || a.name.trim().toLowerCase() === key,
+    );
+    let nowFollowing = false;
+    if (existingIdx >= 0) {
+      this.followedArtists.splice(existingIdx, 1);
+    } else {
+      this.followedArtists.unshift({
+        id: cleanId,
+        name: cleanName,
+        artworkUrl: artist.artworkUrl ?? null,
+        verified: !!artist.verified,
+        handle: artist.handle ?? null,
+        followedAt: Date.now(),
+      });
+      nowFollowing = true;
+    }
+    this.persist();
+    this.notify();
+    return nowFollowing;
   }
 
   public exportLibraryM3U(): string {

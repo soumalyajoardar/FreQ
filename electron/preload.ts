@@ -34,6 +34,16 @@ export interface DesktopLaunchAction {
   artist?: string;
 }
 
+/** A real artist channel returned by the on-device artist directory search. */
+export interface ArtistSearchResult {
+  id: string;
+  name: string;
+  handle: string | null;
+  description: string | null;
+  artworkUrl: string | null;
+  verified: boolean;
+}
+
 export interface ElectronAPI {
   minimizeWindow: () => Promise<void>;
   maximizeWindow: () => Promise<boolean>;
@@ -69,6 +79,7 @@ export interface ElectronAPI {
   }>;
   onDownloadProgress: (callback: (data: { videoId: string; pct: number }) => void) => () => void;
   searchTracks: (query: string) => Promise<any[]>;
+  searchArtists: (query: string) => Promise<ArtistSearchResult[]>;
   saavnSearch: (query: string, limit?: number) => Promise<any[]>;
   saavnStream: (songId: string) => Promise<string | null>;
   getLibraryData: () => Promise<any>;
@@ -92,6 +103,8 @@ export interface ElectronAPI {
   getUpdateCacheInfo: () => Promise<{ files: number; bytes: number }>;
   clearUpdateCache: () => Promise<{ files: number; bytes: number; skipped?: boolean }>;
   onUpdaterEvent: (callback: (data: any) => void) => () => void;
+  setColorMode: (mode: 'dark' | 'light' | 'auto') => Promise<'dark' | 'light'>;
+  onSystemThemeChange: (callback: (resolved: 'dark' | 'light') => void) => () => void;
   openDevTools: () => Promise<boolean>;
 }
 
@@ -175,6 +188,7 @@ const api: ElectronAPI = {
     };
   },
   searchTracks: (query: string) => ipcRenderer.invoke('search-tracks', query),
+  searchArtists: (query: string) => ipcRenderer.invoke('search-artists', query),
   saavnSearch: (query: string, limit?: number) => ipcRenderer.invoke('saavn-search', query, limit),
   saavnStream: (songId: string) => ipcRenderer.invoke('saavn-stream', songId),
   getLibraryData: () => ipcRenderer.invoke('get-library-data'),
@@ -209,6 +223,14 @@ const api: ElectronAPI = {
     ipcRenderer.on('updater-event', subscription);
     return () => {
       ipcRenderer.removeListener('updater-event', subscription);
+    };
+  },
+  setColorMode: (mode: 'dark' | 'light' | 'auto') => ipcRenderer.invoke('set-color-mode', mode),
+  onSystemThemeChange: (callback: (resolved: 'dark' | 'light') => void) => {
+    const subscription = (_event: any, resolved: 'dark' | 'light') => callback(resolved);
+    ipcRenderer.on('system-theme-changed', subscription);
+    return () => {
+      ipcRenderer.removeListener('system-theme-changed', subscription);
     };
   },
   openDevTools: () => ipcRenderer.invoke('open-dev-tools'),

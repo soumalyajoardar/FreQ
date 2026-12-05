@@ -9,6 +9,17 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; script-src 'self' 'unsafe-inline'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: file: https:; media-src 'self' data: blob: file: https:; font-src 'self' data:; connect-src 'self' https: wss: ws:; object-src 'none'; base-uri 'self'; form-action 'none';"
     />
+    <script>
+      (function () {
+        try {
+          var m = localStorage.getItem('freq_color_mode') || 'dark';
+          var light = m === 'light' || (m === 'auto' && window.matchMedia('(prefers-color-scheme: light)').matches);
+          document.documentElement.setAttribute('data-mode', light ? 'light' : 'dark');
+          document.documentElement.style.colorScheme = light ? 'light' : 'dark';
+          if (light) document.documentElement.style.background = '#f4f5f8';
+        } catch (e) {}
+      })();
+    </script>
     <title>FreQ Desktop</title>
     <link rel="icon" type="image/png" href="./freq-icon.png" />
   </head>

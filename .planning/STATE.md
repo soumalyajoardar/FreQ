@@ -2,7 +2,7 @@
 
 > **Active Phase**: `Phase 1: Project Scaffolding & Desktop Shell`
 > **Milestone**: `v1.0.0 Desktop MVP`
-> **Last Status Update**: 2026-12-04
+> **Last Status Update**: 2026-12-05
 
 ## Current Context
 - `S:\PROJECTS\WAVE\Android` analyzed thoroughly (FreQ Android architecture, UI design system, audio flavors, LRCLIB synced lyrics, AutoplayEngine, and YTMusic backend).
@@ -27,3 +27,4 @@
 | 261203-release-v3.3.6 | 2026-12-03 | complete | Release FreQ Desktop v3.3.6 (build installers, copy to freq release, push tag & publish GitHub Release) |
 | 261204-restore-punchy-bass | 2026-12-04 | complete | Retune sub/kick punch shelves, headroom curve, and limiter attack in audioEngine.ts |
 | 261204-release-v3.3.7 | 2026-12-04 | complete | Release FreQ Desktop v3.3.7 (build installers, copy to freq release, push tag & publish GitHub Release) |
+| 261205-themes-artists-colors-xmas | 2026-12-05 | complete | Verify reviewed build + Dark/Light/Auto theme, 18 pop colors, Spotify-style artist pages, and Christmas snow/snowmen |

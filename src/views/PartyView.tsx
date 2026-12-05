@@ -245,7 +245,7 @@ export const PartyView: React.FC<PartyViewProps> = ({
               height: '34px',
               padding: '0 12px',
               borderRadius: '10px',
-              background: 'rgba(255, 255, 255, 0.05)',
+              background: 'rgba(var(--ink-rgb), 0.05)',
               border: '1px solid var(--line)',
               color: 'var(--text-primary)',
               fontSize: '12.5px',
@@ -266,12 +266,12 @@ export const PartyView: React.FC<PartyViewProps> = ({
             borderRadius: '12px',
             border: '1px solid rgba(248, 113, 113, 0.28)',
             background: 'rgba(248, 113, 113, 0.08)',
-            color: '#f87171',
+            color: 'var(--danger-text)',
             fontSize: '12.5px',
           }}
         >
           <span>{errorMsg}</span>
-          <button onClick={() => setErrorMsg(null)} style={{ color: '#f87171', fontSize: '13px' }}>✕</button>
+          <button onClick={() => setErrorMsg(null)} style={{ color: 'var(--danger-text)', fontSize: '13px' }}>✕</button>
         </div>
       )}
 
@@ -285,7 +285,7 @@ export const PartyView: React.FC<PartyViewProps> = ({
               borderRadius: '24px',
               border: '1px solid rgba(var(--accent-rgb), 0.26)',
               background:
-                'radial-gradient(120% 130% at 0% 0%, rgba(var(--accent-rgb), 0.14), transparent 58%), linear-gradient(180deg, rgba(255,255,255,0.04), rgba(255,255,255,0.01))',
+                'radial-gradient(120% 130% at 0% 0%, rgba(var(--accent-rgb), 0.14), transparent 58%), linear-gradient(180deg, rgba(var(--ink-rgb), 0.04), rgba(var(--ink-rgb), 0.01))',
               padding: '26px 28px',
               display: 'flex',
               flexDirection: 'column',
@@ -365,7 +365,7 @@ export const PartyView: React.FC<PartyViewProps> = ({
                     padding: '5px 6px 5px 12px',
                     borderRadius: '10px',
                     border: '1px solid var(--line)',
-                    background: 'rgba(255, 255, 255, 0.045)',
+                    background: 'rgba(var(--ink-rgb), 0.045)',
                   }}
                 >
                   <span className="fq-kicker" style={{ fontSize: '9px' }}>Party status</span>
@@ -390,7 +390,7 @@ export const PartyView: React.FC<PartyViewProps> = ({
                             background: active
                               ? option === 'public'
                                 ? 'var(--accent-cyan)'
-                                : 'rgba(255, 255, 255, 0.16)'
+                                : 'rgba(var(--ink-rgb), 0.16)'
                               : 'transparent',
                             color: active
                               ? option === 'public'
@@ -434,14 +434,14 @@ export const PartyView: React.FC<PartyViewProps> = ({
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <span className="fq-chip">
                     <Crown size={11} color="#e9b872" />
-                    Host: <strong style={{ color: '#e9b872', fontWeight: 700 }}>{hostName}</strong>
+                    Host: <strong style={{ color: 'var(--warm-text)', fontWeight: 700 }}>{hostName}</strong>
                     {isHost && <span style={{ color: 'var(--text-muted)' }}>· you</span>}
                   </span>
 
                   <button
                     onClick={handleLeave}
                     className="fq-btn"
-                    style={{ color: '#f87171', borderColor: 'rgba(248,113,113,0.26)', background: 'rgba(248,113,113,0.07)' }}
+                    style={{ color: 'var(--danger-text)', borderColor: 'rgba(248,113,113,0.26)', background: 'rgba(248,113,113,0.07)' }}
                   >
                     <LogOut size={13} />
                     {isHost ? 'End party' : 'Leave'}
@@ -509,7 +509,7 @@ export const PartyView: React.FC<PartyViewProps> = ({
                       height: '34px',
                       borderRadius: '10px',
                       border: '1px solid var(--line)',
-                      background: 'rgba(255, 255, 255, 0.05)',
+                      background: 'rgba(var(--ink-rgb), 0.05)',
                       fontSize: '16px',
                       display: 'grid',
                       placeItems: 'center',
@@ -517,11 +517,11 @@ export const PartyView: React.FC<PartyViewProps> = ({
                     }}
                     onMouseEnter={e => {
                       e.currentTarget.style.transform = 'scale(1.14)';
-                      e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.12)';
+                      e.currentTarget.style.backgroundColor = 'rgba(var(--ink-rgb), 0.12)';
                     }}
                     onMouseLeave={e => {
                       e.currentTarget.style.transform = 'scale(1)';
-                      e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.05)';
+                      e.currentTarget.style.backgroundColor = 'rgba(var(--ink-rgb), 0.05)';
                     }}
                   >
                     {emoji}
@@ -555,7 +555,7 @@ export const PartyView: React.FC<PartyViewProps> = ({
                       padding: '11px 13px',
                       borderRadius: '13px',
                       border: isMe ? '1px solid rgba(var(--accent-rgb), 0.24)' : '1px solid var(--line)',
-                      background: isMe ? 'rgba(var(--accent-rgb), 0.05)' : 'rgba(255, 255, 255, 0.022)',
+                      background: isMe ? 'rgba(var(--accent-rgb), 0.05)' : 'rgba(var(--ink-rgb), 0.022)',
                     }}
                   >
                     <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
@@ -594,7 +594,7 @@ export const PartyView: React.FC<PartyViewProps> = ({
                           title={`Remove ${m.name} from party`}
                           className="fq-icon-btn"
                           style={{ width: '26px', height: '26px', borderRadius: '7px' }}
-                          onMouseEnter={e => { e.currentTarget.style.color = '#f87171'; }}
+                          onMouseEnter={e => { e.currentTarget.style.color = 'var(--danger-text)'; }}
                           onMouseLeave={e => { e.currentTarget.style.color = ''; }}
                         >
                           <UserMinus size={14} />
@@ -616,7 +616,7 @@ export const PartyView: React.FC<PartyViewProps> = ({
               className="fq-set-section"
               style={{
                 background:
-                  'radial-gradient(120% 130% at 0% 0%, rgba(var(--accent-rgb), 0.1), transparent 60%), linear-gradient(180deg, rgba(255,255,255,0.032), rgba(255,255,255,0.008))',
+                  'radial-gradient(120% 130% at 0% 0%, rgba(var(--accent-rgb), 0.1), transparent 60%), linear-gradient(180deg, rgba(var(--ink-rgb), 0.032), rgba(var(--ink-rgb), 0.008))',
                 borderColor: 'rgba(var(--accent-rgb), 0.22)',
               }}
             >
@@ -682,7 +682,7 @@ export const PartyView: React.FC<PartyViewProps> = ({
                     height: '54px',
                     borderRadius: '13px',
                     border: '1px solid var(--line-strong)',
-                    background: 'rgba(255, 255, 255, 0.045)',
+                    background: 'rgba(var(--ink-rgb), 0.045)',
                     color: 'var(--text-primary)',
                     fontSize: '26px',
                     fontWeight: 800,
@@ -743,7 +743,7 @@ export const PartyView: React.FC<PartyViewProps> = ({
                         padding: '6px 10px',
                         borderRadius: '8px',
                         border: p.isHost ? '1px solid rgba(var(--accent-rgb),0.3)' : '1px solid var(--line)',
-                        background: p.isHost ? 'rgba(var(--accent-rgb),0.1)' : 'rgba(255,255,255,0.04)',
+                        background: p.isHost ? 'rgba(var(--accent-rgb),0.1)' : 'rgba(var(--ink-rgb), 0.04)',
                         flexShrink: 0,
                       }}
                     >
@@ -778,7 +778,7 @@ export const PartyView: React.FC<PartyViewProps> = ({
                         title="Remove from history"
                         className="fq-icon-btn"
                         style={{ width: '26px', height: '26px', borderRadius: '7px' }}
-                        onMouseEnter={e => { e.currentTarget.style.color = '#f87171'; }}
+                        onMouseEnter={e => { e.currentTarget.style.color = 'var(--danger-text)'; }}
                         onMouseLeave={e => { e.currentTarget.style.color = ''; }}
                       >
                         <Trash2 size={13} />

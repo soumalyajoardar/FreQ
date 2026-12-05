@@ -10,6 +10,7 @@ import {
   globalShortcut,
   screen,
   nativeImage,
+  nativeTheme,
   powerMonitor,
 } from 'electron';
 import { autoUpdater } from 'electron-updater';
@@ -1313,6 +1314,16 @@ app.whenReady().then(() => {
   powerMonitor.on('resume', handleOsDisplayResume);
   powerMonitor.on('unlock-screen', handleOsDisplayResume);
 
+  nativeTheme.on('updated', () => {
+    const resolved = nativeTheme.shouldUseDarkColors ? 'dark' : 'light';
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      try {
+        mainWindow.setBackgroundColor(resolved === 'light' ? '#f4f5f8' : '#090A0F');
+        mainWindow.webContents.send('system-theme-changed', resolved);
+      } catch {}
+    }
+  });
+
   // We are running, so any leftover installer in the updater cache has already
   // been applied (or abandoned). Sweep it a few seconds after launch so a
   // pending install hand-off can release its file handles first.
@@ -1363,6 +1374,17 @@ app.on('quit', () => {
 // Window control IPC handlers
 ipcMain.handle('window-minimize', () => {
   mainWindow?.minimize();
+});
+
+ipcMain.handle('set-color-mode', (_event, mode: string) => {
+  const source = mode === 'light' ? 'light' : mode === 'dark' ? 'dark' : 'system';
+  nativeTheme.themeSource = source;
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    try {
+      mainWindow.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#090A0F' : '#f4f5f8');
+    } catch {}
+  }
+  return nativeTheme.shouldUseDarkColors ? 'dark' : 'light';
 });
 
 ipcMain.handle('window-maximize', () => {
@@ -2350,6 +2372,218 @@ ipcMain.handle('search-tracks', async (_event, query: string) => {
   } finally {
     if (activeYtSearchAbort === ac) activeYtSearchAbort = null;
   }
+});
+
+// ---------------------------------------------------------------------------
+// Artist directory bridge
+//
+// YouTube's public search with the channel filter returns artist channels.
+// Keeping only channels with YouTube's "verified artist" badge gives a clean,
+// Spotify-style artist directory without an account or a server. The full
+// profile (photo, top songs, albums) then comes from the existing catalog API.
+const ARTIST_SEARCH_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const ARTIST_SEARCH_TTL_MS = 10 * 60 * 1000;
+const artistSearchCache = new Map<string, { results: any[]; expiresAt: number }>();
+
+function parseYouTubeInitialData(html: string): any | null {
+  const patterns = [
+    /var ytInitialData\s*=\s*(\{.+?\});<\/script>/s,
+    /window\["ytInitialData"\]\s*=\s*(\{.+?\});/s,
+  ];
+  for (const pattern of patterns) {
+    const match = html.match(pattern);
+    if (!match) continue;
+    try {
+      return JSON.parse(match[1]);
+    } catch {
+      // Try the next pattern.
+    }
+  }
+  return null;
+}
+
+function collectChannelRenderers(root: any): any[] {
+  const out: any[] = [];
+  const stack: any[] = [root];
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (!node || typeof node !== 'object') continue;
+    if (node.channelRenderer) out.push(node.channelRenderer);
+    for (const value of Object.values(node)) {
+      if (value && typeof value === 'object') stack.push(value);
+    }
+  }
+  return out;
+}
+
+function youtubeText(value: any): string {
+  if (!value) return '';
+  if (typeof value.simpleText === 'string') return value.simpleText;
+  if (Array.isArray(value.runs)) {
+    return value.runs.map((run: any) => (typeof run?.text === 'string' ? run.text : '')).join('');
+  }
+  return '';
+}
+
+function normalizeArtistName(name: string): string {
+  return (name || '')
+    .toLowerCase()
+    .replace(/\s*-\s*topic$/i, '')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function upgradeChannelAvatar(url: string | null | undefined): string | null {
+  if (!url) return null;
+  const absolute = url.startsWith('//') ? `https:${url}` : url;
+  // Ask for a 400px square; the page usually ships 88/176px.
+  return absolute.replace(/=s\d+(-[^=]*)?$/, '=s400-c-k-c0x00ffffff-no-rj-mo');
+}
+
+function rankArtistChannels(channels: any[], query: string) {
+  const queryKey = normalizeArtistName(query);
+  if (!queryKey) return [];
+  const firstToken = queryKey.split(' ')[0] || '';
+  const fanTerms = /\b(fan|fans|hub|lyrics?|playlist|mixes?|best of|compilation|status|edits?|shorts|clips?|tribute|songs?)\b/i;
+
+  interface Entry {
+    id: string;
+    name: string;
+    handle: string | null;
+    description: string | null;
+    artworkUrl: string | null;
+    verified: boolean;
+    verifiedChannel: boolean;
+    isTopic: boolean;
+    exact: boolean;
+    startsWith: boolean;
+  }
+
+  const byName = new Map<string, Entry>();
+
+  for (const channel of channels) {
+    const rawName = youtubeText(channel?.title).trim();
+    const id = typeof channel?.channelId === 'string' ? channel.channelId : '';
+    if (!rawName || !id) continue;
+
+    const isTopic = /\s-\s*topic$/i.test(rawName);
+    const name = rawName.replace(/\s-\s*topic$/i, '').trim();
+    const nameKey = normalizeArtistName(name);
+    if (!nameKey) continue;
+
+    const badges = Array.isArray(channel?.ownerBadges) ? channel.ownerBadges : [];
+    const styleOf = (badge: any) => badge?.metadataBadgeRenderer?.style;
+    // Only "verified artist" marks a real artist profile; a plain verified
+    // badge also exists on fan hubs and lyric channels.
+    const verified = badges.some((badge: any) => styleOf(badge) === 'BADGE_STYLE_TYPE_VERIFIED_ARTIST');
+    const verifiedChannel = verified || badges.some((badge: any) => styleOf(badge) === 'BADGE_STYLE_TYPE_VERIFIED');
+
+    // Topic channels are auto-generated by YouTube Music for real artists, so
+    // they are kept. Fan pages, lyric channels and playlists are not artists.
+    if (!verifiedChannel && !isTopic && fanTerms.test(name)) continue;
+
+    const handleText = youtubeText(channel?.videoCountText).trim();
+    const handle = handleText.startsWith('@') ? handleText : null;
+    const artworkUrl = upgradeChannelAvatar(channel?.thumbnail?.thumbnails?.slice(-1)?.[0]?.url);
+
+    const entry: Entry = {
+      id,
+      name,
+      handle,
+      description: youtubeText(channel?.descriptionSnippet).trim() || null,
+      artworkUrl,
+      verified,
+      verifiedChannel,
+      isTopic,
+      exact: nameKey === queryKey,
+      startsWith: nameKey.startsWith(queryKey),
+    };
+
+    const score = (value: Entry) =>
+      (value.verified ? 20 : 0) + (value.verifiedChannel ? 2 : 0) + (value.isTopic ? 0 : 4) + (value.artworkUrl ? 1 : 0);
+    const previous = byName.get(nameKey);
+    if (!previous || score(entry) > score(previous)) byName.set(nameKey, entry);
+  }
+
+  let pool = [...byName.values()];
+  const realArtists = pool.filter(entry => entry.verified);
+  if (realArtists.length > 0) {
+    // YouTube knows this artist: show only the real artist channels.
+    pool = realArtists;
+  } else {
+    // Smaller artists often only have a Topic channel.
+    const fallback = pool.filter(entry => entry.isTopic || entry.exact || entry.verifiedChannel);
+    if (fallback.length > 0) pool = fallback;
+  }
+
+  return pool
+    .map(entry => ({
+      entry,
+      score:
+        (entry.verified ? 40 : 0) +
+        (entry.exact
+          ? 30
+          : entry.startsWith
+          ? 18
+          : firstToken && normalizeArtistName(entry.name).includes(firstToken)
+          ? 6
+          : 0),
+    }))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 12)
+    .map(({ entry }) => ({
+      id: entry.id,
+      name: entry.name,
+      handle: entry.handle,
+      description: entry.description,
+      artworkUrl: entry.artworkUrl,
+      verified: entry.verified,
+    }));
+}
+
+ipcMain.handle('search-artists', async (_event, query: string) => {
+  if (typeof query !== 'string' || query.trim().length < 2) return [];
+  const q = query.trim();
+  const key = q.toLowerCase();
+
+  const cached = artistSearchCache.get(key);
+  if (cached && Date.now() < cached.expiresAt) return cached.results;
+
+  const url = `https://www.youtube.com/results?search_query=${encodeURIComponent(q)}&sp=EgIQAg%253D%253D`;
+  let initialData: any = null;
+
+  // Retry once when YouTube serves a consent/challenge page instead of data.
+  for (let attempt = 0; attempt < 2 && !initialData; attempt += 1) {
+    try {
+      const res = await fetch(url, {
+        headers: {
+          'User-Agent': ARTIST_SEARCH_UA,
+          'Accept-Language': 'en-US,en;q=0.9',
+          // Skip the EU consent interstitial when YouTube offers it.
+          Cookie: 'CONSENT=YES+cb.20210328-17-p0.en+FX+000; SOCS=CAI',
+        },
+      });
+      if (res.ok) initialData = parseYouTubeInitialData(await res.text());
+    } catch (err) {
+      if (attempt === 1) console.error('Artist search fetch failed:', err);
+    }
+  }
+
+  const results = initialData
+    ? rankArtistChannels(collectChannelRenderers(initialData), q)
+    : [];
+
+  if (results.length > 0) {
+    artistSearchCache.set(key, { results, expiresAt: Date.now() + ARTIST_SEARCH_TTL_MS });
+    if (artistSearchCache.size > 60) {
+      const oldest = artistSearchCache.keys().next().value;
+      if (oldest) artistSearchCache.delete(oldest);
+    }
+  }
+
+  return results;
 });
 
 // ---------------------------------------------------------------------------

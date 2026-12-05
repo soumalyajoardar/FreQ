@@ -58,12 +58,12 @@ button:focus:not(:focus-visible) { outline: none; }
 @media (min-width: 2400px) { .fq-card { width: 224px; } .fq-view { max-width: 2000px; } .fq-topbar { padding-inline: max(30px, calc((100% - 2000px) / 2 + 30px)); } }
 
 /* ---- Hero ------------------------------------------------------------ */
-.fq-hero { border-radius: 26px; box-shadow: 0 30px 70px -30px rgba(var(--accent-rgb), .35), 0 0 0 1px rgba(255,255,255,.06); }
+.fq-hero { border-radius: 26px; box-shadow: 0 30px 70px -30px rgba(var(--accent-rgb), .35), 0 0 0 1px rgba(var(--ink-rgb), .06); }
 .fq-hero-title { letter-spacing: -0.02em; }
 @media (max-height: 760px) { .fq-hero { max-height: 280px; } }
 
 /* ---- Player dock: slimmer on laptops --------------------------------- */
-.fq-dock { box-shadow: 0 -10px 40px rgba(0,0,0,.35), 0 0 0 1px rgba(255,255,255,.07); }
+.fq-dock { box-shadow: 0 -10px 40px rgba(0,0,0,.35), 0 0 0 1px rgba(var(--ink-rgb), .07); }
 @media (max-height: 760px) { .fq-dock-art { transform: scale(.9); transform-origin: left center; } }
 
 /* ---- Scrollbars & selection ------------------------------------------ */

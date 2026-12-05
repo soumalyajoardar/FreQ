@@ -17,6 +17,8 @@ interface SearchViewProps {
   onClearSearchHistory: () => void;
   initialQuery?: string;
   onTrackContextMenu?: (e: React.MouseEvent, track: MediaTrack) => void;
+  /** Open the real artist page for a grouped artist result. */
+  onOpenArtist?: (name: string) => void;
 }
 
 const searchCache = new Map<string, MediaTrack[]>();
@@ -33,6 +35,7 @@ const SearchViewComponent: React.FC<SearchViewProps> = ({
   onClearSearchHistory,
   initialQuery,
   onTrackContextMenu,
+  onOpenArtist,
 }) => {
   const canRestoreLast = !initialQuery && !!lastSearchSnapshot && lastSearchSnapshot.query.length > 0;
   const [query, setQuery] = useState(initialQuery || (canRestoreLast ? lastSearchSnapshot!.query : ''));
@@ -223,7 +226,22 @@ const SearchViewComponent: React.FC<SearchViewProps> = ({
         </div>
         <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
           <span className="fq-ttitle">{track.title}</span>
-          <span className="fq-tsub">{track.artist} · {track.album}</span>
+          <span className="fq-tsub">
+            {onOpenArtist && track.artist ? (
+              <span
+                className="fq-artist-link"
+                onClick={e => {
+                  e.stopPropagation();
+                  onOpenArtist(track.artist);
+                }}
+              >
+                {track.artist}
+              </span>
+            ) : (
+              track.artist
+            )}{' '}
+            · {track.album}
+          </span>
         </div>
       </div>
 
@@ -285,7 +303,7 @@ const SearchViewComponent: React.FC<SearchViewProps> = ({
             height: '46px',
             padding: '0 210px 0 46px',
             borderRadius: '14px',
-            background: 'rgba(255, 255, 255, 0.045)',
+            background: 'rgba(var(--ink-rgb), 0.045)',
             border: '1px solid var(--line)',
             color: 'var(--text-primary)',
             fontSize: '13.5px',
@@ -296,12 +314,12 @@ const SearchViewComponent: React.FC<SearchViewProps> = ({
           onFocus={e => {
             e.currentTarget.style.borderColor = 'rgba(var(--accent-rgb), 0.4)';
             e.currentTarget.style.boxShadow = '0 0 0 4px rgba(var(--accent-rgb), 0.07)';
-            e.currentTarget.style.background = 'rgba(255, 255, 255, 0.06)';
+            e.currentTarget.style.background = 'rgba(var(--ink-rgb), 0.06)';
           }}
           onBlur={e => {
             e.currentTarget.style.borderColor = 'var(--line)';
             e.currentTarget.style.boxShadow = 'none';
-            e.currentTarget.style.background = 'rgba(255, 255, 255, 0.045)';
+            e.currentTarget.style.background = 'rgba(var(--ink-rgb), 0.045)';
           }}
         />
 
@@ -366,7 +384,7 @@ const SearchViewComponent: React.FC<SearchViewProps> = ({
                     onClick={() => handleQuerySelect(item)}
                     className="fq-chip"
                     style={{ height: '32px', padding: '0 13px', fontSize: '12px', fontWeight: 520, color: 'var(--text-secondary)' }}
-                    onMouseEnter={e => { e.currentTarget.style.color = '#fff'; e.currentTarget.style.borderColor = 'var(--line-strong)'; }}
+                    onMouseEnter={e => { e.currentTarget.style.color = 'var(--text-strong)'; e.currentTarget.style.borderColor = 'var(--line-strong)'; }}
                     onMouseLeave={e => { e.currentTarget.style.color = 'var(--text-secondary)'; e.currentTarget.style.borderColor = 'var(--line)'; }}
                   >
                     <Clock size={12} />
@@ -404,7 +422,7 @@ const SearchViewComponent: React.FC<SearchViewProps> = ({
       {/* Results */}
       {isLoading ? (
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '56px 0', color: 'var(--text-muted)', gap: '10px', fontSize: '12.5px' }}>
-          <div style={{ width: '15px', height: '15px', border: '2px solid rgba(255,255,255,0.15)', borderTopColor: 'var(--accent-cyan)', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }} />
+          <div style={{ width: '15px', height: '15px', border: '2px solid rgba(var(--ink-rgb), 0.15)', borderTopColor: 'var(--accent-cyan)', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }} />
           Searching…
         </div>
       ) : activeFilter === 'ARTISTS' ? (
@@ -421,7 +439,10 @@ const SearchViewComponent: React.FC<SearchViewProps> = ({
                 <div
                   key={idx}
                   className="fq-card"
-                  onClick={() => art.tracks.length > 0 && handlePlayCollectionFromSearch(art.tracks[0], art.tracks)}
+                  onClick={() => {
+                    if (onOpenArtist) onOpenArtist(art.name);
+                    else if (art.tracks.length > 0) handlePlayCollectionFromSearch(art.tracks[0], art.tracks);
+                  }}
                   style={{ width: '184px' }}
                 >
                   <div className="fq-card-media" style={{ borderRadius: '50%' }}>
@@ -499,7 +520,7 @@ const SearchViewComponent: React.FC<SearchViewProps> = ({
                   padding: '22px',
                   borderRadius: '20px',
                   border: '1px solid var(--line)',
-                  background: 'linear-gradient(180deg, rgba(255,255,255,0.045), rgba(255,255,255,0.012))',
+                  background: 'linear-gradient(180deg, rgba(var(--ink-rgb), 0.045), rgba(var(--ink-rgb), 0.012))',
                   cursor: 'pointer',
                   display: 'flex',
                   flexDirection: 'column',
@@ -521,12 +542,24 @@ const SearchViewComponent: React.FC<SearchViewProps> = ({
                   <SquareArt src={topResult.artworkUrl} videoId={topResult.id} alt={topResult.title} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                 </div>
                 <div style={{ minWidth: 0, paddingRight: '52px' }}>
-                  <h3 style={{ fontFamily: 'var(--font-serif)', fontSize: '26px', lineHeight: 1.05, color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  <h3 style={{ fontFamily: 'var(--font-serif)', fontSize: '26px', lineHeight: 1.05, color: 'var(--text-strong)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {topResult.title}
                   </h3>
                   <p style={{ marginTop: '6px', fontSize: '12px', color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     <span className="fq-chip fq-chip-accent" style={{ height: '20px', fontSize: '9px', marginRight: '8px' }}>SONG</span>
-                    {topResult.artist}
+                    {onOpenArtist && topResult.artist ? (
+                      <span
+                        className="fq-artist-link"
+                        onClick={e => {
+                          e.stopPropagation();
+                          onOpenArtist(topResult.artist);
+                        }}
+                      >
+                        {topResult.artist}
+                      </span>
+                    ) : (
+                      topResult.artist
+                    )}
                   </p>
                 </div>
                 <span className="fq-card-play" style={{ opacity: 1, transform: 'none' }}>

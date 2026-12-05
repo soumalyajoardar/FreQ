@@ -170,9 +170,9 @@ const LibraryViewComponent: React.FC<LibraryViewProps> = ({
               onClick={() => !discoveryLoading && onPlayDiscoveryMix()}
               style={{ cursor: discoveryLoading ? 'default' : 'pointer' }}
             >
-              <div className="fq-mix-art" style={{ background: 'rgba(255,255,255,0.05)' }}>
+              <div className="fq-mix-art" style={{ background: 'rgba(var(--ink-rgb), 0.05)' }}>
                 {discoveryLoading ? (
-                  <div style={{ width: '18px', height: '18px', borderRadius: '50%', border: '2px solid rgba(255,255,255,0.2)', borderTopColor: 'var(--text-primary)', animation: 'freqSpin 0.8s linear infinite' }} />
+                  <div style={{ width: '18px', height: '18px', borderRadius: '50%', border: '2px solid rgba(var(--ink-rgb), 0.2)', borderTopColor: 'var(--text-primary)', animation: 'freqSpin 0.8s linear infinite' }} />
                 ) : (
                   <Compass size={20} color="var(--text-primary)" />
                 )}

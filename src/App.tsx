@@ -8,8 +8,10 @@ import {
   BarChart3,
   Heart,
   Home,
+  Laptop2,
   Library,
   Maximize2,
+  Moon,
   Pause,
   Play,
   Radio,
@@ -19,9 +21,14 @@ import {
   Shuffle,
   SkipBack,
   SkipForward,
+  Snowflake,
   Sparkles,
+  Sun,
+  Users,
   Zap,
 } from 'lucide-react';
+import { ChristmasOverlay } from './components/ChristmasOverlay';
+import { getChristmasEnabled, setChristmasEnabled, setColorMode } from './services/theme';
 
 import { HomeView } from './views/HomeView';
 
@@ -33,6 +40,8 @@ const ArtistDetailView = lazy(() => import('./views/ArtistDetailView').then(m =>
 const AlbumDetailView = lazy(() => import('./views/AlbumDetailView').then(m => ({ default: m.AlbumDetailView })));
 const SettingsView = lazy(() => import('./views/SettingsView').then(m => ({ default: m.SettingsView })));
 const PartyView = lazy(() => import('./views/PartyView').then(m => ({ default: m.PartyView })));
+const ArtistsView = lazy(() => import('./views/ArtistsView').then(m => ({ default: m.ArtistsView })));
+const ArtistLocalView = lazy(() => import('./views/ArtistLocalView').then(m => ({ default: m.ArtistLocalView })));
 
 const NowPlayingModal = lazy(() => import('./components/NowPlayingModal').then(m => ({ default: m.NowPlayingModal })));
 const QueueDrawer = lazy(() => import('./components/QueueDrawer').then(m => ({ default: m.QueueDrawer })));
@@ -49,10 +58,11 @@ import { playbackPosition } from './services/playbackPosition';
 import { initPowerMode, triggerHyperMode, useHyperMode } from './services/powerMode';
 import { HyperModeOverlay } from './components/HyperModeOverlay';
 import { partyService, PartyPrivacy } from './services/partyService';
-import { DownloadedTrack, libraryStore, LibraryStore, PlayStatEntry } from './services/libraryStore';
+import { DownloadedTrack, FollowedArtist, libraryStore, LibraryStore, PlayStatEntry } from './services/libraryStore';
 import { formatBytes, withLocalFile } from './services/downloads';
 import { AutoplayEngine } from './services/autoplayEngine';
 import { ytMusicService } from './services/ytmusic';
+import { buildArtistCatalog, getGlobalArtist, rememberGlobalArtist, searchGlobalArtists } from './services/artists';
 import { buildContinuationQueue, CONTINUATION_LIMIT } from './services/continuationQueue';
 import { isAlternateUploadMatch, isSameSong, shouldUseContinuation } from './services/vibeMatch';
 import { regionFromLocale } from './services/regions';
@@ -412,6 +422,19 @@ export const App: React.FC = () => {
   const [searchHistory, setSearchHistory] = useState<string[]>(libraryStore.getSearchHistory());
   const [playStats, setPlayStats] = useState<PlayStatEntry[]>(libraryStore.getPlayStats());
   const [downloads, setDownloads] = useState<DownloadedTrack[]>(libraryStore.getDownloaded());
+  const [followedArtists, setFollowedArtists] = useState<FollowedArtist[]>(libraryStore.getFollowedArtists());
+  // Artists are derived entirely from the local library and ranked by real listening.
+  const libraryArtists = useMemo(
+    () =>
+      buildArtistCatalog({
+        likedTracks,
+        recentlyPlayed,
+        playlistTracks: userPlaylists.flatMap(p => p.tracks),
+        downloadedTracks: downloads.map(d => d.track),
+        playStats,
+      }),
+    [likedTracks, recentlyPlayed, userPlaylists, downloads, playStats],
+  );
   // Listening region (auto-detected from the OS locale, editable in Settings).
   const [region, setRegion] = useState<string>(libraryStore.getRegion());
   const [privateMode, setPrivateMode] = useState<boolean>(libraryStore.isPrivateMode());
@@ -429,6 +452,7 @@ export const App: React.FC = () => {
       setSearchHistory(libraryStore.getSearchHistory());
       setPlayStats(libraryStore.getPlayStats());
       setDownloads(libraryStore.getDownloaded());
+      setFollowedArtists(libraryStore.getFollowedArtists());
       setRegion(libraryStore.getRegion());
       setPrivateMode(libraryStore.isPrivateMode());
       // First load only: silently pick a region from the OS locale instead of
@@ -2006,6 +2030,38 @@ export const App: React.FC = () => {
     setActiveParam(param);
   };
 
+  // Turn an artist *name* (from song credits, search, or player) into a Spotify-style
+  // artist page, falling back seamlessly to your local library artist if offline.
+  const openArtistByName = async (rawName: string) => {
+    const primary = (rawName || '').split(/,|\bfeat\.?\b|\bft\.?\b/i)[0]?.trim() || (rawName || '').trim();
+    if (!primary || primary.toLowerCase() === 'unknown artist') return;
+    const found = await searchGlobalArtists(primary).catch(() => []);
+    const best = found[0];
+    if (best) {
+      rememberGlobalArtist(best);
+      handleNavigate('artist', best.id);
+      return;
+    }
+    const localKey = primary.toLowerCase();
+    const localMatch = libraryArtists.find(a => a.key === localKey);
+    if (localMatch) {
+      handleNavigate('artist-local', localMatch.key);
+      return;
+    }
+    pushToast(`Couldn't find an artist page for ${primary}`, 'info');
+  };
+
+  const handleToggleFollowArtist = (artist: {
+    id: string;
+    name: string;
+    artworkUrl?: string | null;
+    verified?: boolean;
+    handle?: string | null;
+  }) => {
+    const nowFollowing = libraryStore.toggleFollowArtist(artist);
+    pushToast(nowFollowing ? `Following ${artist.name}` : `Unfollowed ${artist.name}`, 'info');
+  };
+
   // Shared Up Next queue edits (parity with Android planQueueRemove)
   const handleQueueSelect = (idx: number) => {
     const q = queueRef.current.length ? queueRef.current : queue;
@@ -2067,6 +2123,7 @@ export const App: React.FC = () => {
         { id: 'nav-home', label: 'Go to Home', hint: 'Navigation', keywords: 'start dashboard', icon: <Home size={15} />, run: () => handleNavigate('home') },
         { id: 'nav-search', label: 'Search music', hint: 'Navigation', keywords: 'find songs youtube', icon: <Search size={15} />, run: () => handleNavigate('search') },
         { id: 'nav-library', label: 'Open Your Library', hint: 'Navigation', keywords: 'playlists liked downloads', icon: <Library size={15} />, run: () => handleNavigate('library') },
+        { id: 'nav-artists', label: 'Open Artists', hint: 'Navigation', keywords: 'artists singers bands people', icon: <Users size={15} />, run: () => handleNavigate('artists') },
         { id: 'nav-stats', label: 'Open Insights', hint: 'Navigation', keywords: 'stats history minutes', icon: <BarChart3 size={15} />, run: () => handleNavigate('stats') },
         { id: 'nav-party', label: 'Open Listen Together', hint: 'Party', keywords: 'party room sync friends', icon: <Radio size={15} />, run: () => handleNavigate('party') },
         { id: 'nav-settings', label: 'Open Settings', hint: 'Navigation', keywords: 'preferences desktop hotkeys tray', icon: <Settings size={15} />, run: () => handleNavigate('settings') },
@@ -2090,6 +2147,21 @@ export const App: React.FC = () => {
         { id: 'flavor-nightcore', label: 'Audio flavour: Nightcore', hint: audioMode === 'NIGHTCORE' ? 'Current' : 'Switch', keywords: 'fast pitch', icon: <Sparkles size={15} />, run: () => handleAudioModeChange('NIGHTCORE') },
         { id: 'spatial-origin', label: `Spatial audio: ${spatialEnabled ? 'On' : 'Off'}`, hint: hyperMode ? 'Disabled in Hyper Mode' : (spatialEnabled ? 'Bypass spatial stage' : 'Place the mix around you'), keywords: 'origin sounds spatial 3d direction immersive', icon: <Sparkles size={15} />, run: () => handleSpatialChange({ enabled: !spatialEnabled }) },
         { id: 'hyper-mode', label: hyperMode ? 'Exit Hyper Mode (Gaming)' : 'Enter Hyper Mode (Gaming)', hint: hyperMode ? 'Restore visuals & Audio DSP' : 'Zero-lag FPS boost', keywords: 'hyper gaming fps boost valorant performance', icon: <Zap size={15} />, run: () => triggerHyperMode() },
+        { id: 'theme-dark', label: 'Appearance: Dark theme', hint: 'Appearance', keywords: 'theme dark obsidian', icon: <Moon size={15} />, run: () => setColorMode('dark') },
+        { id: 'theme-light', label: 'Appearance: Light theme', hint: 'Appearance', keywords: 'theme light bright white', icon: <Sun size={15} />, run: () => setColorMode('light') },
+        { id: 'theme-auto', label: 'Appearance: Auto (device theme)', hint: 'Appearance', keywords: 'theme auto system os', icon: <Laptop2 size={15} />, run: () => setColorMode('auto') },
+        {
+          id: 'christmas-toggle',
+          label: getChristmasEnabled() ? 'Turn Christmas Special off' : 'Turn Christmas Special on',
+          hint: 'Snow & Snowmen',
+          keywords: 'christmas snow holiday winter snowman',
+          icon: <Snowflake size={15} />,
+          run: () => {
+            const next = !getChristmasEnabled();
+            setChristmasEnabled(next);
+            pushToast(next ? 'Christmas Special enabled' : 'Christmas Special disabled', 'info');
+          },
+        },
         { id: 'mini-player', label: isMiniMode ? 'Exit mini player' : 'Enter mini player', hint: 'Window', keywords: 'compact float always on top', icon: <Maximize2 size={15} />, run: isMiniMode ? exitMiniPlayer : enterMiniPlayer },
       ]
     : [];
@@ -2124,6 +2196,7 @@ export const App: React.FC = () => {
           <div className="fq-grain" aria-hidden="true" />
         </>
       )}
+      {!nowPlayingOpaque && <ChristmasOverlay />}
 
       {/* 1. Custom Frameless Windows TitleBar */}
       <TitleBar />
@@ -2167,6 +2240,7 @@ export const App: React.FC = () => {
                   onTrackContextMenu={(e, track) => { e.preventDefault(); setContextMenu({ x: e.clientX, y: e.clientY, track }); }} onPlayTrack={handlePlayTrack}
                   onOpenAlbum={id => handleNavigate('album', id)}
                   onOpenArtist={id => handleNavigate('artist', id)}
+                  onOpenArtistByName={name => { void openArtistByName(name); }}
                   onOpenPlaylist={id => handleNavigate('playlist', id)}
                   onToggleLike={handleToggleLike}
                   isLiked={id => libraryStore.isLiked(id)}
@@ -2193,6 +2267,7 @@ export const App: React.FC = () => {
               searchHistory={searchHistory} recentlyPlayed={recentlyPlayed}
               onAddSearchHistory={q => libraryStore.addSearchQuery(q)}
               onClearSearchHistory={() => libraryStore.clearSearchHistory()}
+              onOpenArtist={name => { void openArtistByName(name); }}
             />
           )}
 
@@ -2219,6 +2294,41 @@ export const App: React.FC = () => {
             />
           )}
 
+          {currentView === 'artists' && (
+            <ArtistsView
+              artists={libraryArtists}
+              followedArtists={followedArtists}
+              onOpenArtist={key => handleNavigate('artist-local', key)}
+              onOpenGlobalArtist={id => handleNavigate('artist', id)}
+              onPlayTrack={handlePlayTrack}
+            />
+          )}
+
+          {currentView === 'artist-local' && activeParam && (() => {
+            const localArtist = libraryArtists.find(a => a.key === activeParam) ?? null;
+            return (
+            <ArtistLocalView
+              key={activeParam}
+              artist={localArtist}
+              onBack={() => handleNavigate('artists')}
+              onPlayTrack={handlePlayTrack}
+              onShufflePlay={tracks => {
+                const shuffled = shuffle(tracks);
+                if (shuffled[0]) handlePlayTrack(shuffled[0], shuffled);
+              }}
+              onToggleLike={handleToggleLike}
+              isLiked={id => libraryStore.isLiked(id)}
+              onTrackContextMenu={(e, track) => { e.preventDefault(); setContextMenu({ x: e.clientX, y: e.clientY, track }); }}
+              currentTrackId={currentTrack?.id ?? null}
+              isPlaying={isPlaying}
+              onPlayPause={handlePlayPause}
+              isFollowing={localArtist ? libraryStore.isFollowingArtist(localArtist.name) : false}
+              onToggleFollow={handleToggleFollowArtist}
+              onExploreOnline={name => { void openArtistByName(name); }}
+            />
+            );
+          })()}
+
           {currentView === 'liked' && (
             <PlaylistDetailView
               title="Liked Songs"
@@ -2232,6 +2342,7 @@ export const App: React.FC = () => {
               }}
               onToggleLike={handleToggleLike}
               isLiked={id => libraryStore.isLiked(id)}
+              onOpenArtist={name => { void openArtistByName(name); }}
               isLikedView={true}
             />
           )}
@@ -2269,6 +2380,7 @@ export const App: React.FC = () => {
                     if (libraryStore.moveTrackInPlaylist(pl.id, from, to)) pushToast('Playlist reordered', 'info');
                   }}
                   onPlayNext={handlePlayNextTrack}
+                  onOpenArtist={name => { void openArtistByName(name); }}
                 />
               );
             })()
@@ -2286,6 +2398,7 @@ export const App: React.FC = () => {
               }}
               onToggleLike={handleToggleLike}
               isLiked={id => libraryStore.isLiked(id)}
+              onOpenArtist={name => { void openArtistByName(name); }}
             />
           )}
 
@@ -2293,9 +2406,23 @@ export const App: React.FC = () => {
             <ArtistDetailView
               key={activeParam}
               artistId={activeParam}
-              onBack={() => handleNavigate('home')}
+              onBack={() => handleNavigate('artists')}
               onTrackContextMenu={(e, track) => { e.preventDefault(); setContextMenu({ x: e.clientX, y: e.clientY, track }); }} onPlayTrack={handlePlayTrack}
+              onShufflePlay={tracks => {
+                const shuffled = shuffle(tracks);
+                if (shuffled[0]) handlePlayTrack(shuffled[0], shuffled);
+              }}
               onOpenAlbum={id => handleNavigate('album', id)}
+              currentTrackId={currentTrack?.id ?? null}
+              isPlaying={isPlaying}
+              onPlayPause={handlePlayPause}
+              onToggleLike={handleToggleLike}
+              isLiked={id => libraryStore.isLiked(id)}
+              isFollowing={
+                libraryStore.isFollowingArtist(activeParam) ||
+                libraryStore.isFollowingArtist(getGlobalArtist(activeParam)?.name || '')
+              }
+              onToggleFollow={handleToggleFollowArtist}
             />
           )}
 
@@ -2416,6 +2543,7 @@ export const App: React.FC = () => {
         partyMembersCount={partyMembersCount}
         isPartyGuest={isInParty && !partyService.getIsHost()}
         onOpenMiniPlayer={enterMiniPlayer}
+        onOpenArtist={name => { void openArtistByName(name); }}
       />
       )}
 
@@ -2461,6 +2589,7 @@ export const App: React.FC = () => {
         sleepRemainingSec={sleepRemaining}
         onSetSleep={handleSetSleep}
         onShare={handleShareTrack}
+        onOpenArtist={name => { void openArtistByName(name); }}
         onRemoveQueueTrack={idx => {
           setQueue(prev => {
             if (idx < 0 || idx >= prev.length) return prev;

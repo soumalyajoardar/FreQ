@@ -57,11 +57,11 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
           width: 'min(440px, calc(100vw - 48px))',
           borderRadius: '20px',
           padding: '24px',
-          backgroundColor: 'rgba(14, 14, 19, 0.96)',
+          backgroundColor: 'var(--menu-bg, rgba(14, 14, 19, 0.96))',
           backdropFilter: 'blur(24px) saturate(150%)',
           WebkitBackdropFilter: 'blur(24px) saturate(150%)',
-          border: '1px solid rgba(255, 255, 255, 0.11)',
-          boxShadow: '0 30px 80px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.05)',
+          border: '1px solid rgba(var(--ink-rgb), 0.11)',
+          boxShadow: '0 30px 80px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(var(--ink-rgb), 0.05)',
           display: 'flex',
           flexDirection: 'column',
           gap: '16px',
@@ -72,7 +72,7 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
             <span className="fq-kicker" style={{ fontSize: '9px' }}>Collection</span>
-            <h3 style={{ fontFamily: 'var(--font-serif)', fontSize: '24px', fontWeight: 400, letterSpacing: '-0.02em', color: '#fff', lineHeight: 1 }}>
+            <h3 style={{ fontFamily: 'var(--font-serif)', fontSize: '24px', fontWeight: 400, letterSpacing: '-0.02em', color: 'var(--text-strong)', lineHeight: 1 }}>
               Add to playlist
             </h3>
           </div>
@@ -94,7 +94,7 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
             gap: '12px',
             padding: '10px 12px',
             borderRadius: '12px',
-            backgroundColor: 'rgba(255, 255, 255, 0.028)',
+            backgroundColor: 'rgba(var(--ink-rgb), 0.028)',
             border: '1px solid var(--line)',
           }}
         >
@@ -123,9 +123,9 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
                 height: '40px',
                 padding: '0 13px',
                 borderRadius: '11px',
-                backgroundColor: 'rgba(255, 255, 255, 0.05)',
+                backgroundColor: 'rgba(var(--ink-rgb), 0.05)',
                 border: '1px solid var(--line-strong)',
-                color: '#fff',
+                color: 'var(--text-strong)',
                 fontSize: '13px',
                 outline: 'none',
               }}
@@ -185,7 +185,7 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
                   transition: 'background 0.15s ease',
                 }}
                 onMouseEnter={e => {
-                  if (!alreadyIn) e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.055)';
+                  if (!alreadyIn) e.currentTarget.style.backgroundColor = 'rgba(var(--ink-rgb), 0.055)';
                 }}
                 onMouseLeave={e => {
                   e.currentTarget.style.backgroundColor = 'transparent';

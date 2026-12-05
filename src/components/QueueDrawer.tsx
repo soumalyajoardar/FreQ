@@ -45,7 +45,7 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
         right: '10px',
         bottom: 'calc(var(--playerbar-height) + 4px)',
         width: '400px',
-        backgroundColor: 'rgba(11, 11, 16, 0.94)',
+        backgroundColor: 'var(--menu-bg, rgba(11, 11, 16, 0.94))',
         backdropFilter: 'blur(26px) saturate(150%)',
         WebkitBackdropFilter: 'blur(26px) saturate(150%)',
         border: '1px solid var(--line-strong)',
@@ -147,7 +147,7 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
                     borderRadius: '11px',
                     transition: 'background 0.15s ease',
                   }}
-                  onMouseEnter={e => { e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.05)'; }}
+                  onMouseEnter={e => { e.currentTarget.style.backgroundColor = 'rgba(var(--ink-rgb), 0.05)'; }}
                   onMouseLeave={e => { e.currentTarget.style.backgroundColor = 'transparent'; }}
                 >
                   <SquareArt
@@ -212,7 +212,7 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
                       title="Remove"
                       className="fq-icon-btn"
                       style={{ width: '24px', height: '24px', borderRadius: '6px' }}
-                      onMouseEnter={e => { e.currentTarget.style.color = '#f87171'; }}
+                      onMouseEnter={e => { e.currentTarget.style.color = 'var(--danger-text)'; }}
                       onMouseLeave={e => { e.currentTarget.style.color = ''; }}
                     >
                       <Trash2 size={13} />

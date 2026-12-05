@@ -1,12 +1,12 @@
 import React from 'react';
-import { Volume2, HardDrive, ShieldCheck, DownloadCloud, RefreshCw, FileUp, FileDown, Copy, Globe2, Keyboard, Check, Palette, Sparkles, AlertTriangle, Terminal, Code2, RotateCcw, Lock, Unlock, Key, Monitor, Bell } from 'lucide-react';
+import { Sun, Moon, Laptop2, Snowflake, Volume2, HardDrive, ShieldCheck, DownloadCloud, RefreshCw, FileUp, FileDown, Copy, Globe2, Keyboard, Check, Palette, Sparkles, AlertTriangle, Terminal, Code2, RotateCcw, Lock, Unlock, Key, Monitor, Bell } from 'lucide-react';
 import type { DesktopHotkeyAction } from '../../electron/preload';
 import { AudioMode, UserPlaylist, DuplicateGroup } from '../types';
 import { REGIONS, regionDef } from '../services/regions';
 import { libraryStore, SHORTCUT_ACTIONS, prettyShortcut, ShortcutAction } from '../services/libraryStore';
 import { audioEngine } from '../services/audioEngine';
 import { useHyperMode } from '../services/powerMode';
-import { THEME_PRESETS, applyTheme, getThemeId, getThemePreset } from '../services/theme';
+import { THEME_PRESETS, applyTheme, getThemeId, getThemePreset, getColorMode, setColorMode, resolveColorMode, MODE_EVENT, CHRISTMAS_EVENT, getChristmasEnabled, setChristmasEnabled, type ColorMode } from '../services/theme';
 import freqIcon from '../assets/freq-icon.png';
 import { FlatScrubber } from '../components/FlatScrubber';
 import { QUALITY_PRESET_EVENT } from '../components/PlayerBar';
@@ -243,6 +243,33 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
   const [recordingHotkey, setRecordingHotkey] = React.useState<DesktopHotkeyAction | null>(null);
   const [hotkeyNotice, setHotkeyNotice] = React.useState<string | null>(null);
   const [themeId, setThemeId] = React.useState(() => getThemeId());
+  const [colorMode, setColorModeState] = React.useState<ColorMode>(() => getColorMode());
+  const [resolvedMode, setResolvedMode] = React.useState<'dark' | 'light'>(() => resolveColorMode());
+  const [christmasOn, setChristmasOn] = React.useState<boolean>(() => getChristmasEnabled());
+  const pickMode = (m: ColorMode) => {
+    setColorMode(m);
+    setColorModeState(m);
+    setResolvedMode(resolveColorMode(m));
+  };
+  const toggleChristmas = () => {
+    const next = !christmasOn;
+    setChristmasEnabled(next);
+    setChristmasOn(next);
+  };
+
+  React.useEffect(() => {
+    const onMode = () => {
+      setColorModeState(getColorMode());
+      setResolvedMode(resolveColorMode());
+    };
+    const onXmas = () => setChristmasOn(getChristmasEnabled());
+    window.addEventListener(MODE_EVENT, onMode);
+    window.addEventListener(CHRISTMAS_EVENT, onXmas);
+    return () => {
+      window.removeEventListener(MODE_EVENT, onMode);
+      window.removeEventListener(CHRISTMAS_EVENT, onXmas);
+    };
+  }, []);
   const [cacheInfo, setCacheInfo] = React.useState<{ files: number; bytes: number } | null>(null);
   const [cacheClearing, setCacheClearing] = React.useState(false);
 
@@ -355,7 +382,7 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
         <span style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--text-primary)' }}>{title}</span>
         <span style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>{desc}</span>
       </span>
-      <span className="fq-switch" style={{ background: value ? 'var(--accent-cyan)' : 'rgba(255,255,255,0.14)' }}>
+      <span className="fq-switch" style={{ background: value ? 'var(--accent-cyan)' : 'rgba(var(--ink-rgb), 0.14)' }}>
         <i style={{ left: value ? '19px' : '2px', background: value ? 'var(--accent-ink)' : '#fff' }} />
       </span>
     </button>
@@ -374,7 +401,7 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
         {/* Update */}
         <section className={`fq-set-section${hasUpdate ? ' is-alert' : ''}`}>
           <div className="fq-set-head">
-            <span className="fq-set-icon" style={hasUpdate ? { color: '#f87171', borderColor: 'rgba(248,113,113,0.3)', background: 'rgba(248,113,113,0.1)' } : undefined}>
+            <span className="fq-set-icon" style={hasUpdate ? { color: 'var(--danger-text)', borderColor: 'rgba(248,113,113,0.3)', background: 'rgba(248,113,113,0.1)' } : undefined}>
               {hasUpdate ? <DownloadCloud size={16} /> : <RefreshCw size={16} />}
             </span>
             <div style={{ flex: 1, minWidth: 0 }}>
@@ -434,7 +461,7 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
           </div>
 
           {hasUpdate && updateDownloading && (
-            <div style={{ height: '3px', borderRadius: '2px', background: 'rgba(255,255,255,0.08)', overflow: 'hidden' }}>
+            <div style={{ height: '3px', borderRadius: '2px', background: 'rgba(var(--ink-rgb), 0.08)', overflow: 'hidden' }}>
               <div style={{ height: '100%', width: `${updateProgress || 0}%`, background: 'var(--accent-cyan)', transition: 'width 0.25s ease' }} />
             </div>
           )}
@@ -594,18 +621,70 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
           </p>
         </section>
 
+        {/* Appearance */}
+        <section className="fq-set-section">
+          <div className="fq-set-head">
+            <span className="fq-set-icon"><Sun size={16} /></span>
+            <div style={{ flex: 1 }}>
+              <h2 className="fq-set-title">Appearance</h2>
+              <p className="fq-set-desc">Dark, light, or follow your device. Every accent colour below works in both.</p>
+            </div>
+            <span className="fq-chip fq-chip-accent">
+              {colorMode === 'auto' ? `Auto · ${resolvedMode === 'light' ? 'Light' : 'Dark'}` : colorMode === 'light' ? 'Light' : 'Dark'}
+            </span>
+          </div>
+          <div className="fq-mode-seg" role="radiogroup" aria-label="Colour mode">
+            {([
+              { id: 'dark', label: 'Dark', Icon: Moon },
+              { id: 'light', label: 'Light', Icon: Sun },
+              { id: 'auto', label: 'Auto (device)', Icon: Laptop2 },
+            ] as const).map(({ id, label, Icon }) => (
+              <button
+                key={id}
+                type="button"
+                role="radio"
+                aria-checked={colorMode === id}
+                className={`fq-mode-btn${colorMode === id ? ' is-active' : ''}`}
+                onClick={() => pickMode(id)}
+              >
+                <Icon size={15} /> {label}
+              </button>
+            ))}
+          </div>
+
+          <div style={{ marginTop: '14px', paddingTop: '14px', borderTop: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+            <button
+              type="button"
+              className="fq-set-row"
+              onClick={toggleChristmas}
+              style={{ textAlign: 'left', cursor: 'pointer' }}
+            >
+              <span style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <Snowflake size={15} color={christmasOn ? 'var(--accent-cyan)' : 'var(--text-muted)'} />
+                <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '2px' }}>
+                  <span style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--text-primary)' }}>Christmas special</span>
+                  <span style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>Snowfall &amp; festive snowmen across the app (automatically pauses in Hyper Mode)</span>
+                </span>
+              </span>
+              <span className="fq-switch" style={{ background: christmasOn ? 'var(--accent-cyan)' : 'rgba(var(--ink-rgb), 0.14)' }}>
+                <i style={{ left: christmasOn ? '19px' : '2px', background: christmasOn ? 'var(--accent-ink)' : '#fff' }} />
+              </span>
+            </button>
+          </div>
+        </section>
+
         {/* Accent theme */}
         <section className="fq-set-section">
           <div className="fq-set-head">
             <span className="fq-set-icon"><Palette size={16} /></span>
             <div style={{ flex: 1 }}>
               <h2 className="fq-set-title">Accent theme</h2>
-              <p className="fq-set-desc">Pick the signal colour that tints controls, highlights and lyrics — one of the rainbow hues.</p>
+              <p className="fq-set-desc">Pick the signal colour that tints controls, highlights and lyrics — calibrated for both dark and light.</p>
             </div>
             <span className="fq-chip fq-chip-accent">{getThemePreset(themeId).name}</span>
           </div>
 
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px' }}>
             {THEME_PRESETS.map(t => {
               const active = t.id === themeId;
               return (
@@ -617,17 +696,23 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
                   aria-label={`${t.name} accent`}
                   aria-pressed={active}
                   style={{
-                    width: '42px',
-                    height: '42px',
+                    width: '38px',
+                    height: '38px',
                     borderRadius: '50%',
                     background: t.accent,
-                    border: active ? '2px solid #fff' : '2px solid rgba(255,255,255,0.12)',
-                    boxShadow: active ? `0 0 0 3px rgba(${t.rgb}, 0.35), 0 6px 16px rgba(${t.rgb}, 0.3)` : 'none',
+                    border: t.id === 'white'
+                      ? '2px solid rgba(var(--ink-rgb), 0.22)'
+                      : active
+                        ? '2px solid transparent'
+                        : '2px solid rgba(var(--ink-rgb), 0.14)',
+                    boxShadow: active
+                      ? `0 0 0 2px var(--surface-primary), 0 0 0 4.5px rgba(${t.rgb}, 0.92), 0 6px 18px rgba(${t.rgb}, 0.42)`
+                      : '0 2px 6px rgba(0, 0, 0, 0.12)',
                     display: 'grid',
                     placeItems: 'center',
                     cursor: 'pointer',
                     transition: 'transform var(--transition-fast), box-shadow var(--transition-fast), border-color var(--transition-fast)',
-                    transform: active ? 'scale(1.05)' : 'none',
+                    transform: active ? 'scale(1.08)' : 'none',
                   }}
                 >
                   {active && <Check size={16} strokeWidth={3} color={t.ink} />}
@@ -672,7 +757,7 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
               { value: playlistCount, label: 'Playlists' },
               { value: historyCount, label: 'History entries' },
             ].map(s => (
-              <div key={s.label} style={{ padding: '12px 16px', borderRadius: '12px', border: '1px solid var(--line)', background: 'rgba(255,255,255,0.02)' }}>
+              <div key={s.label} style={{ padding: '12px 16px', borderRadius: '12px', border: '1px solid var(--line)', background: 'rgba(var(--ink-rgb), 0.02)' }}>
                 <div className="fq-stat-value" style={{ fontSize: '26px' }}>{s.value}</div>
                 <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '4px' }}>{s.label}</div>
               </div>
@@ -689,7 +774,7 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
               <span style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--text-primary)' }}>Private listening</span>
               <span style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>No history, no stats, Discord shows browsing</span>
             </span>
-            <span className="fq-switch" style={{ background: privateMode ? 'var(--accent-cyan)' : 'rgba(255,255,255,0.14)' }}>
+            <span className="fq-switch" style={{ background: privateMode ? 'var(--accent-cyan)' : 'rgba(var(--ink-rgb), 0.14)' }}>
               <i style={{ left: privateMode ? '19px' : '2px', background: privateMode ? 'var(--accent-ink)' : '#fff' }} />
             </span>
           </button>
@@ -743,7 +828,7 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
           <button
             onClick={onClearHistory}
             className="fq-btn"
-            style={{ alignSelf: 'flex-start', color: '#f87171', borderColor: 'rgba(248,113,113,0.26)', background: 'rgba(248,113,113,0.07)' }}
+            style={{ alignSelf: 'flex-start', color: 'var(--danger-text)', borderColor: 'rgba(248,113,113,0.26)', background: 'rgba(248,113,113,0.07)' }}
           >
             Clear listening & search history
           </button>
@@ -893,14 +978,14 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
                 borderRadius: '9px',
                 background: 'rgba(239, 68, 68, 0.08)',
                 border: '1px solid rgba(239, 68, 68, 0.25)',
-                color: '#fca5a5',
+                color: 'var(--danger-text)',
                 fontSize: '12px',
                 lineHeight: 1.55,
               }}
             >
               <AlertTriangle size={17} style={{ flexShrink: 0, marginTop: '2px', color: '#ef4444' }} />
               <div>
-                <strong style={{ color: '#fff', display: 'block', marginBottom: '2px' }}>
+                <strong style={{ color: 'var(--text-strong)', display: 'block', marginBottom: '2px' }}>
                   Warning: Use only if you are a developer!
                 </strong>
                 This section is restricted to developers. Modifying developer options or inspecting internal states can cause unexpected behavior, break audio playback, or crash the application if used unknowingly.
@@ -927,8 +1012,8 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
                       padding: '8px 10px 8px 30px',
                       borderRadius: '8px',
                       border: passKeyError ? '1px solid #ef4444' : '1px solid var(--line-strong)',
-                      background: 'rgba(255, 255, 255, 0.05)',
-                      color: '#fff',
+                      background: 'rgba(var(--ink-rgb), 0.05)',
+                      color: 'var(--text-strong)',
                       fontSize: '12.5px',
                       outline: 'none',
                       letterSpacing: '0.1em',
@@ -987,14 +1072,14 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
                 borderRadius: '9px',
                 background: 'rgba(239, 68, 68, 0.09)',
                 border: '1px solid rgba(239, 68, 68, 0.28)',
-                color: '#fca5a5',
+                color: 'var(--danger-text)',
                 fontSize: '12px',
                 lineHeight: 1.55,
               }}
             >
               <AlertTriangle size={17} style={{ flexShrink: 0, marginTop: '2px', color: '#ef4444' }} />
               <div>
-                <strong style={{ color: '#fff', display: 'block', marginBottom: '2px' }}>
+                <strong style={{ color: 'var(--text-strong)', display: 'block', marginBottom: '2px' }}>
                   Warning: Use only if you are a developer!
                 </strong>
                 This section is intended solely for developers and debugging. Modifying developer options or inspecting internal states can cause unexpected behavior, break audio playback, or crash the app if used unknowingly.
@@ -1066,7 +1151,7 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
                   className="fq-btn"
                   onClick={() => window.location.reload()}
                   title="Reload application window (unsaved view state is lost)"
-                  style={{ color: '#f87171' }}
+                  style={{ color: 'var(--danger-text)' }}
                 >
                   <RotateCcw size={13} /> Reload Window
                 </button>
