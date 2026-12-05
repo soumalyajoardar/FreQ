@@ -13,6 +13,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '4.0.0',
+    date: '2026-12-05',
+    title: 'Light & Auto themes, 18 vivid accent colors, Spotify-style Artist pages, and Christmas snow',
+    items: [
+      'Theme mode selector: switch between Dark, Light, and Auto (matches your Windows system appearance) in Settings > Appearance, synced with the native window titlebar.',
+      '18 accent colors with Light-theme calibration: added Electric Blue, Crimson Red, Tangerine, Mint Green, Lavender, Hot Pink, Cobalt Indigo, Sunburst Gold, and Hot Fuchsia alongside all existing presets, tuned so accents pop crisply in Light mode.',
+      'Spotify-style Artist pages: click any artist across the Player Bar, Now Playing, Home, Search, Library, Album, or Playlist views to open rich artist profiles with a blurred hero banner, monthly listener stats, Follow button, Popular top tracks, Discography filters (All, Albums, Singles & EPs, Top Songs), related artists, and a dedicated Artists tab in the Sidebar.',
+      'Christmas special snow effect: toggle gentle falling 6-point snowflakes, warm corner lights, and interactive wobbling snowmen in Settings > Appearance.',
+      'Cleaner edge-to-edge shell & Light-theme polish: removed outer floating shell padding/borders and dark bottom/button/timeline/player-blur tints so Light mode stays crisp, luminous, and high-contrast (while preserving dark readability inside hero banners, Video Canvas, and Dynamic Lyrics).',
+    ],
+  },
+  {
     version: '3.3.8',
     date: '2026-12-05',
     title: 'Balanced bass restored, faster song start, and a visual refresh',

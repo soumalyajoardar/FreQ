@@ -30,3 +30,4 @@
 | 261205-themes-artists-colors-xmas | 2026-12-05 | complete | Verify reviewed build + Dark/Light/Auto theme, 18 pop colors, Spotify-style artist pages, and Christmas snow/snowmen |
 | 261205-flush-shell-light-dock | 2026-12-05 | complete | Remove outer shell padding/island borders and bottom dark tint in light theme |
 | 261205-fix-light-tints | 2026-12-05 | complete | Fix light-theme dark tints on buttons, timelines, PartyView, Hyper mode, and Player screen blur |
+| 261205-release-v4.0.0 | 2026-12-05 | in_progress | Release FreQ Desktop v4.0.0 (changelog, dist installers, freq release sync, tag & GitHub Release) |
