@@ -14,6 +14,7 @@ Fixed Light-theme dark/black tint bugs across buttons/chips/pills, timeline & sl
   - Softened `.fq-dock-glow` (`brightness(1.42)`, `opacity: 0.10`) so dark album covers do not grey out the white dock.
   - Styled non-canvas, non-lyrics `.fq-np-root` with a bright porcelain base, vibrant softened blurred artwork (`brightness(1.12) saturate(1.42); opacity: 0.62`), luminous white vignette and frosted scrim (`rgba(255, 255, 255, 0.34)`), dark ink title/icons, and light Up Next / Sleep / Flavor surfaces while keeping Video Canvas and LyricalStage on dark overlay tokens.
   - Expanded `html[data-mode='light'].fq-hyper` selectors (including `:hover`, `.fq-icon-btn`, `.fq-chip`, `.fq-mini-btn`, `.fq-back`, `.fq-discog-pill`, `.fq-btn-primary:hover`, and scrubbers) so Hyper Mode stays bright in Light theme.
+  - Restored translucent white-on-dark glass buttons, ghost buttons, icon buttons, chips, and Hyper Mode dark glass controls inside dark-scrimmed hero banners and overlay containers (`.fq-hero`, `.fq-artist-hero`, `.fq-np-root.is-canvas-mode`, `.fq-np-root.is-lyrics-mode`), fixing white-on-white invisible `Shuffle something` / `Shuffle` buttons on Light theme heroes.
 
 ## Verification
 - Ran `npx tsc --noEmit && npm run build` (`vite v6.4.3` 1979 modules + `esbuild` Electron main/preload bundle) -> exited with code `0`.

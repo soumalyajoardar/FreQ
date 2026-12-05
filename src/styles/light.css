@@ -149,7 +149,7 @@
 [data-mode='light'] .fq-btn {
   background: linear-gradient(145deg, rgba(255, 255, 255, 0.96) 0%, rgba(245, 247, 252, 0.90) 100%);
   border: 1px solid rgba(20, 22, 34, 0.12);
-  color: var(--text-primary);
+  color: #141622;
   box-shadow:
     inset 0 1px 0 #ffffff,
     0 3px 10px rgba(24, 30, 56, 0.07);
@@ -157,6 +157,7 @@
 [data-mode='light'] .fq-btn:hover {
   background: linear-gradient(145deg, #ffffff 0%, rgba(240, 243, 250, 0.96) 100%);
   border-color: rgba(20, 22, 34, 0.20);
+  color: #0c0d14;
   box-shadow:
     inset 0 1px 0 #ffffff,
     0 6px 18px rgba(24, 30, 56, 0.11);
@@ -515,6 +516,75 @@
   background: #0d0e15;
 }
 
+/* Dark-surface containers (.fq-hero, .fq-artist-hero, canvas/lyrics Player) keep
+   translucent white-on-dark glass buttons, chips, and scrubbers in light mode */
+[data-mode='light'] :is(.fq-hero, .fq-artist-hero, .fq-np-root.is-canvas-mode, .fq-np-root.is-lyrics-mode) .fq-btn {
+  background:
+    radial-gradient(120% 90% at 15% 0%, rgba(255, 255, 255, 0.22) 0%, transparent 55%),
+    linear-gradient(145deg, rgba(255, 255, 255, 0.14) 0%, rgba(var(--accent-rgb), 0.08) 52%, rgba(255, 255, 255, 0.04) 100%);
+  border-color: rgba(255, 255, 255, 0.22);
+  color: #f3f3f5;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.34),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.24),
+    0 6px 18px rgba(0, 0, 0, 0.22);
+}
+[data-mode='light'] :is(.fq-hero, .fq-artist-hero, .fq-np-root.is-canvas-mode, .fq-np-root.is-lyrics-mode) .fq-btn:hover {
+  background:
+    radial-gradient(120% 90% at 15% 0%, rgba(255, 255, 255, 0.28) 0%, transparent 55%),
+    linear-gradient(145deg, rgba(255, 255, 255, 0.20) 0%, rgba(var(--accent-rgb), 0.14) 52%, rgba(255, 255, 255, 0.07) 100%);
+  border-color: rgba(255, 255, 255, 0.32);
+  color: #ffffff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.44),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.24),
+    0 10px 24px rgba(0, 0, 0, 0.28);
+}
+[data-mode='light'] :is(.fq-hero, .fq-artist-hero, .fq-np-root.is-canvas-mode, .fq-np-root.is-lyrics-mode) .fq-btn-primary,
+[data-mode='light'] :is(.fq-hero, .fq-artist-hero, .fq-np-root.is-canvas-mode, .fq-np-root.is-lyrics-mode) .fq-btn-accent {
+  background: linear-gradient(135deg, var(--accent-vivid, var(--accent-cyan)), var(--accent-cyan));
+  border-color: transparent;
+  color: var(--accent-ink);
+  text-shadow: none;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.35),
+    0 6px 18px rgba(var(--accent-pop-rgb, var(--accent-rgb)), 0.38);
+}
+[data-mode='light'] :is(.fq-hero, .fq-artist-hero, .fq-np-root.is-canvas-mode, .fq-np-root.is-lyrics-mode) .fq-btn-primary:hover,
+[data-mode='light'] :is(.fq-hero, .fq-artist-hero, .fq-np-root.is-canvas-mode, .fq-np-root.is-lyrics-mode) .fq-btn-accent:hover {
+  background: linear-gradient(135deg, var(--accent-vivid, var(--accent-cyan)), var(--accent-cyan));
+  border-color: transparent;
+  color: var(--accent-ink);
+  filter: brightness(1.06) saturate(1.1);
+}
+[data-mode='light'] :is(.fq-hero, .fq-artist-hero, .fq-np-root.is-canvas-mode, .fq-np-root.is-lyrics-mode) .fq-btn-ghost {
+  background: transparent;
+  border-color: rgba(255, 255, 255, 0.20);
+  box-shadow: none;
+  color: #f3f3f5;
+}
+[data-mode='light'] :is(.fq-hero, .fq-artist-hero, .fq-np-root.is-canvas-mode, .fq-np-root.is-lyrics-mode) .fq-btn-ghost:hover {
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.14), rgba(var(--accent-rgb), 0.08));
+  border-color: rgba(255, 255, 255, 0.28);
+  color: #ffffff;
+}
+[data-mode='light'] :is(.fq-hero, .fq-artist-hero, .fq-np-root.is-canvas-mode, .fq-np-root.is-lyrics-mode) .fq-icon-btn,
+[data-mode='light'] :is(.fq-hero, .fq-artist-hero, .fq-np-root.is-canvas-mode, .fq-np-root.is-lyrics-mode) .fq-chip:not(.fq-chip-accent) {
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0.03));
+  border-color: rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 3px 10px rgba(0, 0, 0, 0.18);
+  color: #d4d4df;
+}
+[data-mode='light'] :is(.fq-hero, .fq-artist-hero, .fq-np-root.is-canvas-mode, .fq-np-root.is-lyrics-mode) .fq-icon-btn:hover {
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.18), rgba(var(--accent-rgb), 0.10));
+  border-color: rgba(255, 255, 255, 0.26);
+  color: #ffffff;
+}
+[data-mode='light'] :is(.fq-np-root.is-canvas-mode, .fq-np-root.is-lyrics-mode) .fq-scrubber-track,
+[data-mode='light'] :is(.fq-np-root.is-canvas-mode, .fq-np-root.is-lyrics-mode) .fq-scrubber.is-active .fq-scrubber-track {
+  background: rgba(255, 255, 255, 0.18);
+}
+
 /* Hyper mode (solid surfaces) in light */
 html[data-mode='light'].fq-hyper .fq-sidebar,
 html[data-mode='light'].fq-hyper .fq-dock,
@@ -534,6 +604,9 @@ html[data-mode='light'].fq-hyper .ls-glass {
   border-color: rgba(20, 22, 34, 0.13) !important;
   box-shadow: none !important;
 }
+html[data-mode='light'].fq-hyper .fq-btn {
+  color: #141622 !important;
+}
 html[data-mode='light'].fq-hyper .fq-btn:hover,
 html[data-mode='light'].fq-hyper .fq-icon-btn:hover,
 html[data-mode='light'].fq-hyper .fq-mini-btn:hover,
@@ -542,6 +615,7 @@ html[data-mode='light'].fq-hyper .fq-btn-ghost:hover,
 html[data-mode='light'].fq-hyper .glass-pill:hover {
   background: #eff2f8 !important;
   border-color: rgba(20, 22, 34, 0.22) !important;
+  color: #0c0d14 !important;
 }
 html[data-mode='light'].fq-hyper .fq-btn-ghost {
   background: transparent !important;
@@ -589,8 +663,39 @@ html[data-mode='light'].fq-hyper .fq-scrubber-thumb {
   background: #ffffff !important;
   border: 2px solid var(--accent-cyan) !important;
 }
-html[data-mode='light'].fq-hyper .fq-hero {
+html[data-mode='light'].fq-hyper .fq-hero,
+html[data-mode='light'].fq-hyper .fq-artist-hero {
   background: #0d0e15 !important;
+}
+html[data-mode='light'].fq-hyper :is(.fq-hero, .fq-artist-hero, .fq-np-root.is-canvas-mode, .fq-np-root.is-lyrics-mode) .fq-btn,
+html[data-mode='light'].fq-hyper :is(.fq-hero, .fq-artist-hero, .fq-np-root.is-canvas-mode, .fq-np-root.is-lyrics-mode) .fq-icon-btn,
+html[data-mode='light'].fq-hyper :is(.fq-hero, .fq-artist-hero, .fq-np-root.is-canvas-mode, .fq-np-root.is-lyrics-mode) .fq-chip:not(.fq-chip-accent) {
+  background: #171a22 !important;
+  border-color: rgba(255, 255, 255, 0.18) !important;
+  color: #f3f3f5 !important;
+}
+html[data-mode='light'].fq-hyper :is(.fq-hero, .fq-artist-hero, .fq-np-root.is-canvas-mode, .fq-np-root.is-lyrics-mode) .fq-btn:hover,
+html[data-mode='light'].fq-hyper :is(.fq-hero, .fq-artist-hero, .fq-np-root.is-canvas-mode, .fq-np-root.is-lyrics-mode) .fq-icon-btn:hover,
+html[data-mode='light'].fq-hyper :is(.fq-hero, .fq-artist-hero, .fq-np-root.is-canvas-mode, .fq-np-root.is-lyrics-mode) .fq-btn-ghost:hover {
+  background: #212530 !important;
+  border-color: rgba(255, 255, 255, 0.28) !important;
+  color: #ffffff !important;
+}
+html[data-mode='light'].fq-hyper :is(.fq-hero, .fq-artist-hero, .fq-np-root.is-canvas-mode, .fq-np-root.is-lyrics-mode) .fq-btn-ghost {
+  background: transparent !important;
+  border-color: rgba(255, 255, 255, 0.20) !important;
+  color: #f3f3f5 !important;
+}
+html[data-mode='light'].fq-hyper :is(.fq-hero, .fq-artist-hero, .fq-np-root.is-canvas-mode, .fq-np-root.is-lyrics-mode) .fq-btn-primary,
+html[data-mode='light'].fq-hyper :is(.fq-hero, .fq-artist-hero, .fq-np-root.is-canvas-mode, .fq-np-root.is-lyrics-mode) .fq-btn-primary:hover,
+html[data-mode='light'].fq-hyper :is(.fq-hero, .fq-artist-hero, .fq-np-root.is-canvas-mode, .fq-np-root.is-lyrics-mode) .fq-btn-accent,
+html[data-mode='light'].fq-hyper :is(.fq-hero, .fq-artist-hero, .fq-np-root.is-canvas-mode, .fq-np-root.is-lyrics-mode) .fq-btn-accent:hover {
+  background: var(--accent-cyan) !important;
+  border-color: var(--accent-cyan) !important;
+  color: var(--accent-ink) !important;
+}
+html[data-mode='light'].fq-hyper :is(.fq-np-root.is-canvas-mode, .fq-np-root.is-lyrics-mode) .fq-scrubber-track {
+  background: rgba(255, 255, 255, 0.18) !important;
 }
 
 [data-mode='light'] .fq-atmos-badge span {
