@@ -202,8 +202,8 @@ export const ChristmasOverlay: React.FC = React.memo(() => {
         }
         .fq-xmas-snowmen {
           position: fixed;
-          right: 22px;
-          bottom: calc(var(--playerbar-height, 92px) - 2px);
+          right: 18px;
+          bottom: var(--playerbar-height, 84px);
           display: flex;
           align-items: flex-end;
           gap: 6px;
@@ -212,8 +212,8 @@ export const ChristmasOverlay: React.FC = React.memo(() => {
         }
         .fq-xmas-bank-left {
           position: fixed;
-          left: 10px;
-          bottom: calc(var(--playerbar-height, 92px) - 2px);
+          left: 4px;
+          bottom: var(--playerbar-height, 84px);
           pointer-events: none;
           opacity: 0.92;
         }

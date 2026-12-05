@@ -3,12 +3,12 @@
    to revert). Goals: calmer hierarchy, better laptop fit, wide-monitor polish.
    ========================================================================== */
 :root {
-  --playerbar-height: 92px;
+  --playerbar-height: 84px;
   --sidebar-width: 236px;
   --radius-card: 16px;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
 }
-@media (max-height: 760px) { :root { --playerbar-height: 80px; } }
+@media (max-height: 760px) { :root { --playerbar-height: 76px; } }
 
 html { color-scheme: dark; }
 body { font-feature-settings: 'cv11', 'ss01', 'tnum' 0; -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
@@ -62,8 +62,8 @@ button:focus:not(:focus-visible) { outline: none; }
 .fq-hero-title { letter-spacing: -0.02em; }
 @media (max-height: 760px) { .fq-hero { max-height: 280px; } }
 
-/* ---- Player dock: slimmer on laptops --------------------------------- */
-.fq-dock { box-shadow: 0 -10px 40px rgba(0,0,0,.35), 0 0 0 1px rgba(var(--ink-rgb), .07); }
+/* ---- Player dock: slimmer flush bottom bar ----------------------------- */
+.fq-dock { box-shadow: none; }
 @media (max-height: 760px) { .fq-dock-art { transform: scale(.9); transform-origin: left center; } }
 
 /* ---- Scrollbars & selection ------------------------------------------ */
