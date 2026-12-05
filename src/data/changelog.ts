@@ -13,6 +13,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '3.3.8',
+    date: '2026-12-05',
+    title: 'Balanced bass restored — tighter low end, same clean mastering',
+    items: [
+      'Reverted the v3.3.7 bass retune: the 60 Hz sub-shelf is back to +18 dB and the 100 Hz kick punch to +8 dB at full boost, so the low end stays warm and tight instead of boomy.',
+      'Restored the previous headroom curve (bass 18, HD 5.0, width 3.5) and mastering limiter (-2.0 dB threshold, 4 dB knee, 20:1, 3 ms attack, 200 ms release, 0.95 ceiling) so peaks are caught cleanly without pumping.',
+      'At the default 40% bass booster this is +7.2 dB sub and +3.2 dB kick punch — the balance FreQ shipped before 3.3.7.',
+      'No other changes: flavours, HD 3D / QHD 4D presets, playback and desktop integration are unchanged from 3.3.7.',
+    ],
+  },
+  {
     version: '3.3.7',
     date: '2026-12-04',
     title: 'Restored punchy sub-bass, kick impact & transient-friendly mastering limiter',

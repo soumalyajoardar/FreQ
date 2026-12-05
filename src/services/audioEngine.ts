@@ -88,8 +88,8 @@ class AudioEngine {
   private snrRate: number = 0.8;
   private snrReverb: number = 0.55;
   private nightcoreRate: number = 1.2;
-  // Bass booster (0–1). Scales dual-stage sub-shelf (58 Hz up to +20 dB) and tactile punch (95 Hz up to +14 dB).
-  // Default is 0.4 (+8.0 dB sub, +5.6 dB kick punch) for deep, tight, punchy bass.
+  // Bass booster (0–1). Scales dual-stage sub-shelf (60 Hz up to +18 dB) and tactile punch (100 Hz up to +8 dB).
+  // Default is 0.4 (+7.2 dB sub, +3.2 dB kick punch) for deep, undistorted bass.
   private bassBoost: number = 0.4;
   // Stereo widener amount (0–1): 0 = normal stereo, 1 = ultra wide 3D stage
   private stereoWidth: number = 0.35;
@@ -197,19 +197,19 @@ class AudioEngine {
       this.highpassNode.frequency.value = 24;
       this.highpassNode.Q.value = 0.707;
 
-      // Sub-bass warmth & foundation (58 Hz lowshelf, up to +20 dB) for
-      // deep low-end weight without clouding midrange vocals.
+      // Sub-bass warmth & foundation (60 Hz lowshelf). Capped at +18 dB so
+      // the limiter always has room to work without smearing the low end.
       this.bassNode = this.audioCtx.createBiquadFilter();
       this.bassNode.type = 'lowshelf';
-      this.bassNode.frequency.value = 58;
+      this.bassNode.frequency.value = 60;
       this.bassNode.Q.value = 0.707;
       this.bassNode.gain.value = 0;
 
-      // Tactile punch & kick-drum chest impact (95 Hz peaking, up to +14 dB)
+      // Tactile punch & kick-drum chest impact (100 Hz peaking, up to +8 dB)
       this.bassPunchNode = this.audioCtx.createBiquadFilter();
       this.bassPunchNode.type = 'peaking';
-      this.bassPunchNode.frequency.value = 95;
-      this.bassPunchNode.Q.value = 0.85;
+      this.bassPunchNode.frequency.value = 100;
+      this.bassPunchNode.Q.value = 0.9;
       this.bassPunchNode.gain.value = 0;
 
       this.masterGainNode = this.audioCtx.createGain();
@@ -366,18 +366,20 @@ class AudioEngine {
       this.headroomNode = this.audioCtx.createGain();
       this.headroomNode.gain.value = 1.0;
 
-      // 2. Studio Mastering Peak Limiter — soft knee and 10 ms attack preserve
-      //    kick-drum beater punch while catching sustained peaks transparently.
+      // 2. Studio Mastering Peak Limiter — gentle knee, fast catch, slow
+      //    release. No always-on waveshaper: a permanent tanh curve colours
+      //    every sample and is the main source of the "grainy" high-volume
+      //    distortion. Headroom + this limiter keep peaks controlled cleanly.
       this.limiterNode = this.audioCtx.createDynamicsCompressor();
-      this.limiterNode.threshold.value = -1.5;
-      this.limiterNode.knee.value = 8;
-      this.limiterNode.ratio.value = 12.0;
-      this.limiterNode.attack.value = 0.010; // 10ms preserves kick transient punch
-      this.limiterNode.release.value = 0.12; // 120ms release avoids low-end pumping
+      this.limiterNode.threshold.value = -2.0;
+      this.limiterNode.knee.value = 4;
+      this.limiterNode.ratio.value = 20.0;
+      this.limiterNode.attack.value = 0.003; // 3ms fast transient catch
+      this.limiterNode.release.value = 0.2; // 200ms smooth release (no pumping)
 
-      // 3. True-peak ceiling (-0.35 dBFS) to eliminate DAC intersample clipping
+      // 3. True-peak ceiling (-0.45 dBFS) to eliminate DAC intersample clipping
       this.finalGainNode = this.audioCtx.createGain();
-      this.finalGainNode.gain.value = 0.96;
+      this.finalGainNode.gain.value = 0.95;
 
       // 4. App volume — post-limiter so the volume knob can never clip or
       //    re-drive the DSP stages. Max output stays below full scale.
@@ -979,13 +981,14 @@ class AudioEngine {
     const t = this.audioCtx.currentTime;
     const boost = this.hyperBypass ? 0 : this.bassBoost;
     if (this.bassNode) {
-      // 58 Hz sub-shelf: deep low-end foundation, up to +20 dB
-      const subGain = boost * 20;
+      // 60 Hz sub-shelf: deep low-end foundation, up to +18 dB
+      const subGain = boost * 18;
       this.bassNode.gain.setTargetAtTime(subGain, t, 0.05);
     }
     if (this.bassPunchNode) {
-      // 95 Hz tactile punch: tight kick-drum chest impact, up to +14 dB
-      const punchGain = boost * 14;
+      // 100 Hz tactile punch: chest impact, up to +8 dB. Kept lower than the
+      // sub shelf so the low end stays tight instead of turning to mud.
+      const punchGain = boost * 8;
       this.bassPunchNode.gain.setTargetAtTime(punchGain, t, 0.05);
     }
     this.masterGainNode.gain.setTargetAtTime(1.0, t, 0.05);
@@ -1023,26 +1026,25 @@ class AudioEngine {
   }
 
   // Dynamic Headroom Scaling:
-  // Protects the mastering limiter when multiple heavy boosts stack, while
-  // letting normal/QHD bass boosts stay full-strength above unity.
+  // Balances high boost levels (bass, HD air, and wide stereo) before the
+  // limiter. Prevents clipping, intermodulation distortion, and pumping.
   private applyHeadroom() {
     if (!this.audioCtx || !this.headroomNode) return;
     if (this.hyperBypass) {
       this.headroomNode.gain.setTargetAtTime(1, this.audioCtx.currentTime, 0.05);
       return;
     }
-    const bassDb = this.bassBoost * 16;
-    const hdDb = this.hdClarity * 3.0;
-    const widthDb = this.stereoWidth * 1.5;
-    const eqDb = this.audioMode === 'NORMAL' ? 0 : Math.max(0, ...this.eqGains) * 0.8;
+    const bassDb = this.bassBoost * 18;
+    const hdDb = this.hdClarity * 5.0;
+    const widthDb = this.stereoWidth * 3.5;
+    const eqDb = this.audioMode === 'NORMAL' ? 0 : Math.max(0, ...this.eqGains);
     const trimDb = this.audioMode === 'NORMAL'
       ? 0
       : Math.max(0, this.trackTrims[this.currentTrack?.id || ''] || 0);
     const totalBoost = bassDb + hdDb + widthDb + eqDb + trimDb;
-    // Allow modest boosts without pulling the kick punch below unity; ramp
-    // attenuation cleanly above 4 dB of stacked boost demand.
-    const excess = Math.max(0, totalBoost - 4.0);
-    const reductionDb = -Math.min(10, excess * 0.42);
+    // Discreet attenuation that tracks the boost: keeps the limiter in its
+    // linear region, so transients stay punchy instead of clipping.
+    const reductionDb = -Math.min(12, totalBoost * 0.55);
     this.headroomNode.gain.setTargetAtTime(
       Math.pow(10, reductionDb / 20),
       this.audioCtx.currentTime,
