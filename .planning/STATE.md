@@ -32,3 +32,4 @@
 | 261205-fix-light-tints | 2026-12-05 | complete | Fix light-theme dark tints on buttons, timelines, PartyView, Hyper mode, and Player screen blur |
 | 261205-release-v4.0.0 | 2026-12-05 | complete | Release FreQ Desktop v4.0.0 (changelog, dist installers, freq release sync, tag & GitHub Release) |
 | 261210-fix-unavailable-songs | 2026-12-10 | complete | Fix yt-dlp 2026.12.06 player_skip extraction failures, search self-abort, Saavn mismatch, and auto-heal recovery |
+| 261210-release-v4.1.2 | 2026-12-10 | in_progress | Release FreQ Desktop v4.1.2 on GitHub (changelog, dist installers, freq release sync, tag & GitHub Release) |

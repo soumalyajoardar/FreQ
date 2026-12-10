@@ -15,8 +15,10 @@ export const CHANGELOG: ChangelogEntry[] = [
   {
     version: '4.1.2',
     date: '2026-12-10',
-    title: 'Taskbar icon fix',
+    title: 'Playback reliability fix for unavailable songs & taskbar icon fix',
     items: [
+      'Fixed many songs failing as "Song unavailable" after yt-dlp auto-updated to 2026.12.06: replaced the crashing fast player_skip flag with default multi-client extraction, progressive non-HLS stream filtering, and fail-fast handling for removed videos so alternate upload recovery kicks in immediately.',
+      'Fixed alternate-upload searches and multi-platform playlist imports cancelling their own parallel lookups, added strict song/artist verification on JioSaavn fallback streams, and let previously marked tracks automatically retry and heal inside saved playlists.',
       'Fixed: FreQ now always shows its own logo in the Windows taskbar and Alt-Tab. A leftover development shortcut that shared FreQ\'s app identity could make Windows show the default Electron icon instead; FreQ now uses its own distinct identity while developing.',
     ],
   },
