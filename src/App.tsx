@@ -57,7 +57,7 @@ import { audioEngine } from './services/audioEngine';
 import { playbackPosition } from './services/playbackPosition';
 import { initPowerMode, triggerHyperMode, useHyperMode } from './services/powerMode';
 import { HyperModeOverlay } from './components/HyperModeOverlay';
-import { partyService, PartyPrivacy } from './services/partyService';
+import { partyService, PartyMember, PartyPrivacy } from './services/partyService';
 import { DownloadedTrack, FollowedArtist, libraryStore, LibraryStore, PlayStatEntry } from './services/libraryStore';
 import { formatBytes, withLocalFile } from './services/downloads';
 import { AutoplayEngine } from './services/autoplayEngine';
@@ -332,6 +332,8 @@ export const App: React.FC = () => {
   const [isNowPlayingOpen, setIsNowPlayingOpen] = useState<boolean>(false);
   const [nowPlayingOpaque, setNowPlayingOpaque] = useState<boolean>(false);
   const [isInParty, setIsInParty] = useState<boolean>(() => partyService.isInParty());
+  const [isPartyHost, setIsPartyHost] = useState<boolean>(() => partyService.getIsHost());
+  const [partyMembers, setPartyMembers] = useState<PartyMember[]>(() => partyService.getMembers());
   const [partyMembersCount, setPartyMembersCount] = useState<number>(() => partyService.getMembers().length);
   const [partyPrivacy, setPartyPrivacy] = useState<PartyPrivacy>(() => partyService.getPrivacy());
   const [isQueueOpen, setIsQueueOpen] = useState<boolean>(false);
@@ -811,6 +813,22 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isPlaying, isNowPlayingOpen, isQueueOpen, isAddToPlaylistOpen, isMuted, volume, isPaletteOpen, isCreatePlaylistOpen, renamePlaylistId, pendingDeletePlaylistId]);
 
+  const buildDiscordPartyPayload = () => {
+    const code = partyService.getPartyCode();
+    if (!partyService.isInParty() || !code) return undefined;
+    const members = partyService.getMembers();
+    const hostMember = members.find(m => m.isHost);
+    return {
+      code,
+      size: members.length || 1,
+      max: 5,
+      isHost: partyService.getIsHost(),
+      privacy: partyService.getPrivacy(),
+      hostName: hostMember?.name || partyService.getHostName(),
+      listeners: members.filter(m => !m.isHost).map(m => m.name),
+    };
+  };
+
   // Synchronize Discord Rich Presence with current playback state.
   // No track → browsing presence (handled main-side). Any real
   // interaction pokes the 5-minute AFK clock (throttled).
@@ -847,13 +865,7 @@ export const App: React.FC = () => {
         isPlaying: playing,
         position: reportedPos,
         audioMode,
-        party: isInParty && partyService.getPartyCode() ? {
-          code: partyService.getPartyCode()!,
-          size: partyMembersCount || 1,
-          max: 5,
-          isHost: partyService.getIsHost(),
-          privacy: partyService.getPrivacy(),
-        } : undefined,
+        party: buildDiscordPartyPayload(),
       });
     };
 
@@ -865,13 +877,7 @@ export const App: React.FC = () => {
         isPlaying: false,
         position: 0,
         audioMode,
-        party: !privateMode && isInParty && partyService.getPartyCode() ? {
-          code: partyService.getPartyCode()!,
-          size: partyMembersCount || 1,
-          max: 5,
-          isHost: partyService.getIsHost(),
-          privacy: partyService.getPrivacy(),
-        } : undefined,
+        party: !privateMode ? buildDiscordPartyPayload() : undefined,
       });
       return clearPausedTimer;
     }
@@ -899,7 +905,7 @@ export const App: React.FC = () => {
     }, 600);
 
     return clearPausedTimer;
-  }, [currentTrack, isPlaying, duration, audioMode, privateMode, isTrackLoading, isInParty, partyMembersCount, partyPrivacy]);
+  }, [currentTrack, isPlaying, duration, audioMode, privateMode, isTrackLoading, isInParty, isPartyHost, partyMembers, partyMembersCount, partyPrivacy]);
 
   useEffect(() => {
     if (!window.electronAPI?.pokeDiscordPresence) return;
@@ -1429,13 +1435,7 @@ export const App: React.FC = () => {
         isPlaying,
         position: sec,
         audioMode,
-        party: isInParty && partyService.getPartyCode() ? {
-          code: partyService.getPartyCode()!,
-          size: partyMembersCount || 1,
-          max: 5,
-          isHost: partyService.getIsHost(),
-          privacy: partyService.getPrivacy(),
-        } : undefined,
+        party: buildDiscordPartyPayload(),
       });
     }
   };
@@ -1915,7 +1915,51 @@ export const App: React.FC = () => {
   // Listen Together Party Sync Listener (Guests mirror Host playback & timeline in real-time)
   useEffect(() => {
     const unsubSync = partyService.onSyncEvent(ev => {
-      // Host broadcasts, so ignore our own sync events
+      if (ev.type === 'hostChanged') {
+        partyNextPreloadKeyRef.current = null;
+        if (ev.member?.id === partyService.getMyMemberId()) {
+          audioEngine.setSyncRateMultiplier(1.0);
+          partyTrackSyncRef.current = null;
+          partyService.updateLocalPlaybackStatus(
+            audioEngine.getCurrentTime(),
+            isPlayingRef.current,
+            currentTrackRef.current,
+          );
+          pushToast('You are now the party host', 'success');
+        } else {
+          if (ev.previousHostId === partyService.getMyMemberId()) {
+            partyPlaybackDesiredRef.current = isPlayingRef.current;
+            partyTrackSyncRef.current = currentTrackRef.current
+              ? {
+                  trackId: currentTrackRef.current.id,
+                  hostPos: audioEngine.getCurrentTime(),
+                  hostTimestamp: Date.now(),
+                  isPlaying: isPlayingRef.current,
+                }
+              : null;
+          }
+          if (ev.member) {
+            pushToast(`${ev.member.name} is now the party host`, 'info');
+          }
+        }
+        return;
+      }
+
+      if (ev.type === 'memberJoined') {
+        if (ev.member) {
+          pushToast(`${ev.member.name} joined the party`, 'success');
+        }
+        return;
+      }
+
+      if (ev.type === 'memberLeft') {
+        if (ev.member) {
+          pushToast(`${ev.member.name} left the party.`, 'info');
+        }
+        return;
+      }
+
+      // Host broadcasts, so ignore playback sync events aimed at guests
       if (partyService.getIsHost()) return;
 
       // Guest: warm the announced next track's stream in the background so
@@ -2050,20 +2094,6 @@ export const App: React.FC = () => {
           break;
         }
 
-        case 'memberJoined': {
-          if (ev.member) {
-            pushToast(`${ev.member.name} joined the party`, 'success');
-          }
-          break;
-        }
-
-        case 'memberLeft': {
-          if (ev.member) {
-            pushToast(`${ev.member.name} left the party.`, 'info');
-          }
-          break;
-        }
-
         case 'kicked': {
           pushToast(ev.reason || 'You have been removed from the party.', 'danger');
           break;
@@ -2078,7 +2108,10 @@ export const App: React.FC = () => {
 
     const unsubParty = partyService.subscribe(() => {
       setIsInParty(partyService.isInParty());
-      setPartyMembersCount(partyService.getMembers().length);
+      setIsPartyHost(partyService.getIsHost());
+      const nextMembers = partyService.getMembers();
+      setPartyMembers(nextMembers);
+      setPartyMembersCount(nextMembers.length);
       setPartyPrivacy(partyService.getPrivacy());
     });
 
@@ -2269,7 +2302,7 @@ export const App: React.FC = () => {
           currentTrack={currentTrack}
           isPlaying={isPlaying}
           isLoading={isTrackLoading}
-          disablePlayPause={(isInParty && !partyService.getIsHost()) || !currentTrack}
+          disablePlayPause={(isInParty && !isPartyHost) || !currentTrack}
           onPlayPause={handlePlayPause}
           onExpand={exitMiniPlayer}
           onClose={() => window.electronAPI?.closeWindow()}
@@ -2635,7 +2668,7 @@ export const App: React.FC = () => {
         onOpenParty={() => handleNavigate('party')}
         isInParty={isInParty}
         partyMembersCount={partyMembersCount}
-        isPartyGuest={isInParty && !partyService.getIsHost()}
+        isPartyGuest={isInParty && !isPartyHost}
         onOpenMiniPlayer={enterMiniPlayer}
         onOpenArtist={name => { void openArtistByName(name); }}
       />

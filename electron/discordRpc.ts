@@ -22,10 +22,32 @@ export interface DiscordActivityPayload {
     // Public parties expose a Discord join secret so friends can join from
     // the presence itself. Private parties deliberately omit it.
     privacy?: 'public' | 'private';
+    hostName?: string;
+    listeners?: string[];
   };
 }
 
-class DiscordRpcManager {
+/**
+ * Formats the third RPC line for a Listen Together party: host name and all
+ * non-host listener names, clamped within Discord's 128-character asset text limit.
+ */
+export function formatPartyRoster(party: NonNullable<DiscordActivityPayload['party']>): string {
+  const rawHost = (party.hostName || '').trim();
+  const listeners = Array.isArray(party.listeners)
+    ? party.listeners.map(name => (name || '').trim()).filter(Boolean)
+    : [];
+  if (!rawHost && listeners.length === 0) {
+    return `FreQ Party (${party.size || 1}/${party.max || 5})`.slice(0, 128);
+  }
+  const host = rawHost || 'Host';
+  const text = listeners.length > 0
+    ? `Host: ${host} • Listeners: ${listeners.join(', ')}`
+    : `Host: ${host}`;
+  if (text.length <= 128) return text;
+  return `${text.slice(0, 127).trimEnd()}…`;
+}
+
+export class DiscordRpcManager {
   private client: Client | null = null;
   private isConnected = false;
   private isConnecting = false;
@@ -49,6 +71,8 @@ class DiscordRpcManager {
   private lastInParty = false;
   private lastPartySize = 0;
   private lastPartyPrivacy: 'public' | 'private' | null = null;
+  private lastPartyRosterKey = '';
+  private lastIsHost = false;
   // Latest joinable party (public only). Used to auto-approve "Ask to Join".
   private joinableParty: { code: string; privacy: 'public' | 'private' } | null = null;
   private joinListener: ((code: string) => void) | null = null;
@@ -70,9 +94,11 @@ class DiscordRpcManager {
     return next;
   }
 
-  constructor() {
-    this.connect();
-    this.startAfkLoop();
+  constructor(options?: { autoConnect?: boolean }) {
+    if (options?.autoConnect !== false) {
+      this.connect();
+      this.startAfkLoop();
+    }
   }
 
   // Any user interaction resets the 5-minute AFK clock. If we were
@@ -128,7 +154,11 @@ class DiscordRpcManager {
     this.lastPlaying = false;
     this.showingAfk = false;
     this.joinableParty = null;
+    this.lastInParty = false;
+    this.lastPartySize = 0;
     this.lastPartyPrivacy = null;
+    this.lastPartyRosterKey = '';
+    this.lastIsHost = false;
     // Invalidate any queued/in-flight track write so a late "Playing" can
     // never repaint over the browsing presence.
     this.activitySeq += 1;
@@ -287,10 +317,14 @@ class DiscordRpcManager {
     const currentPrivacy = payload?.party
       ? (payload.party.privacy === 'public' ? 'public' : 'private')
       : null;
+    const currentRosterKey = payload?.party ? formatPartyRoster(payload.party) : '';
+    const currentIsHost = !!payload?.party?.isHost;
     const partyChanged =
       inParty !== this.lastInParty ||
       currentPartySize !== this.lastPartySize ||
-      currentPrivacy !== this.lastPartyPrivacy;
+      currentPrivacy !== this.lastPartyPrivacy ||
+      currentRosterKey !== this.lastPartyRosterKey ||
+      currentIsHost !== this.lastIsHost;
 
     if (!payload || !payload.track || !payload.track.title) {
       this.lastPlaying = false;
@@ -303,6 +337,8 @@ class DiscordRpcManager {
         this.lastInParty = false;
         this.lastPartySize = 0;
         this.lastPartyPrivacy = null;
+        this.lastPartyRosterKey = '';
+        this.lastIsHost = false;
         this.joinableParty = null;
         this.showBrowsing();
       }
@@ -378,7 +414,7 @@ class DiscordRpcManager {
     this.applyActivity(payload);
   }
 
-  public async applyPartyIdle(party: { code: string; size: number; max?: number; privacy?: 'public' | 'private' }) {
+  public async applyPartyIdle(party: NonNullable<DiscordActivityPayload['party']>) {
     if (!this.client || !this.client.user || !this.isConnected || !this.isEnabled) return;
     const privacy = party.privacy === 'public' ? 'public' : 'private';
     const previousPrivacy = this.joinableParty?.code === party.code ? this.joinableParty.privacy : null;
@@ -390,6 +426,7 @@ class DiscordRpcManager {
           (privacy === 'public' ? ' (joinable from Discord)' : ' (code only)')
       );
     }
+    const rosterText = formatPartyRoster(party);
     // Supersede any older queued write, exactly like applyActivity does —
     // otherwise a stale presence can land after this one.
     const seq = ++this.activitySeq;
@@ -405,12 +442,12 @@ class DiscordRpcManager {
           // exposes the invite action, so a public party is published as a
           // joinable Playing session instead.
           type: privacy === 'public' ? 0 : 2,
-          details: `${partySize}/${partyMax} (${privacy === 'public' ? 'Public' : 'Private'})`,
-          state: privacy === 'public' ? 'Waiting for song to start · joinable' : 'Waiting for song to start',
+          details: 'Waiting for song to start',
+          state: `${partySize}/${partyMax} (${privacy === 'public' ? 'Public · joinable' : 'Private'})`,
           largeImageKey: 'freq_logo',
-          largeImageText: `FreQ Party #${party.code}`,
+          largeImageText: rosterText,
           smallImageKey: 'freq_logo',
-          smallImageText: `Party (${partySize}/5)`,
+          smallImageText: `Party (${partySize}/${partyMax})`,
           partyId: `freq_party_${party.code}`,
           partySize,
           partyMax,
@@ -420,10 +457,13 @@ class DiscordRpcManager {
           // shows "supports game invites" but the + invite menu stays empty.
           instance: true,
         });
+        if (seq !== this.activitySeq) return;
         this.lastUpdateTimestamp = Date.now();
         this.lastInParty = true;
         this.lastPartySize = partySize;
         this.lastPartyPrivacy = privacy;
+        this.lastPartyRosterKey = rosterText;
+        this.lastIsHost = !!party.isHost;
       } catch (err: any) {
         console.warn('[Discord RPC] party idle warning:', err.message || err);
       }
@@ -462,9 +502,9 @@ class DiscordRpcManager {
 
     // Layout:
     // When in a party:
-    // Line 1 (heading): "X/5 (Public|Private)"
-    // Line 2: Song title
-    // Line 3: Artist name
+    // Line 1 (heading): Song title
+    // Line 2: Artist name
+    // Line 3: Host & listener names
     // When not in a party:
     // Line 1 (heading): Song title
     // Line 2: Artist name
@@ -473,16 +513,12 @@ class DiscordRpcManager {
     const songTitle = (track.title || 'Unknown Track').trim();
     const artistName = (track.artist || 'Unknown Artist').trim();
 
-    const details = inParty
-      ? `${partySize}/${partyMax} (${partyPrivacy === 'public' ? 'Public' : 'Private'})`.slice(0, 128)
-      : songTitle.slice(0, 128);
+    const details = songTitle.slice(0, 128);
 
-    const state = inParty
-      ? (isPlaying ? songTitle : `${songTitle} (Paused)`).slice(0, 128)
-      : (isPlaying ? artistName : `${artistName} (Paused)`).slice(0, 128);
+    const state = (isPlaying ? artistName : `${artistName} (Paused)`).slice(0, 128);
 
     const largeImageText = inParty
-      ? artistName.slice(0, 128)
+      ? formatPartyRoster(party!)
       : (track.album || artistName || 'FreQ Music').slice(0, 128);
 
     const partyConfig = inParty
@@ -497,8 +533,9 @@ class DiscordRpcManager {
         }
       : {};
 
-    let smallText = inParty ? `Party (${partySize}/5) • ${flavorLabel}` : flavorLabel;
-    if (!isPlaying) smallText = inParty ? `Party (${partySize}/5) • Paused` : 'Paused';
+    const partyBadge = `Party (${partySize}/${partyMax} · ${partyPrivacy === 'public' ? 'Public' : 'Private'})`;
+    let smallText = inParty ? `${partyBadge} • ${flavorLabel}` : flavorLabel;
+    if (!isPlaying) smallText = inParty ? `${partyBadge} • Paused` : 'Paused';
 
     return this.enqueueWrite(async () => {
       // A newer state was queued while this one waited — don't write stale data.
@@ -520,12 +557,12 @@ class DiscordRpcManager {
             // Public parties are published as Playing sessions so Discord
             // exposes the Join button; solo listening stays a Listening card.
             type: inParty && partyPrivacy === 'public' ? 0 : 2,
-            details, // Line 1: Heading ("X/5 (Public|Private)" or song title)
-            state, // Line 2: Song title (or artist if solo)
+            details, // Line 1: Song title
+            state, // Line 2: Artist name
             startTimestamp, // Timeline start
             endTimestamp, // Timeline end (renders live countdown timeline at the bottom)
             largeImageKey: track.artworkUrl || undefined,
-            largeImageText, // Line 3: Artist name (or album if solo)
+            largeImageText, // Line 3: Party roster (in party) or album (solo)
             smallImageKey: 'freq_logo', // FreQ app icon
             smallImageText: smallText.slice(0, 128),
             ...partyConfig,
@@ -556,6 +593,8 @@ class DiscordRpcManager {
         this.lastInParty = inParty;
         this.lastPartySize = partySize;
         this.lastPartyPrivacy = inParty ? partyPrivacy : null;
+        this.lastPartyRosterKey = inParty ? largeImageText : '';
+        this.lastIsHost = inParty ? !!party?.isHost : false;
         this.lastUpdateTimestamp = Date.now();
       } catch (err: any) {
         console.warn('[Discord RPC] setActivity warning:', err.message || err);
@@ -568,7 +607,11 @@ class DiscordRpcManager {
     this.lastPlaying = false;
     this.showingAfk = false;
     this.joinableParty = null;
+    this.lastInParty = false;
+    this.lastPartySize = 0;
     this.lastPartyPrivacy = null;
+    this.lastPartyRosterKey = '';
+    this.lastIsHost = false;
     // Invalidate any queued/in-flight track write so it cannot repaint after
     // the presence has been cleared.
     this.activitySeq += 1;
@@ -607,8 +650,14 @@ class DiscordRpcManager {
     this.isConnecting = false;
     this.joinEventsBound = false;
     this.joinableParty = null;
+    this.lastInParty = false;
+    this.lastPartySize = 0;
     this.lastPartyPrivacy = null;
+    this.lastPartyRosterKey = '';
+    this.lastIsHost = false;
   }
 }
 
-export const discordRpcManager = new DiscordRpcManager();
+export const discordRpcManager = new DiscordRpcManager({
+  autoConnect: process.env.FREQ_DISCORD_RPC_NO_AUTOCONNECT !== '1',
+});

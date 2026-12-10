@@ -510,6 +510,9 @@ class AudioEngine {
 
   public setSyncRateMultiplier(multiplier: number) {
     this.syncRateMultiplier = Math.max(0.85, Math.min(1.15, multiplier));
+    if (Math.abs(this.syncRateMultiplier - 1.0) < 0.001) {
+      this.targetSyncTime = null;
+    }
     this.updateEffectivePlaybackRate();
   }
 

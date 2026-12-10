@@ -31,7 +31,17 @@ export type PartyStatus = 'idle' | 'connecting' | 'connected' | 'error';
 export type PartyPrivacy = 'public' | 'private';
 
 export interface PartySyncEvent {
-  type: 'track' | 'playState' | 'seek' | 'timelineSync' | 'reaction' | 'memberJoined' | 'memberLeft' | 'kicked' | 'hostEnded';
+  type:
+    | 'track'
+    | 'playState'
+    | 'seek'
+    | 'timelineSync'
+    | 'reaction'
+    | 'memberJoined'
+    | 'memberLeft'
+    | 'kicked'
+    | 'hostEnded'
+    | 'hostChanged';
   track?: MediaTrack;
   /** Host's upcoming track, sent ahead in the last 30s so guests can pre-resolve its stream. */
   nextTrack?: MediaTrack | null;
@@ -40,6 +50,7 @@ export interface PartySyncEvent {
   timestamp?: number;
   reaction?: PartyReaction;
   member?: PartyMember;
+  previousHostId?: string;
   reason?: string;
 }
 
@@ -93,8 +104,9 @@ export class PartyService {
   private syncListeners: Set<SyncEventListener> = new Set();
   private stateListeners: Set<PartyListener> = new Set();
 
-  private heartbeatTimer: number | null = null;
-  private joinTimeoutTimer: number | null = null;
+  private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private joinTimeoutTimer: ReturnType<typeof setInterval> | null = null;
+  private hostEpoch: number = 0;
   private activeBroker: string = PRIMARY_BROKER;
   private positionGetter: (() => number) | null = null;
   private nextTrackGetter: (() => MediaTrack | null) | null = null;
@@ -144,6 +156,7 @@ export class PartyService {
     this.publish({
       type: 'PRIVACY_UPDATE',
       privacy,
+      hostEpoch: this.hostEpoch,
       senderId: this.myMemberId,
     });
     this.notifyState();
@@ -311,6 +324,7 @@ export class PartyService {
     const code = Math.floor(1000 + Math.random() * 9000).toString();
     this.partyCode = code;
     this.isHost = true;
+    this.hostEpoch = 0;
     this.status = 'connecting';
     this.errorMessage = null;
 
@@ -355,6 +369,7 @@ export class PartyService {
 
     this.partyCode = cleanCode;
     this.isHost = false;
+    this.hostEpoch = 0;
     this.status = 'connecting';
     this.errorMessage = null;
     this.notifyState();
@@ -368,20 +383,20 @@ export class PartyService {
       // Wait up to 6 seconds for host acceptance
       await new Promise<void>((resolve, reject) => {
         let attempts = 0;
-        const retryInterval = window.setInterval(() => {
+        const retryInterval = globalThis.setInterval(() => {
           if (this.status === 'connected') {
-            clearInterval(retryInterval);
+            globalThis.clearInterval(retryInterval);
             resolve();
             return;
           }
           if (this.status === 'error') {
-            clearInterval(retryInterval);
+            globalThis.clearInterval(retryInterval);
             reject(new Error(this.errorMessage || 'Failed to join party.'));
             return;
           }
           attempts++;
           if (attempts > 3) {
-            clearInterval(retryInterval);
+            globalThis.clearInterval(retryInterval);
             this.leaveParty();
             const msg = 'Party not found or Host is offline. Check the 4-digit code and try again.';
             this.errorMessage = msg;
@@ -423,11 +438,11 @@ export class PartyService {
   // --- Leave / End Party ---
   public leaveParty() {
     if (this.heartbeatTimer) {
-      clearInterval(this.heartbeatTimer);
+      globalThis.clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
     }
     if (this.joinTimeoutTimer) {
-      clearInterval(this.joinTimeoutTimer);
+      globalThis.clearInterval(this.joinTimeoutTimer);
       this.joinTimeoutTimer = null;
     }
 
@@ -449,10 +464,62 @@ export class PartyService {
 
     this.partyCode = null;
     this.isHost = false;
+    this.hostEpoch = 0;
     this.status = 'idle';
     this.errorMessage = null;
     this.members = [];
     this.notifyState();
+  }
+
+  // --- Host: Transfer Host Role to Any Listener ---
+  public transferHost(targetMemberId: string): boolean {
+    if (!this.isHost || !this.partyCode || this.status !== 'connected') return false;
+    const target = this.members.find(m => m.id === targetMemberId);
+    if (!target || target.id === this.myMemberId) return false;
+
+    // Capture live host position before relinquishing host role.
+    const livePos = this.getCurrentPosition();
+    if (this.heartbeatTimer) {
+      globalThis.clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
+
+    this.hostEpoch += 1;
+    this.members = this.members.map(m => ({
+      ...m,
+      isHost: m.id === targetMemberId,
+    }));
+    this.isHost = false;
+
+    const promoted = this.members.find(m => m.id === targetMemberId);
+    this.saveRecentParty({
+      code: this.partyCode,
+      hostName: target.name,
+      isHost: false,
+      timestamp: Date.now(),
+    });
+
+    this.notifyState();
+    this.notifySync({
+      type: 'hostChanged',
+      member: promoted,
+      previousHostId: this.myMemberId,
+    });
+
+    this.publish({
+      type: 'HOST_TRANSFER',
+      newHostId: targetMemberId,
+      previousHostId: this.myMemberId,
+      hostEpoch: this.hostEpoch,
+      members: this.members,
+      privacy: this.privacy,
+      currentTrack: this.currentTrack,
+      isPlaying: this.isPlaying,
+      position: livePos,
+      timestamp: Date.now(),
+      senderId: this.myMemberId,
+    });
+    return true;
   }
 
   // --- Host: Kick Member ---
@@ -479,6 +546,7 @@ export class PartyService {
       track,
       position,
       isPlaying,
+      hostEpoch: this.hostEpoch,
       timestamp: Date.now(),
       senderId: this.myMemberId,
     });
@@ -493,6 +561,7 @@ export class PartyService {
       type: 'PLAY_STATE',
       isPlaying,
       position: finalPos,
+      hostEpoch: this.hostEpoch,
       timestamp: Date.now(),
       senderId: this.myMemberId,
     });
@@ -505,6 +574,7 @@ export class PartyService {
       type: 'SEEK',
       position,
       isPlaying: this.isPlaying,
+      hostEpoch: this.hostEpoch,
       timestamp: Date.now(),
       senderId: this.myMemberId,
     });
@@ -529,10 +599,10 @@ export class PartyService {
 
   // --- Host Heartbeat & Periodic Sync ---
   private startHostHeartbeat() {
-    if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
+    if (this.heartbeatTimer) globalThis.clearInterval(this.heartbeatTimer);
     let syncTick = 0;
     // Continuous 2.0s timeline sync — provides real-time phase alignment with negligible bandwidth (~0.05 KB/s)
-    this.heartbeatTimer = window.setInterval(() => {
+    this.heartbeatTimer = globalThis.setInterval(() => {
       if (!this.isHost || !this.partyCode || this.status !== 'connected') return;
       syncTick++;
       const now = Date.now();
@@ -546,6 +616,7 @@ export class PartyService {
           isPlaying: true,
           currentTrackId: this.currentTrack?.id || null,
           nextTrack: this.getNextTrackHint(currentPos),
+          hostEpoch: this.hostEpoch,
           timestamp: now,
           senderId: this.myMemberId,
         });
@@ -559,7 +630,9 @@ export class PartyService {
           isPlaying: this.isPlaying,
           currentTrackId: this.currentTrack?.id || null,
           membersCount: this.members.length,
+          members: this.members,
           privacy: this.privacy,
+          hostEpoch: this.hostEpoch,
           timestamp: now,
           senderId: this.myMemberId,
         });
@@ -572,8 +645,45 @@ export class PartyService {
     this.publish({
       type: 'MEMBERS_UPDATE',
       members: this.members,
+      hostEpoch: this.hostEpoch,
+      timestamp: Date.now(),
       senderId: this.myMemberId,
     });
+  }
+
+  /**
+   * Reconciles a remote member roster snapshot with local state, preserving self
+   * membership and optionally enforcing an explicit host member ID.
+   */
+  private applyMemberRoster(incoming: PartyMember[], explicitHostId?: string): boolean {
+    const normalized: PartyMember[] = incoming
+      .filter(m => m && typeof m.id === 'string' && typeof m.name === 'string')
+      .map(m => ({
+        ...m,
+        isHost: explicitHostId ? m.id === explicitHostId : !!m.isHost,
+      }));
+
+    if (!normalized.some(m => m.id === this.myMemberId)) {
+      normalized.push({
+        id: this.myMemberId,
+        name: this.myName,
+        isHost: explicitHostId ? this.myMemberId === explicitHostId : this.isHost,
+        joinedAt: Date.now(),
+        avatarColor: this.myAvatarColor,
+      });
+    }
+
+    const changed =
+      normalized.length !== this.members.length ||
+      normalized.some((m, idx) => {
+        const prev = this.members[idx];
+        return !prev || prev.id !== m.id || prev.name !== m.name || prev.isHost !== m.isHost;
+      });
+
+    if (changed) {
+      this.members = normalized;
+    }
+    return changed;
   }
 
   // Update current playback position from the host's audio loop
@@ -731,8 +841,9 @@ export class PartyService {
         }
 
         // Add member if not already present
-        if (!this.members.some(m => m.id === newMember.id)) {
-          this.members.push(newMember);
+        const addedNewMember = !this.members.some(m => m.id === newMember.id);
+        if (addedNewMember) {
+          this.members.push({ ...newMember, isHost: false });
           this.notifyState();
           this.notifySync({ type: 'memberJoined', member: newMember });
         }
@@ -748,9 +859,15 @@ export class PartyService {
           position: livePos,
           nextTrack: this.getNextTrackHint(livePos),
           privacy: this.privacy,
+          hostEpoch: this.hostEpoch,
           timestamp: Date.now(),
           senderId: this.myMemberId,
         });
+
+        // Keep existing listeners' member lists (and Discord RPC rosters) in sync
+        if (addedNewMember) {
+          this.broadcastStateSync();
+        }
         break;
       }
 
@@ -760,11 +877,14 @@ export class PartyService {
         if (payload.targetMemberId !== this.myMemberId) return;
 
         if (this.joinTimeoutTimer) {
-          clearInterval(this.joinTimeoutTimer);
+          globalThis.clearInterval(this.joinTimeoutTimer);
           this.joinTimeoutTimer = null;
         }
 
         this.status = 'connected';
+        if (typeof payload.hostEpoch === 'number') {
+          this.hostEpoch = payload.hostEpoch;
+        }
         this.privacy = payload.privacy === 'public' ? 'public' : 'private';
         this.members = Array.isArray(payload.members) ? payload.members : [];
         // Ensure my record is in the members list
@@ -806,7 +926,7 @@ export class PartyService {
         if (payload.targetMemberId !== this.myMemberId) return;
 
         if (this.joinTimeoutTimer) {
-          clearInterval(this.joinTimeoutTimer);
+          globalThis.clearInterval(this.joinTimeoutTimer);
           this.joinTimeoutTimer = null;
         }
 
@@ -818,10 +938,118 @@ export class PartyService {
       }
 
       case 'MEMBERS_UPDATE': {
-        if (this.isHost) return;
+        if (typeof payload.hostEpoch === 'number' && payload.hostEpoch < this.hostEpoch) return;
+        const epochAdvanced = typeof payload.hostEpoch === 'number' && payload.hostEpoch > this.hostEpoch;
+        const currentHost = this.members.find(m => m.isHost);
+        if (!epochAdvanced && (this.isHost || (currentHost && payload.senderId !== currentHost.id))) return;
+
         if (Array.isArray(payload.members)) {
-          this.members = payload.members;
-          this.notifyState();
+          const prevIds = new Set(this.members.map(m => m.id));
+          const explicitHostId = epochAdvanced
+            ? payload.members.find((m: any) => m?.isHost)?.id
+            : undefined;
+          const changed = this.applyMemberRoster(payload.members, explicitHostId);
+          if (epochAdvanced) {
+            this.hostEpoch = payload.hostEpoch;
+            const amINewHost = !!this.members.find(m => m.id === this.myMemberId)?.isHost;
+            this.isHost = amINewHost;
+            if (amINewHost) {
+              this.startHostHeartbeat();
+            } else if (this.heartbeatTimer) {
+              globalThis.clearInterval(this.heartbeatTimer);
+              this.heartbeatTimer = null;
+            }
+          }
+          if (changed || epochAdvanced) {
+            this.notifyState();
+            if (this.status === 'connected') {
+              for (const m of this.members) {
+                if (m.id !== this.myMemberId && !prevIds.has(m.id)) {
+                  this.notifySync({ type: 'memberJoined', member: m });
+                }
+              }
+            }
+          }
+        }
+        break;
+      }
+
+      case 'HOST_TRANSFER': {
+        const newHostId = typeof payload.newHostId === 'string' ? payload.newHostId : '';
+        if (!newHostId) return;
+        if (typeof payload.hostEpoch === 'number' && payload.hostEpoch <= this.hostEpoch) return;
+
+        const currentHost = this.members.find(m => m.isHost);
+        const epochStep = typeof payload.hostEpoch === 'number' ? payload.hostEpoch - this.hostEpoch : 1;
+        // Reject spoofed transfers on the active epoch; allow epoch jumps > 1 to heal missed transfers.
+        if (epochStep <= 1 && currentHost && payload.senderId !== currentHost.id) return;
+
+        this.hostEpoch = typeof payload.hostEpoch === 'number' ? payload.hostEpoch : this.hostEpoch + 1;
+        if (payload.privacy === 'public' || payload.privacy === 'private') {
+          this.privacy = payload.privacy;
+        }
+        if (Array.isArray(payload.members)) {
+          this.applyMemberRoster(payload.members, newHostId);
+        } else {
+          this.members = this.members.map(m => ({ ...m, isHost: m.id === newHostId }));
+        }
+
+        const newHost = this.members.find(m => m.id === newHostId);
+        const amINewHost = newHostId === this.myMemberId;
+        this.isHost = amINewHost;
+
+        if (amINewHost) {
+          if (payload.currentTrack && !this.currentTrack) {
+            this.currentTrack = payload.currentTrack;
+          }
+          if (typeof payload.isPlaying === 'boolean') {
+            this.isPlaying = payload.isPlaying;
+          }
+          if (typeof payload.position === 'number') {
+            this.position = Math.max(0, payload.position);
+          }
+          this.startHostHeartbeat();
+          this.saveRecentParty({
+            code: this.partyCode!,
+            hostName: this.myName,
+            isHost: true,
+            timestamp: Date.now(),
+          });
+        } else {
+          if (this.heartbeatTimer) {
+            globalThis.clearInterval(this.heartbeatTimer);
+            this.heartbeatTimer = null;
+          }
+          this.saveRecentParty({
+            code: this.partyCode!,
+            hostName: newHost?.name || 'Party Host',
+            isHost: false,
+            timestamp: Date.now(),
+          });
+        }
+
+        this.notifyState();
+        this.notifySync({
+          type: 'hostChanged',
+          member: newHost,
+          previousHostId: payload.previousHostId,
+        });
+
+        if (amINewHost) {
+          // Send immediate heartbeat so any straggling peer confirms the new host without waiting 16s.
+          const livePos = this.getCurrentPosition();
+          this.publish({
+            type: 'HEARTBEAT',
+            position: livePos,
+            isPlaying: this.isPlaying,
+            currentTrackId: this.currentTrack?.id || null,
+            membersCount: this.members.length,
+            members: this.members,
+            privacy: this.privacy,
+            hostEpoch: this.hostEpoch,
+            timestamp: Date.now(),
+            senderId: this.myMemberId,
+          });
         }
         break;
       }
@@ -834,11 +1062,16 @@ export class PartyService {
         if (exiting) {
           this.notifySync({ type: 'memberLeft', member: exiting });
         }
+        if (this.isHost && exiting) {
+          this.broadcastStateSync();
+        }
         break;
       }
 
       case 'HOST_LEAVE': {
         if (this.isHost) return;
+        const currentHost = this.members.find(m => m.isHost);
+        if (currentHost && payload.senderId && payload.senderId !== currentHost.id) return;
         this.notifySync({ type: 'hostEnded', reason: 'The host has ended the party.' });
         this.leaveParty();
         break;
@@ -857,6 +1090,7 @@ export class PartyService {
 
       case 'TRACK_CHANGE': {
         if (this.isHost) return;
+        if (typeof payload.hostEpoch === 'number' && payload.hostEpoch < this.hostEpoch) return;
         if (payload.track) {
           const directPos = Math.max(0, payload.position || 0);
           this.currentTrack = payload.track;
@@ -875,6 +1109,7 @@ export class PartyService {
 
       case 'PLAY_STATE': {
         if (this.isHost) return;
+        if (typeof payload.hostEpoch === 'number' && payload.hostEpoch < this.hostEpoch) return;
         const directPos = Math.max(0, payload.position || 0);
         this.isPlaying = !!payload.isPlaying;
         this.position = directPos;
@@ -889,6 +1124,7 @@ export class PartyService {
 
       case 'SEEK': {
         if (this.isHost) return;
+        if (typeof payload.hostEpoch === 'number' && payload.hostEpoch < this.hostEpoch) return;
         const directPos = Math.max(0, payload.position || 0);
         this.position = directPos;
         this.notifySync({
@@ -902,15 +1138,53 @@ export class PartyService {
 
       case 'TIMELINE_SYNC':
       case 'HEARTBEAT': {
-        if (this.isHost) return;
-        // Host privacy can change mid-party; the heartbeat keeps stragglers
-        // (and anyone who joined before the change) in sync.
-        if (payload.type === 'HEARTBEAT' && (payload.privacy === 'public' || payload.privacy === 'private')) {
-          if (this.privacy !== payload.privacy) {
-            this.privacy = payload.privacy;
-            this.notifyState();
+        if (typeof payload.hostEpoch === 'number' && payload.hostEpoch < this.hostEpoch) return;
+        const epochAdvanced = typeof payload.hostEpoch === 'number' && payload.hostEpoch > this.hostEpoch;
+        if (this.isHost && !epochAdvanced) return;
+
+        let stateDirty = false;
+        let promotedByHeartbeat = false;
+        let recoveredHost: PartyMember | undefined;
+
+        if (payload.type === 'HEARTBEAT') {
+          if (payload.privacy === 'public' || payload.privacy === 'private') {
+            if (this.privacy !== payload.privacy) {
+              this.privacy = payload.privacy;
+              stateDirty = true;
+            }
+          }
+          if (Array.isArray(payload.members)) {
+            const explicitHostId = epochAdvanced
+              ? (payload.members.find((m: any) => m?.isHost)?.id || payload.senderId)
+              : undefined;
+            if (this.applyMemberRoster(payload.members, explicitHostId)) {
+              stateDirty = true;
+            }
+            if (epochAdvanced) {
+              this.hostEpoch = payload.hostEpoch;
+              const amINewHost = !!this.members.find(m => m.id === this.myMemberId)?.isHost;
+              this.isHost = amINewHost;
+              recoveredHost = this.members.find(m => m.isHost);
+              promotedByHeartbeat = true;
+              stateDirty = true;
+              if (amINewHost) {
+                this.startHostHeartbeat();
+              } else if (this.heartbeatTimer) {
+                globalThis.clearInterval(this.heartbeatTimer);
+                this.heartbeatTimer = null;
+              }
+            }
           }
         }
+
+        if (stateDirty) {
+          this.notifyState();
+        }
+        if (promotedByHeartbeat && recoveredHost) {
+          this.notifySync({ type: 'hostChanged', member: recoveredHost });
+        }
+        if (this.isHost) return;
+
         const directPos = Math.max(0, payload.position || 0);
         this.notifySync({
           type: 'timelineSync',
@@ -924,6 +1198,7 @@ export class PartyService {
 
       case 'PRIVACY_UPDATE': {
         if (this.isHost) return;
+        if (typeof payload.hostEpoch === 'number' && payload.hostEpoch < this.hostEpoch) return;
         this.privacy = payload.privacy === 'public' ? 'public' : 'private';
         this.notifyState();
         break;

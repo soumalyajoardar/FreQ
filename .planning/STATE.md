@@ -34,3 +34,4 @@
 | 261210-fix-unavailable-songs | 2026-12-10 | complete | Fix yt-dlp 2026.12.06 player_skip extraction failures, search self-abort, Saavn mismatch, and auto-heal recovery |
 | 261210-release-v4.1.2 | 2026-12-10 | complete | Release FreQ Desktop v4.1.2 on GitHub (changelog, dist installers, freq release sync, tag & GitHub Release) |
 | 261210-devmode-simulators | 2026-12-10 | complete | Move Source health into Developer mode and add live Sources health & Festival decorations simulators |
+| 261210-tob-party-discord-rpc-layout-and-host-handof | 2026-12-10 | complete | Party Discord RPC layout (song, artist, host & listeners) and host handoff |

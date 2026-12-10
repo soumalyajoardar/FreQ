@@ -137,6 +137,10 @@ export const PartyModal: React.FC<PartyModalProps> = ({
     partyService.kickMember(id);
   };
 
+  const handleTransferHost = (id: string) => {
+    partyService.transferHost(id);
+  };
+
   const handleSendReaction = (emoji: string) => {
     partyService.sendReaction(emoji);
   };
@@ -698,16 +702,38 @@ export const PartyModal: React.FC<PartyModalProps> = ({
                         </div>
 
                         {isHost && !isMe && !member.isHost && (
-                          <button
-                            onClick={() => handleKick(member.id)}
-                            title="Remove from party"
-                            className="fq-icon-btn"
-                            style={{ width: '26px', height: '26px', borderRadius: '7px', flexShrink: 0 }}
-                            onMouseEnter={e => { e.currentTarget.style.color = 'var(--danger-text)'; }}
-                            onMouseLeave={e => { e.currentTarget.style.color = ''; }}
-                          >
-                            <UserMinus size={14} />
-                          </button>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                            <button
+                              onClick={() => handleTransferHost(member.id)}
+                              title={`Pass host to ${member.name}`}
+                              aria-label={`Pass host to ${member.name}`}
+                              className="fq-chip"
+                              style={{
+                                height: '26px',
+                                padding: '0 9px',
+                                fontSize: '10.5px',
+                                fontWeight: 700,
+                                gap: '4px',
+                                cursor: 'pointer',
+                                color: 'var(--warm-text)',
+                                borderColor: 'rgba(233, 184, 114, 0.28)',
+                                background: 'rgba(233, 184, 114, 0.08)',
+                              }}
+                            >
+                              <Crown size={11} />
+                              <span>Make host</span>
+                            </button>
+                            <button
+                              onClick={() => handleKick(member.id)}
+                              title="Remove from party"
+                              className="fq-icon-btn"
+                              style={{ width: '26px', height: '26px', borderRadius: '7px', flexShrink: 0 }}
+                              onMouseEnter={e => { e.currentTarget.style.color = 'var(--danger-text)'; }}
+                              onMouseLeave={e => { e.currentTarget.style.color = ''; }}
+                            >
+                              <UserMinus size={14} />
+                            </button>
+                          </div>
                         )}
                       </div>
                     );
