@@ -62,6 +62,7 @@ import { DownloadedTrack, FollowedArtist, libraryStore, LibraryStore, PlayStatEn
 import { formatBytes, withLocalFile } from './services/downloads';
 import { AutoplayEngine } from './services/autoplayEngine';
 import { ytMusicService } from './services/ytmusic';
+import { jioSaavnService } from './services/jiosaavn';
 import { buildArtistCatalog, getGlobalArtist, rememberGlobalArtist, searchGlobalArtists } from './services/artists';
 import { buildContinuationQueue, CONTINUATION_LIMIT } from './services/continuationQueue';
 import { isAlternateUploadMatch, isSameSong, shouldUseContinuation } from './services/vibeMatch';
@@ -555,6 +556,25 @@ export const App: React.FC = () => {
   // host hint, so repeated timeline ticks don't re-resolve the same stream.
   const partyNextPreloadKeyRef = useRef<string | null>(null);
 
+  // Tracks confirmed dead in this session (5 min TTL) so fallback search
+  // never re-attempts the same dead upload across candidates.
+  const deadTrackIdsRef = useRef<Map<string, number>>(new Map());
+  const isTrackMarkedDead = (id: string): boolean => {
+    const exp = deadTrackIdsRef.current.get(id);
+    if (!exp) return false;
+    if (exp > Date.now()) return true;
+    deadTrackIdsRef.current.delete(id);
+    return false;
+  };
+  const markDeadInSession = (id: string) => {
+    if (!id) return;
+    deadTrackIdsRef.current.set(id, Date.now() + 5 * 60 * 1000);
+    if (deadTrackIdsRef.current.size > 150) {
+      const oldest = deadTrackIdsRef.current.keys().next().value;
+      if (oldest) deadTrackIdsRef.current.delete(oldest);
+    }
+  };
+
   // Listened-minutes bookkeeping: mark = position at last bank. Banking
   // is idempotent (mark advances), so pause/skip/end can all bank safely.
   const listenMarkRef = useRef<{ id: string | null; atSec: number }>({ id: null, atSec: 0 });
@@ -659,40 +679,49 @@ export const App: React.FC = () => {
         failRef.current.count += 1;
       } else {
         failRef.current = { id: badId, count: 1 };
-        // First failure for this URL: the cached stream may be poisoned
-        // (expired/blocked googlevideo URL) — evict it on both sides so the
-        // retry re-extracts a fresh URL instead of failing instantly again.
-        playbackManager.invalidateCachedSource(badId || '');
-        if (badId && window.electronAPI?.invalidateStreamUrl) {
+      }
+      if (badId) {
+        // Evict cached URL on every failure so retries fetch a fresh stream.
+        playbackManager.invalidateCachedSource(badId);
+        if (window.electronAPI?.invalidateStreamUrl) {
           window.electronAPI.invalidateStreamUrl(badId).catch(() => {});
         }
       }
-              if (badId && failRef.current.count < 3) {
-          pushToast(`Stream broken. Retrying... (${failRef.current.count}/3)`, 'info');
-          setTimeout(() => {
-            const tr = currentTrackRef.current;
-            const q = queueRef.current.length ? queueRef.current : queue;
-            if (tr) handlePlayTrackRef.current(tr, q, true);
-          }, 1500);
-          return;
-        } else if (badId && failRef.current.count >= 3) {
-          failRef.current = { id: null, count: 0 };
-          pushToast('Skipping unplayable track', 'danger');
-          setQueue(prev => {
-            const idx = prev.findIndex(t => t.id === badId);
-            if (idx === -1) return prev;
-            const next = prev.filter((_, i) => i !== idx);
-            setQueueIndex(cur => {
-              if (idx < cur) return Math.max(0, cur - 1);
-              if (idx === cur) return Math.min(cur, Math.max(next.length - 1, 0));
-              return cur;
-            });
-            return next;
-          });
-          setTimeout(() => handleNextRef.current(), 300);
-          return;
+      if (badId && failRef.current.count < 3) {
+        if (failRef.current.count === 2) {
+          // Second direct stream failure on this ID: fall back to an alternate upload.
+          markDeadInSession(badId);
         }
-        handleNextRef.current();
+        pushToast(
+          failRef.current.count === 2
+            ? `Finding alternate stream… (${failRef.current.count}/3)`
+            : `Stream broken. Retrying... (${failRef.current.count}/3)`,
+          'info',
+        );
+        setTimeout(() => {
+          const tr = currentTrackRef.current;
+          const q = queueRef.current.length ? queueRef.current : queue;
+          if (tr) handlePlayTrackRef.current(tr, q, true);
+        }, 900);
+        return;
+      } else if (badId && failRef.current.count >= 3) {
+        failRef.current = { id: null, count: 0 };
+        pushToast('Skipping unplayable track', 'danger');
+        setQueue(prev => {
+          const idx = prev.findIndex(t => t.id === badId);
+          if (idx === -1) return prev;
+          const next = prev.filter((_, i) => i !== idx);
+          setQueueIndex(cur => {
+            if (idx < cur) return Math.max(0, cur - 1);
+            if (idx === cur) return Math.min(cur, Math.max(next.length - 1, 0));
+            return cur;
+          });
+          return next;
+        });
+        setTimeout(() => handleNextRef.current(), 300);
+        return;
+      }
+      handleNextRef.current();
       });
 
     audioEngine.setMediaSessionActionHandlers({
@@ -898,7 +927,7 @@ export const App: React.FC = () => {
   };
 
   // Alternate-upload fallback: when a track's upload is dead or unavailable
-  // (removed/region-locked/bot-checked), find the same song on YouTube
+  // (removed/region-locked/bot-checked), find the same song on YouTube/JioSaavn
   // and resolve a playable stream cleanly.
   const resolveAlternateUpload = async (
     seed: MediaTrack,
@@ -911,63 +940,78 @@ export const App: React.FC = () => {
         .replace(/\s+/g, ' ')
         .trim() || seed.title.trim();
       const artistHint = seed.artist && !/^(unknown artist|unavailable on youtube|soundcloud)$/i.test(seed.artist.trim())
-        ? seed.artist.trim()
+        ? seed.artist.split(',')[0].trim()
         : '';
       const query = `${cleanSeedTitle} ${artistHint}`.trim();
       const titleOnly = cleanSeedTitle;
 
-      const searchPromises: Promise<MediaTrack[]>[] = [];
-      if (window.electronAPI?.searchTracks) {
-        searchPromises.push(
-          window.electronAPI.searchTracks(query).catch(() => []),
-          ...(query !== titleOnly ? [window.electronAPI.searchTracks(titleOnly).catch(() => [])] : []),
-        );
-      }
-      searchPromises.push(
-        ytMusicService.searchCatalog(query).catch(() => []),
-      );
+      const [ytPrimary, catalogHits, saavnHits] = await Promise.all([
+        ytMusicService.searchYouTube(query, false).catch(() => [] as MediaTrack[]),
+        ytMusicService.searchCatalog(query).catch(() => [] as MediaTrack[]),
+        jioSaavnService.search(query, 6).catch(() => [] as MediaTrack[]),
+      ]);
 
-      const searchBatches = await Promise.all(searchPromises);
-      const allCandidates = searchBatches.flat().filter(c => c && c.id && !c.unavailable);
+      const collectMatches = (batches: MediaTrack[][]) => {
+        const all = batches.flat().filter(c => c && c.id && !c.unavailable && c.id !== seed.id && !isTrackMarkedDead(c.id));
+        const seenIds = new Set<string>([seed.id]);
+        const strict: MediaTrack[] = [];
+        const relaxed: MediaTrack[] = [];
 
-      // Deduplicate candidates by ID and partition into strict vs relaxed YouTube matches
-      const seenIds = new Set<string>([seed.id]);
-      const strictCandidates: MediaTrack[] = [];
-      const relaxedCandidates: MediaTrack[] = [];
+        const seedWords = cleanSeedTitle
+          .toLowerCase()
+          .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+          .split(/\s+/)
+          .filter(w => w.length >= 3);
 
-      const seedWords = cleanSeedTitle
-        .toLowerCase()
-        .replace(/[^\p{L}\p{N}\s]/gu, ' ')
-        .split(/\s+/)
-        .filter(w => w.length >= 3);
+        const seedLower = (seed.title || '').toLowerCase();
+        const variantKeywords = ['karaoke', 'instrumental', 'cover', 'remix', 'mashup', 'lofi', 'lo-fi', 'slowed', 'reverb', 'reprise', 'acoustic'];
 
-      for (const cand of allCandidates) {
-        if (seenIds.has(cand.id)) continue;
-        seenIds.add(cand.id);
-        if (isAlternateUploadMatch(seed, cand) || isSameSong(seed, cand)) {
-          strictCandidates.push(cand);
-        } else {
-          const candHay = `${cand.title || ''} ${cand.artist || ''}`.toLowerCase();
-          const wordMatch = seedWords.length === 0
-            ? candHay.includes(cleanSeedTitle.toLowerCase())
-            : seedWords.some(w => candHay.includes(w));
-          const durOk = !seed.durationSeconds || !cand.durationSeconds || Math.abs(seed.durationSeconds - cand.durationSeconds) <= 95;
-          if (wordMatch && durOk) {
-            relaxedCandidates.push(cand);
+        for (const cand of all) {
+          if (seenIds.has(cand.id)) continue;
+          seenIds.add(cand.id);
+          if (isAlternateUploadMatch(seed, cand) || isSameSong(seed, cand)) {
+            strict.push(cand);
+          } else {
+            const candTitleLower = (cand.title || '').toLowerCase();
+            if (variantKeywords.some(kw => !seedLower.includes(kw) && candTitleLower.includes(kw))) {
+              continue;
+            }
+            const candHay = `${candTitleLower} ${(cand.artist || '').toLowerCase()}`;
+            const wordMatch = seedWords.length <= 1
+              ? candTitleLower.includes(cleanSeedTitle.toLowerCase())
+              : seedWords.every(w => candHay.includes(w));
+            const durOk = !seed.durationSeconds || !cand.durationSeconds || Math.abs(seed.durationSeconds - cand.durationSeconds) <= 95;
+            if (wordMatch && durOk) {
+              relaxed.push(cand);
+            }
           }
         }
+        return { strict, relaxed };
+      };
+
+      let { strict: strictCandidates, relaxed: relaxedCandidates } = collectMatches([ytPrimary, saavnHits, catalogHits]);
+      if (strictCandidates.length === 0 && query !== titleOnly) {
+        const ytTitleOnly = await ytMusicService.searchYouTube(titleOnly, false).catch(() => [] as MediaTrack[]);
+        const extra = collectMatches([ytTitleOnly]);
+        strictCandidates = extra.strict;
+        relaxedCandidates = [...relaxedCandidates, ...extra.relaxed];
       }
 
-      const orderedCandidates = [...strictCandidates.slice(0, 4), ...relaxedCandidates.slice(0, 3)];
+      const orderedCandidates = [...strictCandidates.slice(0, 5), ...relaxedCandidates.slice(0, 3)];
+      const attemptedIds = new Set<string>();
       for (const c of orderedCandidates) {
         if (token !== loadTokenRef.current) return null;
+        if (attemptedIds.has(c.id) || isTrackMarkedDead(c.id)) continue;
+        attemptedIds.add(c.id);
         try {
           const src = await playbackManager.resolveSource(c);
           if (isPlayableSource(src)) {
             const url = sourceUrlOf(src);
             if (url) return { track: c, url };
           }
+          markDeadInSession(c.id);
         } catch {
+          markDeadInSession(c.id);
           // try next upload candidate
         }
       }
@@ -1053,26 +1097,40 @@ export const App: React.FC = () => {
     }
 
     // Resolve audio through the ordered source chain (local → yt-dlp
-    // bridge → cloud), with cache + validation handled inside.
+    // bridge → cloud → JioSaavn), falling back to alternate uploads if dead.
     try {
       let activeTrack = track;
       let streamUrl: string | null = null;
+      const hasResolvableId =
+        /^[A-Za-z0-9_-]{11}$/.test(track.id) ||
+        track.id.startsWith('saavn:') ||
+        !!track.mediaUri;
+      const skipDirect = !hasResolvableId || isTrackMarkedDead(track.id);
       try {
-        if (track.unavailable) {
-          throw new Error('Track marked unavailable; searching YouTube');
+        if (skipDirect) {
+          throw new Error('Track has no working direct stream ID; searching alternate uploads');
         }
         const resolved = await playbackManager.resolveSource(track);
         streamUrl = isPlayableSource(resolved) ? sourceUrlOf(resolved) : null;
         if (!streamUrl) throw new Error(`No playable source for ${track.id}`);
+        if (track.unavailable) {
+          libraryStore.markTrackUnavailable(track.id, false);
+        }
       } catch (resolveErr) {
-        // Primary upload is dead/unavailable — automatically search YouTube for
-        // a playable upload instead of failing.
-        const alt = await resolveAlternateUpload(track, token);
+        // Primary upload is dead/unavailable — record as dead for this session and
+        // automatically search YouTube/JioSaavn for a working upload.
+        if (hasResolvableId && navigator.onLine !== false) {
+          markDeadInSession(track.id);
+        }
+        const alt = hasSearchableTrackMeta(track) ? await resolveAlternateUpload(track, token) : null;
         if (!alt || token !== loadTokenRef.current) throw resolveErr;
         activeTrack = alt.track;
         streamUrl = alt.url;
         setQueue(prev => prev.map(t => (t.id === track.id ? alt.track : t)));
         setCurrentTrack(alt.track);
+        if (track.unavailable) {
+          libraryStore.healPlaylistTrack(track.id, alt.track);
+        }
         libraryStore.recordPlayed(alt.track);
         pushToast(
           track.unavailable ? `Fetched “${track.title}” from YouTube` : `Playing alternate upload of “${track.title}”`,
@@ -1173,7 +1231,10 @@ export const App: React.FC = () => {
       if (token !== loadTokenRef.current) return;
       loadingRef.current = false;
       setIsTrackLoading(false);
-      libraryStore.markTrackUnavailable(track.id, true, 'Song unavailable');
+      // Only mark unavailable in playlists if online and extraction+alternate failed.
+      if (navigator.onLine !== false) {
+        libraryStore.markTrackUnavailable(track.id, true, 'Song unavailable');
+      }
       const q = queueRef.current.length ? queueRef.current : queue;
       if (q.length > 1 && resolveFailRef.current < 2) {
         // Move on to the next track instead of stranding the bar dead.

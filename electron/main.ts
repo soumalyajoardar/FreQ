@@ -607,11 +607,13 @@ function parseStreamExpiryMs(url: string): number | null {
   }
 }
 
-/** Only HTTPS URLs with a real host are accepted as streams. */
+/** Only HTTPS non-manifest URLs with a real host are accepted as audio streams. */
 function isValidStreamUrl(url: string): boolean {
   if (!url || !url.startsWith('https://')) return false;
+  if (/\.m3u8(\?|$)/i.test(url)) return false;
   try {
-    return !!new URL(url).host;
+    const parsed = new URL(url);
+    return !!parsed.host && !parsed.hostname.startsWith('manifest.');
   } catch {
     return false;
   }
@@ -1791,62 +1793,75 @@ async function resolveFromCloud(videoId: string, parentSignal: AbortSignal): Pro
   }
 }
 
+const AUDIO_FORMAT_SELECTOR =
+  'ba[protocol!=m3u8][protocol!=m3u8_native]/' +
+  'ba*[protocol!=m3u8][protocol!=m3u8_native]/' +
+  'b[protocol!=m3u8][protocol!=m3u8_native]/' +
+  'ba/ba*';
+
+function extractErrorSummary(err: any): string {
+  const raw = String(err?.stderr || err?.stdout || err?.message || err || 'yt-dlp extraction failed');
+  const lines = raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  const errLine = lines.find(l => /^ERROR:/i.test(l)) || lines[0] || 'yt-dlp extraction failed';
+  return errLine.slice(0, 240);
+}
+
+function isPermanentUnavailableError(err: any): boolean {
+  const msg = String(err?.stderr || err?.stdout || err?.message || err || '');
+  if (!msg) return false;
+  if (/\b(bot|sign in|confirm|age|format|reload|timed?\s*out)\b/i.test(msg)) return false;
+  return /(video unavailable|this video is not available|private video|has been removed|account associated with this video has been terminated|copyright claim)/i.test(msg);
+}
+
 async function runYtDlpAttempt(
   ytdlp: YtDlpCommand,
   attempt: { url: string; extraArgs: string[] },
   signal?: AbortSignal,
-  timeoutMs = 15000,
+  timeoutMs = 20000,
 ): Promise<ResolvedStreamCandidate> {
-  try {
-    const { stdout } = await execFileAsync(
-      ytdlp.cmd,
-      [
-        ...ytdlp.prefixArgs,
-        ...attempt.extraArgs,
-        '--no-playlist',
-        '--socket-timeout',
-        '6',
-        '-f',
-        'ba/ba*',
-        '-g',
-        attempt.url,
-      ],
-      signal ? { timeout: timeoutMs, signal } : { timeout: timeoutMs },
-    );
+  const { stdout } = await execFileAsync(
+    ytdlp.cmd,
+    [
+      ...ytdlp.prefixArgs,
+      ...attempt.extraArgs,
+      '--no-playlist',
+      '--socket-timeout',
+      '6',
+      '-f',
+      AUDIO_FORMAT_SELECTOR,
+      '-g',
+      attempt.url,
+    ],
+    signal ? { timeout: timeoutMs, signal } : { timeout: timeoutMs },
+  );
 
-    const lines = stdout.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-    for (const line of lines) {
-      if (isValidStreamUrl(line)) {
-        const expiresAt = parseStreamExpiryMs(line) || Date.now() + 4 * 60 * 60 * 1000;
-        noteYtDlpOutcome(true);
-        return { streamUrl: line, expiresAt, source: 'local' };
-      }
+  const lines = stdout.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  for (const line of lines) {
+    if (isValidStreamUrl(line)) {
+      const expiresAt = parseStreamExpiryMs(line) || Date.now() + 4 * 60 * 60 * 1000;
+      return { streamUrl: line, expiresAt, source: 'local' };
     }
-    throw new Error('No valid stream URL in yt-dlp output');
-  } catch (err: any) {
-    if (!signal?.aborted) {
-      noteYtDlpOutcome(false, err?.stderr || err?.message || 'yt-dlp extraction failed');
-    }
-    throw err;
   }
+  throw new Error('No valid progressive stream URL in yt-dlp output');
 }
 
 async function resolveStreamUrl(videoId: string) {
   const ytdlp = resolveYtDlp();
-  const fastAttempt = {
+  // Default multi-client yt-dlp mode is resilient across both bundled (2026.08)
+  // and auto-updated (2026.12+) binaries, avoiding `player_skip=configs` crashes.
+  const primaryAttempt = {
     url: `https://www.youtube.com/watch?v=${videoId}`,
-    extraArgs: ['--extractor-args', 'youtube:player_client=android;player_skip=webpage,configs', '--no-warnings'],
+    extraArgs: ['--no-warnings'],
   };
   const fallbackAttempts: { url: string; extraArgs: string[] }[] = [
-    { url: `https://www.youtube.com/watch?v=${videoId}`, extraArgs: ['--no-warnings'] },
     { url: `https://music.youtube.com/watch?v=${videoId}`, extraArgs: ['--no-warnings'] },
     {
       url: `https://www.youtube.com/watch?v=${videoId}`,
-      extraArgs: ['--extractor-args', 'youtube:player_client=ios', '--no-warnings'],
+      extraArgs: ['--extractor-args', 'youtube:player_client=android', '--no-warnings'],
     },
     {
       url: `https://www.youtube.com/watch?v=${videoId}`,
-      extraArgs: ['--extractor-args', 'youtube:player_client=web_embedded', '--no-warnings'],
+      extraArgs: ['--extractor-args', 'youtube:player_client=ios', '--no-warnings'],
     },
     {
       url: `https://music.youtube.com/watch?v=${videoId}`,
@@ -1860,18 +1875,31 @@ async function resolveStreamUrl(videoId: string) {
   const skipCloud = bypassUntil > Date.now();
   if (!skipCloud && bypassUntil > 0) preferLocalUntil.delete(videoId);
 
+  let lastLocalErr: any = null;
+  let localPermanentFail = false;
+
   if (!skipCloud) {
     const raceController = new AbortController();
+    const trackedLocal = runYtDlpAttempt(ytdlp, primaryAttempt, raceController.signal, 22000).catch(err => {
+      if (!raceController.signal.aborted) {
+        lastLocalErr = err;
+        localPermanentFail = isPermanentUnavailableError(err);
+      }
+      throw err;
+    });
     try {
       const winner = await Promise.any([
         resolveFromCloud(videoId, raceController.signal),
-        runYtDlpAttempt(ytdlp, fastAttempt, raceController.signal, 15000),
+        trackedLocal,
       ]);
       // Immediately terminate the losing extraction child process or request.
       raceController.abort();
+      if (winner.source === 'local') {
+        noteYtDlpOutcome(true);
+        preferLocalUntil.delete(videoId);
+      }
       cacheStreamUrl(videoId, winner.streamUrl, winner.expiresAt);
       streamSourceKind.set(videoId, winner.source);
-      if (winner.source === 'local') preferLocalUntil.delete(videoId);
       return { streamUrl: winner.streamUrl, fromCache: false, expiresAtMs: winner.expiresAt };
     } catch (raceErr: any) {
       raceController.abort();
@@ -1879,31 +1907,40 @@ async function resolveStreamUrl(videoId: string) {
     }
   } else {
     try {
-      const primaryLocal = await runYtDlpAttempt(ytdlp, fastAttempt, undefined, 15000);
+      const primaryLocal = await runYtDlpAttempt(ytdlp, primaryAttempt, undefined, 22000);
+      noteYtDlpOutcome(true);
       cacheStreamUrl(videoId, primaryLocal.streamUrl, primaryLocal.expiresAt);
       streamSourceKind.set(videoId, 'local');
       preferLocalUntil.delete(videoId);
       return { streamUrl: primaryLocal.streamUrl, fromCache: false, expiresAtMs: primaryLocal.expiresAt };
     } catch (err: any) {
-      console.warn(`Local fast yt-dlp attempt failed for ${videoId}:`, err?.stderr || err?.message || err);
+      lastLocalErr = err;
+      localPermanentFail = isPermanentUnavailableError(err);
+      console.warn(`Primary local yt-dlp attempt failed for ${videoId}:`, extractErrorSummary(err));
     }
   }
 
-  for (const attempt of fallbackAttempts) {
-    try {
-      const candidate = await runYtDlpAttempt(ytdlp, attempt, undefined, 15000);
-      cacheStreamUrl(videoId, candidate.streamUrl, candidate.expiresAt);
-      streamSourceKind.set(videoId, 'local');
-      preferLocalUntil.delete(videoId);
-      return { streamUrl: candidate.streamUrl, fromCache: false, expiresAtMs: candidate.expiresAt };
-    } catch (err: any) {
-      const detail = err?.stderr || err?.stdout || err.message || err;
-      console.warn(`Local yt-dlp fallback failed for ${videoId} (${attempt.url}):`, detail);
+  if (!localPermanentFail) {
+    for (const attempt of fallbackAttempts) {
+      try {
+        const candidate = await runYtDlpAttempt(ytdlp, attempt, undefined, 16000);
+        noteYtDlpOutcome(true);
+        cacheStreamUrl(videoId, candidate.streamUrl, candidate.expiresAt);
+        streamSourceKind.set(videoId, 'local');
+        preferLocalUntil.delete(videoId);
+        return { streamUrl: candidate.streamUrl, fromCache: false, expiresAtMs: candidate.expiresAt };
+      } catch (err: any) {
+        lastLocalErr = err;
+        console.warn(`Local yt-dlp fallback failed for ${videoId} (${attempt.url}):`, extractErrorSummary(err));
+        if (isPermanentUnavailableError(err)) break;
+      }
     }
   }
 
-  log(`All stream resolution attempts failed for ${videoId} via ${ytdlp.cmd}`);
-  throw new Error(`Failed to resolve audio stream for track ${videoId}`);
+  const errSummary = extractErrorSummary(lastLocalErr);
+  noteYtDlpOutcome(false, errSummary);
+  log(`All stream resolution attempts failed for ${videoId} via ${ytdlp.cmd}: ${errSummary}`);
+  throw new Error(`Failed to resolve audio stream for track ${videoId}: ${errSummary}`);
 }
 
 // Drop a poisoned stream URL so the next attempt re-extracts fresh.
@@ -1951,8 +1988,8 @@ async function resolveCanvasVideoUrl(
 
   const extractDirectVideoUrl = async (target: string): Promise<{ url: string; info?: any } | null> => {
     const clientAttempts = [
-      ['--extractor-args', 'youtube:player_client=android', '--no-warnings'],
       ['--no-warnings'],
+      ['--extractor-args', 'youtube:player_client=android', '--no-warnings'],
     ];
     for (const extra of clientAttempts) {
       if (signal?.aborted) return null;
@@ -2577,82 +2614,126 @@ ipcMain.handle('save-library-data', (_event, payload: any) => {
   return job;
 });
 
-// Local yt-dlp Track Search IPC Handler (cached + aborts stale superseded searches)
+// Local yt-dlp Track Search IPC Handler (cached; interactive typing aborts prior
+// interactive keystrokes, while background imports/fallback lookups run queued without aborting each other)
 const ytSearchCache = new Map<string, { results: any[]; expiresAt: number }>();
+const ytSearchInflight = new Map<string, Promise<any[]>>();
 let activeYtSearchAbort: AbortController | null = null;
 let activeYtSearchKey = '';
+const MAX_BG_SEARCH_CONCURRENCY = 2;
+let bgSearchRunning = 0;
+const bgSearchWaiters: Array<() => void> = [];
 
-ipcMain.handle('search-tracks', async (_event, query: string) => {
+async function runWithBgSearchSlot<T>(task: () => Promise<T>): Promise<T> {
+  if (bgSearchRunning >= MAX_BG_SEARCH_CONCURRENCY) {
+    await new Promise<void>(resolve => bgSearchWaiters.push(resolve));
+  }
+  bgSearchRunning += 1;
+  try {
+    return await task();
+  } finally {
+    bgSearchRunning -= 1;
+    const next = bgSearchWaiters.shift();
+    if (next) next();
+  }
+}
+
+ipcMain.handle('search-tracks', async (_event, query: string, options?: { interactive?: boolean }) => {
   if (!query || typeof query !== 'string' || !query.trim()) {
     return [];
   }
   const q = query.trim();
   const key = q.toLowerCase();
+  const interactive = !!options?.interactive;
 
   const cached = ytSearchCache.get(key);
   if (cached && Date.now() < cached.expiresAt) {
     return cached.results;
   }
 
-  if (activeYtSearchKey !== key && activeYtSearchAbort) {
-    try { activeYtSearchAbort.abort(); } catch {}
-    activeYtSearchAbort = null;
+  const existingInflight = ytSearchInflight.get(key);
+  if (existingInflight && !interactive) {
+    return existingInflight;
   }
-  activeYtSearchKey = key;
-  const ac = new AbortController();
-  activeYtSearchAbort = ac;
 
-  const ytdlp = resolveYtDlp();
-  try {
-    const { stdout } = await execFileAsync(
-      ytdlp.cmd,
-      [
-        ...ytdlp.prefixArgs,
-        `ytsearch15:${q}`,
-        '--dump-json',
-        '--flat-playlist',
-        '--no-warnings',
-      ],
-      { timeout: 20000, maxBuffer: 16 * 1024 * 1024, signal: ac.signal },
-    );
-    if (ac.signal.aborted) return [];
-    const lines = stdout.trim().split('\n').filter(Boolean);
-    const results = [];
-    for (const line of lines) {
-      try {
-        const item = JSON.parse(line);
-        const id = typeof item?.id === 'string' ? item.id.trim() : '';
-        if (!id || !/^[A-Za-z0-9_-]{11}$/.test(id) || !item?.title) continue;
-        // Skip YouTube Shorts clips (<40s without music duration) when duration is known.
-        const dur = typeof item.duration === 'number' && item.duration > 0 ? Math.round(item.duration) : 194;
-        if (dur > 0 && dur < 25) continue;
-        results.push({
-          id,
-          title: item.title,
-          artist: item.uploader || item.channel || 'YouTube',
-          album: 'YouTube',
-          durationSeconds: dur,
-          artworkUrl: `https://i.ytimg.com/vi/${id}/mqdefault.jpg`,
-          provider: 'youtube',
-        });
-      } catch {}
+  let ac: AbortController | undefined;
+  if (interactive) {
+    if (activeYtSearchKey !== key && activeYtSearchAbort) {
+      try { activeYtSearchAbort.abort(); } catch {}
+      activeYtSearchAbort = null;
     }
-    if (results.length > 0) {
-      ytSearchCache.set(key, { results, expiresAt: Date.now() + 3 * 60 * 1000 });
-      if (ytSearchCache.size > 40) {
-        const oldest = ytSearchCache.keys().next().value;
-        if (oldest) ytSearchCache.delete(oldest);
-      }
-    }
-    return results;
-  } catch (err: any) {
-    if (!ac.signal.aborted) {
-      console.error('yt-dlp search error:', err?.message || err);
-    }
-    return [];
-  } finally {
-    if (activeYtSearchAbort === ac) activeYtSearchAbort = null;
+    activeYtSearchKey = key;
+    ac = new AbortController();
+    activeYtSearchAbort = ac;
   }
+
+  const executeSearch = async () => {
+    const ytdlp = resolveYtDlp();
+    try {
+      const { stdout } = await execFileAsync(
+        ytdlp.cmd,
+        [
+          ...ytdlp.prefixArgs,
+          `ytsearch15:${q}`,
+          '--dump-json',
+          '--flat-playlist',
+          '--no-warnings',
+        ],
+        ac
+          ? { timeout: 20000, maxBuffer: 16 * 1024 * 1024, signal: ac.signal }
+          : { timeout: 20000, maxBuffer: 16 * 1024 * 1024 },
+      );
+      if (ac?.signal.aborted) return [];
+      const lines = stdout.trim().split('\n').filter(Boolean);
+      const results = [];
+      for (const line of lines) {
+        try {
+          const item = JSON.parse(line);
+          const id = typeof item?.id === 'string' ? item.id.trim() : '';
+          if (!id || !/^[A-Za-z0-9_-]{11}$/.test(id) || !item?.title) continue;
+          const url = typeof item?.url === 'string' ? item.url : '';
+          if (url.includes('/shorts/')) continue;
+          // Skip YouTube Shorts clips (<25s when duration is known).
+          const dur = typeof item.duration === 'number' && item.duration > 0 ? Math.round(item.duration) : 194;
+          if (dur > 0 && dur < 25) continue;
+          results.push({
+            id,
+            title: item.title,
+            artist: item.uploader || item.channel || 'YouTube',
+            album: 'YouTube',
+            durationSeconds: dur,
+            artworkUrl: `https://i.ytimg.com/vi/${id}/mqdefault.jpg`,
+            provider: 'youtube',
+          });
+        } catch {}
+      }
+      if (results.length > 0) {
+        ytSearchCache.set(key, { results, expiresAt: Date.now() + 3 * 60 * 1000 });
+        if (ytSearchCache.size > 40) {
+          const oldest = ytSearchCache.keys().next().value;
+          if (oldest) ytSearchCache.delete(oldest);
+        }
+      }
+      return results;
+    } catch (err: any) {
+      if (!ac?.signal.aborted) {
+        console.error('yt-dlp search error:', err?.message || err);
+      }
+      return [];
+    } finally {
+      if (ac && activeYtSearchAbort === ac) activeYtSearchAbort = null;
+    }
+  };
+
+  if (interactive) {
+    return executeSearch();
+  }
+
+  const job = runWithBgSearchSlot(executeSearch).finally(() => {
+    if (ytSearchInflight.get(key) === job) ytSearchInflight.delete(key);
+  });
+  ytSearchInflight.set(key, job);
+  return job;
 });
 
 // ---------------------------------------------------------------------------

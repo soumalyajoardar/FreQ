@@ -211,10 +211,10 @@ class YtMusicService {
     return [];
   }
 
-  async searchYouTube(query: string): Promise<MediaTrack[]> {
+  async searchYouTube(query: string, interactive = false): Promise<MediaTrack[]> {
     if (!query || query.trim().length < 2 || !window.electronAPI?.searchTracks) return [];
     try {
-      const fallbackResults = await window.electronAPI.searchTracks(query.trim());
+      const fallbackResults = await window.electronAPI.searchTracks(query.trim(), { interactive });
       if (Array.isArray(fallbackResults) && fallbackResults.length > 0) {
         return fallbackResults.map(normalizeTrack);
       }
@@ -240,7 +240,7 @@ class YtMusicService {
       if (list.length > 0) onUpdate?.(list, false);
       return list;
     });
-    const youtubePromise = this.searchYouTube(trimmed);
+    const youtubePromise = this.searchYouTube(trimmed, true);
 
     const [catalog, yt] = await Promise.all([catalogPromise, youtubePromise]);
     let merged = mergeCatalogAndYouTube(trimmed, catalog, yt);
@@ -650,6 +650,11 @@ class YtMusicService {
       try {
         candidates = await this.search(query);
       } catch {}
+      if (candidates.length === 0) {
+        try {
+          candidates = await this.searchYouTube(query);
+        } catch {}
+      }
       if (candidates.length === 0) {
         try {
           candidates = await jioSaavnService.search(query, 5);

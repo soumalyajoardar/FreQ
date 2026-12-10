@@ -99,7 +99,7 @@ export interface ElectronAPI {
     tracks: any[];
   }>;
   onDownloadProgress: (callback: (data: { videoId: string; pct: number }) => void) => () => void;
-  searchTracks: (query: string) => Promise<any[]>;
+  searchTracks: (query: string, options?: { interactive?: boolean }) => Promise<any[]>;
   searchArtists: (query: string) => Promise<ArtistSearchResult[]>;
   saavnSearch: (query: string, limit?: number) => Promise<any[]>;
   saavnStream: (songId: string) => Promise<string | null>;
@@ -210,7 +210,7 @@ const api: ElectronAPI = {
       ipcRenderer.removeListener('download-progress', subscription);
     };
   },
-  searchTracks: (query: string) => ipcRenderer.invoke('search-tracks', query),
+  searchTracks: (query: string, options?: { interactive?: boolean }) => ipcRenderer.invoke('search-tracks', query, options),
   searchArtists: (query: string) => ipcRenderer.invoke('search-artists', query),
   saavnSearch: (query: string, limit?: number) => ipcRenderer.invoke('saavn-search', query, limit),
   saavnStream: (songId: string) => ipcRenderer.invoke('saavn-stream', songId),

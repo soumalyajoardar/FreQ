@@ -76,10 +76,14 @@ class YtMusicRemoteProvider implements RemotePlaybackProvider {
       return { kind: 'remote', url: `${CLOUD_BASE}/api/stream/${encodeURIComponent(track.id)}` };
     }
 
-    // 2. Cloud yt-dlp fallback (only valid for YouTube video IDs).
-    if (isYtId) {
+    // 2. Cloud yt-dlp fallback only when main-process bridge is unavailable.
+    //    (When `getStreamUrl` exists, `main.ts` already raced Cloud alongside local yt-dlp.)
+    if (isYtId && !window.electronAPI?.getStreamUrl) {
       try {
-        const res = await fetch(`${CLOUD_BASE}/api/playback/${encodeURIComponent(track.id)}`);
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 3500);
+        const res = await fetch(`${CLOUD_BASE}/api/playback/${encodeURIComponent(track.id)}`, { signal: ctrl.signal });
+        clearTimeout(timer);
         if (res.ok) {
           const data: any = await res.json();
           const url = data?.streamUrl;

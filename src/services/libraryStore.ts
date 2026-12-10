@@ -436,6 +436,38 @@ export class LibraryStore {
     }
   }
 
+  /** Replaces an unavailable/broken playlist entry with a verified working upload. */
+  public healPlaylistTrack(oldTrackId: string, replacement: MediaTrack) {
+    if (!oldTrackId || !replacement?.id) return;
+    let changed = false;
+    for (const pl of this.userPlaylists) {
+      for (let i = 0; i < pl.tracks.length; i += 1) {
+        const t = pl.tracks[i];
+        if (t.id !== oldTrackId) continue;
+        const preserveMeta =
+          !!t.title?.trim() &&
+          !/^song unavailable$/i.test(t.title.trim()) &&
+          !/^\[?(deleted|private|unavailable)/i.test(t.title.trim());
+        pl.tracks[i] = {
+          ...replacement,
+          title: preserveMeta ? t.title : replacement.title,
+          artist:
+            preserveMeta && t.artist && !/^(unknown artist|unavailable on youtube)$/i.test(t.artist.trim())
+              ? t.artist
+              : replacement.artist,
+          album: preserveMeta && t.album ? t.album : replacement.album,
+          unavailable: undefined,
+          unavailableReason: undefined,
+        };
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.persist();
+      this.notify();
+    }
+  }
+
   /** Set or clear a user-uploaded playlist cover. Pass null to fall back to track artwork. */
   public setPlaylistCover(playlistId: string, coverUrl: string | null) {
     const pl = this.userPlaylists.find(p => p.id === playlistId);

@@ -16,6 +16,7 @@
 // existing "unavailable" behaviour.
 
 import { MediaTrack } from '../types';
+import { isAlternateUploadMatch } from './vibeMatch';
 
 /** Public deployments of sumitkolhe/jiosaavn-api, tried in order. */
 const INSTANCES = ['https://saavn.sumit.co', 'https://saavn.dev'];
@@ -196,11 +197,61 @@ class JioSaavnService {
 
   /** Last-resort stream lookup by title/artist (used when yt-dlp fails). */
   async resolveStreamByTitle(title: string, artist?: string): Promise<string | null> {
-    const cleanTitle = (title || '').split('(')[0].split('[')[0].trim();
+    const rawTitle = (title || '').trim();
+    const cleanTitle = rawTitle.split('(')[0].split('[')[0].trim();
     if (cleanTitle.length < 2) return null;
-    const query = artist ? `${cleanTitle} ${artist.split(',')[0]}` : cleanTitle;
-    const songs = await this.search(query, 5);
-    const match = songs.find(song => song.mediaUri) ?? songs[0];
+    const cleanArtist =
+      artist && !/^(unknown artist|unavailable on youtube|soundcloud)$/i.test(artist.trim())
+        ? artist.split(',')[0].trim()
+        : '';
+    const query = cleanArtist ? `${cleanTitle} ${cleanArtist}` : cleanTitle;
+    const songs = await this.search(query, 6);
+    if (songs.length === 0) return null;
+
+    const seed: MediaTrack = {
+      id: '__saavn_seed__',
+      title: rawTitle,
+      artist: artist || '',
+      album: '',
+      durationSeconds: 0,
+      artworkUrl: null,
+    };
+
+    const norm = (s: string) =>
+      s.toLowerCase().replace(/[\[(][^\])]*[\])]/g, ' ').replace(/[^\p{L}\p{N}\s]+/gu, ' ').replace(/\s+/g, ' ').trim();
+    const seedTitleNorm = norm(cleanTitle);
+    const seedTokens = seedTitleNorm.split(' ').filter(w => w.length >= 2);
+    const seedLower = rawTitle.toLowerCase();
+    const variantKeywords = ['karaoke', 'instrumental', 'cover', 'remix', 'lofi', 'lo-fi', 'slowed', 'reverb', 'reprise', 'acoustic'];
+
+    const verified = songs.filter(song => {
+      if (isAlternateUploadMatch(seed, song)) return true;
+      const candLower = (song.title || '').toLowerCase();
+      for (const kw of variantKeywords) {
+        if (!seedLower.includes(kw) && candLower.includes(kw)) return false;
+      }
+      const candNorm = norm(song.title || '');
+      if (!candNorm) return false;
+      if (seedTitleNorm && (candNorm === seedTitleNorm || (seedTitleNorm.length >= 4 && candNorm.includes(seedTitleNorm)))) {
+        if (!cleanArtist) return true;
+        const candMeta = `${song.title} ${song.artist}`.toLowerCase();
+        const artistFirst = cleanArtist.toLowerCase().split(/\s+/)[0];
+        if (!artistFirst || artistFirst.length < 2 || candMeta.includes(artistFirst)) return true;
+      }
+      if (seedTokens.length === 0) return false;
+      const candTokens = candNorm.split(' ');
+      const overlap = seedTokens.filter(t => candTokens.includes(t)).length;
+      if (overlap / seedTokens.length < 0.75) return false;
+      if (!cleanArtist) return true;
+      const candArtistLower = `${song.title} ${song.artist}`.toLowerCase();
+      return cleanArtist
+        .toLowerCase()
+        .split(/\s+/)
+        .filter(w => w.length >= 2)
+        .some(w => candArtistLower.includes(w));
+    });
+
+    const match = verified.find(song => song.mediaUri) ?? verified[0];
     if (!match) return null;
     if (match.mediaUri) return match.mediaUri;
     // A hosted result may omit the link; ask for it by id.
