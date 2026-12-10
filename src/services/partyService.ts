@@ -33,6 +33,8 @@ export type PartyPrivacy = 'public' | 'private';
 export interface PartySyncEvent {
   type: 'track' | 'playState' | 'seek' | 'timelineSync' | 'reaction' | 'memberJoined' | 'memberLeft' | 'kicked' | 'hostEnded';
   track?: MediaTrack;
+  /** Host's upcoming track, sent ahead in the last 30s so guests can pre-resolve its stream. */
+  nextTrack?: MediaTrack | null;
   isPlaying?: boolean;
   position?: number;
   timestamp?: number;
@@ -95,6 +97,7 @@ export class PartyService {
   private joinTimeoutTimer: number | null = null;
   private activeBroker: string = PRIMARY_BROKER;
   private positionGetter: (() => number) | null = null;
+  private nextTrackGetter: (() => MediaTrack | null) | null = null;
 
   constructor() {
     // Try restoring saved display name if present
@@ -234,6 +237,34 @@ export class PartyService {
 
   public setPositionGetter(getter: () => number) {
     this.positionGetter = getter;
+  }
+
+  /** Host-side source of the track that will play after the current one. */
+  public setNextTrackGetter(getter: () => MediaTrack | null) {
+    this.nextTrackGetter = getter;
+  }
+
+  /**
+   * The upcoming track to announce to guests, but only inside the last 30s
+   * of the current track (the same window the host uses to warm its own next
+   * URL). Announcing earlier would waste guest bandwidth if the queue is
+   * edited; announcing at the boundary is too late — resolving a stream via
+   * yt-dlp takes ~5s, which guests would otherwise spend missing the intro.
+   * Pause/seek are unaffected: this is a preload hint only, never a command.
+   */
+  private getNextTrackHint(currentPos: number): MediaTrack | null {
+    if (!this.isHost || !this.isPlaying || !this.nextTrackGetter || !this.currentTrack) return null;
+    const duration = this.currentTrack.durationSeconds || 0;
+    if (!duration || duration <= 0) return null;
+    const remaining = duration - currentPos;
+    if (remaining < 0 || remaining > 30) return null;
+    try {
+      const next = this.nextTrackGetter();
+      if (!next?.id || next.id === this.currentTrack.id) return null;
+      return next;
+    } catch {
+      return null;
+    }
   }
 
   public getCurrentPosition(): number {
@@ -514,6 +545,7 @@ export class PartyService {
           position: currentPos,
           isPlaying: true,
           currentTrackId: this.currentTrack?.id || null,
+          nextTrack: this.getNextTrackHint(currentPos),
           timestamp: now,
           senderId: this.myMemberId,
         });
@@ -714,6 +746,7 @@ export class PartyService {
           currentTrack: this.currentTrack,
           isPlaying: this.isPlaying,
           position: livePos,
+          nextTrack: this.getNextTrackHint(livePos),
           privacy: this.privacy,
           timestamp: Date.now(),
           senderId: this.myMemberId,
@@ -759,6 +792,7 @@ export class PartyService {
           this.notifySync({
             type: 'track',
             track: payload.currentTrack,
+            nextTrack: payload.nextTrack || null,
             isPlaying: !!payload.isPlaying,
             position: directPos,
             timestamp: payload.timestamp || Date.now(),
@@ -880,6 +914,7 @@ export class PartyService {
         const directPos = Math.max(0, payload.position || 0);
         this.notifySync({
           type: 'timelineSync',
+          nextTrack: payload.nextTrack || null,
           position: directPos,
           isPlaying: !!payload.isPlaying,
           timestamp: payload.timestamp || Date.now(),

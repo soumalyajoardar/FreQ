@@ -616,7 +616,215 @@ function isValidStreamUrl(url: string): boolean {
 
 interface YtDlpCommand { cmd: string; prefixArgs: string[]; }
 
+// --- yt-dlp self-update ----------------------------------------------------
+// YouTube breaks older yt-dlp builds regularly, so the binary is allowed to
+// update itself independently of app releases: at most once a day (or on
+// demand) FreQ checks the official yt-dlp GitHub release, downloads the
+// Windows build only when it is newer, verifies its SHA-256 against the
+// release's SHA2-256SUMS, confirms the copy actually runs, and only then
+// swaps it into <userData>/bin. App updates (NSIS replaces resources/) never
+// touch userData, so an updated binary survives them. Any failure leaves the
+// bundled binary in charge — this path must never break playback.
+const YTDLP_RELEASE_API = 'https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest';
+const YTDLP_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
+
+interface YtDlpUpdateState {
+  lastCheckedAt: number;
+  lastUpdatedAt: number | null;
+  latestVersion: string | null;
+}
+
+const ytDlpStats: {
+  attempts: number;
+  successes: number;
+  failures: number;
+  lastSuccessAt: number | null;
+  lastFailureAt: number | null;
+  lastError: string | null;
+} = {
+  attempts: 0,
+  successes: 0,
+  failures: 0,
+  lastSuccessAt: null,
+  lastFailureAt: null,
+  lastError: null,
+};
+let ytDlpSyncError: string | null = null;
+let ytDlpCheckInflight: Promise<any> | null = null;
+
+function noteYtDlpOutcome(ok: boolean, error?: string) {
+  ytDlpStats.attempts += 1;
+  if (ok) {
+    ytDlpStats.successes += 1;
+    ytDlpStats.lastSuccessAt = Date.now();
+    ytDlpStats.lastError = null;
+  } else {
+    ytDlpStats.failures += 1;
+    ytDlpStats.lastFailureAt = Date.now();
+    ytDlpStats.lastError = error ? error.slice(0, 240) : 'yt-dlp extraction failed';
+  }
+}
+
+function ytDlpUserBinPath(): string {
+  return path.join(app.getPath('userData'), 'bin', 'yt-dlp.exe');
+}
+
+function ytDlpStatePath(): string {
+  return path.join(app.getPath('userData'), 'yt-dlp-update.json');
+}
+
+function loadYtDlpState(): YtDlpUpdateState {
+  try {
+    const raw = JSON.parse(fs.readFileSync(ytDlpStatePath(), 'utf-8'));
+    return {
+      lastCheckedAt: Number(raw.lastCheckedAt) || 0,
+      lastUpdatedAt: Number(raw.lastUpdatedAt) || null,
+      latestVersion: typeof raw.latestVersion === 'string' ? raw.latestVersion : null,
+    };
+  } catch {
+    return { lastCheckedAt: 0, lastUpdatedAt: null, latestVersion: null };
+  }
+}
+
+function saveYtDlpState(state: YtDlpUpdateState) {
+  try {
+    fs.writeFileSync(ytDlpStatePath(), JSON.stringify(state));
+  } catch {}
+}
+
+function compareDottedVersions(a: string, b: string): number {
+  const pa = a.split('.').map(n => parseInt(n, 10) || 0);
+  const pb = b.split('.').map(n => parseInt(n, 10) || 0);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    const diff = (pa[i] || 0) - (pb[i] || 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+async function probeYtDlpVersion(cmd: YtDlpCommand): Promise<string | null> {
+  try {
+    const { stdout } = await execFileAsync(cmd.cmd, [...cmd.prefixArgs, '--version'], { timeout: 8000 });
+    const match = String(stdout).match(/(\d{4}\.\d+\.\d+|\d+\.\d+\.\d+)/);
+    return match ? match[1] : null;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchWithTimeout(url: string, init: any = {}, timeoutMs = 15000): Promise<any> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function getYtDlpStatus() {
+  const resolved = resolveYtDlp();
+  const state = loadYtDlpState();
+  const version = await probeYtDlpVersion(resolved);
+  const userBin = ytDlpUserBinPath();
+  const source = resolved.cmd === userBin ? 'updated' : resolved.cmd === 'yt-dlp' ? 'system' : 'bundled';
+  return {
+    path: resolved.cmd,
+    source,
+    version,
+    latestVersion: state.latestVersion,
+    updateAvailable: !!state.latestVersion && (!version || compareDottedVersions(state.latestVersion, version) > 0),
+    lastCheckedAt: state.lastCheckedAt || null,
+    lastUpdatedAt: state.lastUpdatedAt,
+    lastError: ytDlpSyncError,
+    stats: { ...ytDlpStats },
+  };
+}
+
+function checkYtDlpUpdate(manual = false): Promise<any> {
+  if (ytDlpCheckInflight) return ytDlpCheckInflight;
+  ytDlpCheckInflight = (async () => {
+    const tmpPath = ytDlpUserBinPath() + '.download';
+    try {
+      const state = loadYtDlpState();
+      if (!manual && state.lastCheckedAt && Date.now() - state.lastCheckedAt < YTDLP_CHECK_INTERVAL_MS) {
+        return await getYtDlpStatus();
+      }
+      const headers = { 'User-Agent': `FreQ-Desktop/${app.getVersion()}`, Accept: 'application/vnd.github+json' };
+      const relRes = await fetchWithTimeout(YTDLP_RELEASE_API, { headers });
+      if (!relRes.ok) throw new Error(`yt-dlp release check failed (HTTP ${relRes.status})`);
+      const release = await relRes.json();
+      const latestVersion = String(release?.tag_name || '').replace(/^v/, '') || null;
+      if (!latestVersion) throw new Error('yt-dlp release has no version tag');
+      const assets: any[] = Array.isArray(release?.assets) ? release.assets : [];
+      const exeAsset = assets.find(a => a?.name === 'yt-dlp.exe');
+      const sumsAsset = assets.find(a => a?.name === 'SHA2-256SUMS');
+      if (!exeAsset?.browser_download_url || !sumsAsset?.browser_download_url) {
+        throw new Error('yt-dlp release is missing expected assets');
+      }
+
+      state.latestVersion = latestVersion;
+      state.lastCheckedAt = Date.now();
+      saveYtDlpState(state);
+      ytDlpSyncError = null;
+
+      const currentVersion = await probeYtDlpVersion(resolveYtDlp());
+      if (currentVersion && compareDottedVersions(latestVersion, currentVersion) <= 0) {
+        return await getYtDlpStatus();
+      }
+
+      const sumsRes = await fetchWithTimeout(sumsAsset.browser_download_url, { headers });
+      if (!sumsRes.ok) throw new Error(`yt-dlp checksums download failed (HTTP ${sumsRes.status})`);
+      const sumsText = await sumsRes.text();
+      const hashLine = sumsText
+        .split(/\r?\n/)
+        .map(l => l.trim())
+        .find(l => l.toLowerCase().endsWith('yt-dlp.exe'));
+      const expectedHash = hashLine?.split(/\s+/)[0]?.toLowerCase();
+      if (!expectedHash || !/^[a-f0-9]{64}$/.test(expectedHash)) {
+        throw new Error('yt-dlp checksums file has no yt-dlp.exe entry');
+      }
+
+      await fs.promises.mkdir(path.dirname(ytDlpUserBinPath()), { recursive: true });
+      const exeRes = await fetchWithTimeout(exeAsset.browser_download_url, { headers }, 180000);
+      if (!exeRes.ok) throw new Error(`yt-dlp download failed (HTTP ${exeRes.status})`);
+      await fs.promises.writeFile(tmpPath, Buffer.from(await exeRes.arrayBuffer()));
+
+      const actualHash = crypto.createHash('sha256').update(await fs.promises.readFile(tmpPath)).digest('hex');
+      if (actualHash !== expectedHash) throw new Error('yt-dlp download failed SHA-256 verification');
+
+      const probed = await probeYtDlpVersion({ cmd: tmpPath, prefixArgs: [] });
+      if (!probed) throw new Error('downloaded yt-dlp binary does not run');
+
+      const dest = ytDlpUserBinPath();
+      try { await fs.promises.rename(dest, dest + '.bak'); } catch {}
+      await fs.promises.rename(tmpPath, dest);
+
+      state.lastUpdatedAt = Date.now();
+      saveYtDlpState(state);
+      log(`yt-dlp updated to ${probed} (was ${currentVersion || 'unknown'})`);
+      return await getYtDlpStatus();
+    } catch (err: any) {
+      ytDlpSyncError = err?.message || String(err);
+      log('yt-dlp update check failed:', ytDlpSyncError);
+      try { await fs.promises.unlink(tmpPath); } catch {}
+      return await getYtDlpStatus();
+    } finally {
+      ytDlpCheckInflight = null;
+    }
+  })();
+  return ytDlpCheckInflight;
+}
+
 function resolveYtDlp(): YtDlpCommand {
+  // 0. Self-updated binary in userData (newer than the bundled one)
+  try {
+    const userBin = ytDlpUserBinPath();
+    if (fs.existsSync(userBin)) {
+      return { cmd: userBin, prefixArgs: [] };
+    }
+  } catch {}
   // 1. Packaged Electron extraResources path
   try {
     const packagedPath = path.join(process.resourcesPath, 'bin', 'yt-dlp.exe');
@@ -1285,6 +1493,9 @@ app.whenReady().then(() => {
   createWindow();
   createTray();
   registerGlobalHotkeys();
+  // Quiet yt-dlp self-check shortly after launch (daily at most; bundled
+  // binary stays in charge until a verified newer one is swapped in).
+  setTimeout(() => { void checkYtDlpUpdate(false); }, 12000);
   setTimeout(() => refreshJumpList(), 2000);
   handleLaunchArgs(process.argv);
 
@@ -1582,30 +1793,38 @@ async function runYtDlpAttempt(
   signal?: AbortSignal,
   timeoutMs = 15000,
 ): Promise<ResolvedStreamCandidate> {
-  const { stdout } = await execFileAsync(
-    ytdlp.cmd,
-    [
-      ...ytdlp.prefixArgs,
-      ...attempt.extraArgs,
-      '--no-playlist',
-      '--socket-timeout',
-      '6',
-      '-f',
-      'ba/ba*',
-      '-g',
-      attempt.url,
-    ],
-    signal ? { timeout: timeoutMs, signal } : { timeout: timeoutMs },
-  );
+  try {
+    const { stdout } = await execFileAsync(
+      ytdlp.cmd,
+      [
+        ...ytdlp.prefixArgs,
+        ...attempt.extraArgs,
+        '--no-playlist',
+        '--socket-timeout',
+        '6',
+        '-f',
+        'ba/ba*',
+        '-g',
+        attempt.url,
+      ],
+      signal ? { timeout: timeoutMs, signal } : { timeout: timeoutMs },
+    );
 
-  const lines = stdout.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-  for (const line of lines) {
-    if (isValidStreamUrl(line)) {
-      const expiresAt = parseStreamExpiryMs(line) || Date.now() + 4 * 60 * 60 * 1000;
-      return { streamUrl: line, expiresAt, source: 'local' };
+    const lines = stdout.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    for (const line of lines) {
+      if (isValidStreamUrl(line)) {
+        const expiresAt = parseStreamExpiryMs(line) || Date.now() + 4 * 60 * 60 * 1000;
+        noteYtDlpOutcome(true);
+        return { streamUrl: line, expiresAt, source: 'local' };
+      }
     }
+    throw new Error('No valid stream URL in yt-dlp output');
+  } catch (err: any) {
+    if (!signal?.aborted) {
+      noteYtDlpOutcome(false, err?.stderr || err?.message || 'yt-dlp extraction failed');
+    }
+    throw err;
   }
-  throw new Error('No valid stream URL in yt-dlp output');
 }
 
 async function resolveStreamUrl(videoId: string) {
@@ -1693,6 +1912,10 @@ ipcMain.handle('invalidate-stream', async (_event, videoId: string) => {
     streamSourceKind.delete(videoId);
   }
 });
+
+// yt-dlp self-update status + on-demand check (Settings → Source health).
+ipcMain.handle('yt-dlp-status', async () => getYtDlpStatus());
+ipcMain.handle('yt-dlp-check-update', async () => checkYtDlpUpdate(true));
 
 // Background looping Canvas video extractor (yt-dlp H.264 mp4 video-only/muxed <=720p).
 const canvasCache = new Map<string, { url: string; expiresAt: number }>();

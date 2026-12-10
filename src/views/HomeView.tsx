@@ -125,13 +125,6 @@ const TrackCard: React.FC<{
         alt={track.title}
         style={CARD_ART_STYLE}
       />
-      {isCurrent && (
-        <span className={`fq-eq${isPlaying ? '' : ' is-paused'}`} aria-hidden="true">
-          <i />
-          <i />
-          <i />
-        </span>
-      )}
       <span className="fq-card-play">
         {isCurrent && isPlaying ? (
           <span style={EQ_WRAP_STYLE}>

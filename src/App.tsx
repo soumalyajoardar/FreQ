@@ -551,6 +551,9 @@ export const App: React.FC = () => {
     hostTimestamp: number;
     isPlaying: boolean;
   } | null>(null);
+  // Last "current -> next" boundary this guest already pre-resolved from a
+  // host hint, so repeated timeline ticks don't re-resolve the same stream.
+  const partyNextPreloadKeyRef = useRef<string | null>(null);
 
   // Listened-minutes bookkeeping: mark = position at last bank. Banking
   // is idempotent (mark advances), so pause/skip/end can all bank safely.
@@ -585,6 +588,15 @@ export const App: React.FC = () => {
   useEffect(() => {
     initPowerMode();
     partyService.setPositionGetter(() => audioEngine.getCurrentTime());
+    // Host announces its queue-next to guests in the last 30s (see
+    // PartyService.getNextTrackHint) so they can warm the stream URL in
+    // parallel instead of resolving it after the track change lands.
+    partyService.setNextTrackGetter(() => {
+      if (repeatModeRef.current === 'ONE') return null;
+      const next = queueRef.current[queueIndexRef.current + 1];
+      if (!next || next.id === currentTrackRef.current?.id) return null;
+      return next;
+    });
 
     const offPlay = audioEngine.onPlay(() => {
       isTransitioningRef.current = false;
@@ -1845,9 +1857,24 @@ export const App: React.FC = () => {
       // Host broadcasts, so ignore our own sync events
       if (partyService.getIsHost()) return;
 
+      // Guest: warm the announced next track's stream in the background so
+      // the boundary switch is instant instead of a ~5s yt-dlp resolve that
+      // starts the song seconds late. Deduped per track boundary; a failed
+      // warm-up clears the key so the next timeline tick may retry.
+      const preloadPartyNext = (next: MediaTrack | null | undefined) => {
+        if (!next?.id || next.id === currentTrackRef.current?.id) return;
+        const key = `${currentTrackRef.current?.id || 'none'}->${next.id}`;
+        if (partyNextPreloadKeyRef.current === key) return;
+        partyNextPreloadKeyRef.current = key;
+        playbackManager.resolveSource(next).catch(() => {
+          if (partyNextPreloadKeyRef.current === key) partyNextPreloadKeyRef.current = null;
+        });
+      };
+
       switch (ev.type) {
         case 'track': {
           if (!ev.track) return;
+          preloadPartyNext(ev.nextTrack);
           const now = Date.now();
           const transitSec = Math.max(0, Math.min(2.0, (now - (ev.timestamp || now)) / 1000));
           const isPlaying = ev.isPlaying ?? true;
@@ -1930,6 +1957,7 @@ export const App: React.FC = () => {
         }
 
         case 'timelineSync': {
+          preloadPartyNext(ev.nextTrack);
           const now = Date.now();
           const transitSec = Math.max(0, Math.min(2.0, (now - (ev.timestamp || now)) / 1000));
           const isPlaying = ev.isPlaying ?? isPlayingRef.current;

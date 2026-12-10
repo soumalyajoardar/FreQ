@@ -1,5 +1,5 @@
 import React from 'react';
-import { Sun, Moon, Laptop2, Snowflake, Volume2, HardDrive, ShieldCheck, DownloadCloud, RefreshCw, FileUp, FileDown, Copy, Globe2, Keyboard, Check, Palette, Sparkles, AlertTriangle, Terminal, Code2, RotateCcw, Lock, Unlock, Key, Monitor, Bell } from 'lucide-react';
+import { Sun, Moon, Laptop2, Snowflake, Volume2, HardDrive, ShieldCheck, DownloadCloud, RefreshCw, FileUp, FileDown, Copy, Globe2, Keyboard, Check, Palette, Sparkles, AlertTriangle, Terminal, Code2, RotateCcw, Lock, Unlock, Key, Monitor, Bell, Activity } from 'lucide-react';
 import type { DesktopHotkeyAction } from '../../electron/preload';
 import { AudioMode, UserPlaylist, DuplicateGroup } from '../types';
 import { REGIONS, regionDef } from '../services/regions';
@@ -8,6 +8,7 @@ import { audioEngine } from '../services/audioEngine';
 import { useHyperMode } from '../services/powerMode';
 import { THEME_PRESETS, applyTheme, getThemeId, getThemePreset, getColorMode, setColorMode, resolveColorMode, MODE_EVENT, SEASONAL_EVENT, getSeasonalEnabled, setSeasonalEnabled, type ColorMode } from '../services/theme';
 import { getActiveSeason, getNextSeason, getSeasonEnd } from '../services/seasons';
+import { checkSourceHealth, formatCheckedAt, type SourceHealthRow } from '../services/sourceHealth';
 import freqIcon from '../assets/freq-icon.png';
 import { FlatScrubber } from '../components/FlatScrubber';
 import { QUALITY_PRESET_EVENT } from '../components/PlayerBar';
@@ -284,6 +285,35 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
   }, []);
   const [cacheInfo, setCacheInfo] = React.useState<{ files: number; bytes: number } | null>(null);
   const [cacheClearing, setCacheClearing] = React.useState(false);
+  const [sourceRows, setSourceRows] = React.useState<SourceHealthRow[] | null>(null);
+  const [healthChecking, setHealthChecking] = React.useState(false);
+  const [ytDlpUpdating, setYtDlpUpdating] = React.useState(false);
+  const ytDlpStatus = sourceRows?.find(r => r.id === 'ytdlp')?.ytDlp ?? null;
+
+  const refreshSourceHealth = React.useCallback(async () => {
+    setHealthChecking(true);
+    try {
+      setSourceRows(await checkSourceHealth());
+    } catch {
+      setSourceRows(null);
+    }
+    setHealthChecking(false);
+  }, []);
+
+  React.useEffect(() => {
+    void refreshSourceHealth();
+  }, [refreshSourceHealth]);
+
+  const handleUpdateYtDlp = async () => {
+    const api = window.electronAPI;
+    if (!api?.checkYtDlpUpdate || ytDlpUpdating) return;
+    setYtDlpUpdating(true);
+    try {
+      await api.checkYtDlpUpdate();
+    } catch {}
+    setYtDlpUpdating(false);
+    await refreshSourceHealth();
+  };
 
   const pickTheme = (id: string) => {
     applyTheme(id);
@@ -510,6 +540,73 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
               {cacheClearing ? 'Clearing…' : 'Clear'}
             </button>
           </div>
+        </section>
+
+        {/* Source health */}
+        <section className="fq-set-section">
+          <div className="fq-set-head">
+            <span className="fq-set-icon"><Activity size={16} /></span>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <h2 className="fq-set-title">Source health</h2>
+              <p className="fq-set-desc">Live status of the services behind search, the fallback catalog, and YouTube playback.</p>
+            </div>
+            <button className="fq-btn" onClick={() => void refreshSourceHealth()} disabled={healthChecking} title="Re-check all sources">
+              <RefreshCw size={13} style={{ animation: healthChecking ? 'freqSpin 0.9s linear infinite' : 'none' }} />
+              {healthChecking ? 'Checking…' : 'Refresh'}
+            </button>
+          </div>
+
+          <div style={{ borderTop: '1px solid var(--line)', marginTop: '4px' }}>
+            {sourceRows === null ? (
+              <p style={{ fontSize: '11.5px', color: 'var(--text-muted)', padding: '12px 0 2px' }}>Checking sources…</p>
+            ) : (
+              sourceRows.map(row => {
+                const dotColor =
+                  row.status === 'ok' ? '#22c55e' : row.status === 'degraded' ? '#f59e0b' : row.status === 'down' ? '#ef4444' : 'var(--text-muted)';
+                return (
+                  <div
+                    key={row.id}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '10px',
+                      padding: '10px 0',
+                      borderBottom: '1px solid var(--line)',
+                    }}
+                  >
+                    <span
+                      aria-hidden="true"
+                      style={{ width: '8px', height: '8px', borderRadius: '50%', background: dotColor, flexShrink: 0, boxShadow: `0 0 8px ${dotColor}` }}
+                    />
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-primary)' }}>{row.label}</span>
+                      <span style={{ fontSize: '11px', color: 'var(--text-muted)', marginLeft: '8px' }}>
+                        {row.detail}
+                        {row.latencyMs != null ? ` · ${row.latencyMs} ms` : ''}
+                      </span>
+                    </div>
+                    {row.id === 'ytdlp' && ytDlpStatus?.updateAvailable && (
+                      <button
+                        className="fq-btn fq-btn-primary"
+                        onClick={() => void handleUpdateYtDlp()}
+                        disabled={ytDlpUpdating}
+                        title={ytDlpStatus.latestVersion ? `yt-dlp ${ytDlpStatus.latestVersion} is available` : 'Update yt-dlp'}
+                        style={{ flexShrink: 0 }}
+                      >
+                        {ytDlpUpdating ? 'Updating…' : 'Update yt-dlp'}
+                      </button>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </div>
+          {sourceRows && (
+            <p style={{ fontSize: '10.5px', color: 'var(--text-muted)', marginTop: '8px' }}>
+              Checked {formatCheckedAt(sourceRows[0].checkedAt)}
+              {ytDlpStatus?.lastUpdatedAt ? ` · yt-dlp auto-updated ${formatCheckedAt(ytDlpStatus.lastUpdatedAt)}` : ''}
+            </p>
+          )}
         </section>
 
         {/* Audio flavors */}

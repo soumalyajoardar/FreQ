@@ -13,6 +13,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '4.1.1',
+    date: '2026-12-10',
+    title: 'Seamless party track changes, self-updating YouTube extractor, and a source health panel',
+    items: [
+      'Listen Together is seamless at track boundaries now: in the last 30 seconds the host announces the next track, guests pre-resolve its stream in the background, and everyone switches together at 0:00 instead of guests joining 5–6 seconds late, mid-track. Manual skips behave as before.',
+      'yt-dlp now updates itself: FreQ checks the official yt-dlp release at most once a day (or on demand), verifies the download\'s SHA-256, and swaps in the newer binary — so YouTube extraction breakage gets fixed without waiting for an app update. The bundled binary remains the fallback.',
+      'Settings → Source health: live status for the FreQ cloud API, JioSaavn mirrors, and YouTube extraction (yt-dlp version, source, and recent extraction results), with a Refresh button and one-click yt-dlp update when a newer build is available.',
+      'Fixed: song tiles showed two playing animations at the same time (a corner pill plus equalizer bars in the play button). Tiles now show a single indicator in the play button.',
+    ],
+  },
+  {
     version: '4.1.0',
     date: '2026-12-10',
     title: 'Seasonal effects, festival celebrations, and a much lighter idle footprint',

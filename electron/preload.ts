@@ -44,6 +44,25 @@ export interface ArtistSearchResult {
   verified: boolean;
 }
 
+export interface YtDlpStatus {
+  path: string;
+  source: 'updated' | 'bundled' | 'system';
+  version: string | null;
+  latestVersion: string | null;
+  updateAvailable: boolean;
+  lastCheckedAt: number | null;
+  lastUpdatedAt: number | null;
+  lastError: string | null;
+  stats: {
+    attempts: number;
+    successes: number;
+    failures: number;
+    lastSuccessAt: number | null;
+    lastFailureAt: number | null;
+    lastError: string | null;
+  };
+}
+
 export interface ElectronAPI {
   minimizeWindow: () => Promise<void>;
   maximizeWindow: () => Promise<boolean>;
@@ -66,6 +85,8 @@ export interface ElectronAPI {
   onOpenCommandPalette: (callback: () => void) => () => void;
   onLaunchAction: (callback: (action: DesktopLaunchAction) => void) => () => void;
   getStreamUrl: (videoId: string) => Promise<{ streamUrl: string; fromCache: boolean; expiresAtMs?: number | null }>;
+  getYtDlpStatus: () => Promise<YtDlpStatus>;
+  checkYtDlpUpdate: () => Promise<YtDlpStatus>;
   getCanvasVideo: (payload: { videoId?: string; title?: string; artist?: string }) => Promise<{ videoUrl: string | null; fromCache: boolean }>;
   invalidateStreamUrl: (videoId: string) => Promise<void>;
   downloadTrack: (videoId: string) => Promise<{ path: string; sizeBytes: number; fromCache: boolean }>;
@@ -173,6 +194,8 @@ const api: ElectronAPI = {
     };
   },
   getStreamUrl: (videoId: string) => ipcRenderer.invoke('get-stream-url', videoId),
+  getYtDlpStatus: () => ipcRenderer.invoke('yt-dlp-status'),
+  checkYtDlpUpdate: () => ipcRenderer.invoke('yt-dlp-check-update'),
   getCanvasVideo: (payload: { videoId?: string; title?: string; artist?: string }) =>
     ipcRenderer.invoke('get-canvas-video', payload),
   invalidateStreamUrl: (videoId: string) => ipcRenderer.invoke('invalidate-stream', videoId),
