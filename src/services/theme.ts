@@ -1,4 +1,4 @@
-// Rainbow accent themes + Dark/Light/Auto mode + Christmas Special toggle.
+// Rainbow accent themes + Dark/Light/Auto mode + seasonal-effects toggle.
 export interface ThemePreset {
   id: string;
   name: string;
@@ -241,27 +241,34 @@ export function setColorMode(mode: ColorMode) {
 }
 
 // ---------------------------------------------------------------------------
-// Christmas Special (snow + animated snowmen). Defaults ON during December
-// unless explicitly toggled by the user.
-// ---------------------------------------------------------------------------
-const CHRISTMAS_KEY = 'freq_christmas_mode';
-export const CHRISTMAS_EVENT = 'freq-christmas-mode-change';
+// Seasonal effects (snow at Christmas, hearts on Valentine's, ...).
+// WHEN an effect shows is decided purely by the calendar (see seasons.ts). The only
+// setting is whether the listener wants them at all. It is a plain on/off that never
+// forces an effect outside its dates (the old Christmas toggle stored "on" forever,
+// so snow could still be falling the following July).
+const SEASONAL_KEY = 'freq_seasonal_effects';
+const LEGACY_CHRISTMAS_KEY = 'freq_christmas_mode';
+export const SEASONAL_EVENT = 'freq-seasonal-effects-change';
 
-export function getChristmasEnabled(): boolean {
+export function getSeasonalEnabled(): boolean {
   try {
-    const raw = localStorage.getItem(CHRISTMAS_KEY);
-    if (raw === '1' || raw === 'true') return true;
+    const raw = localStorage.getItem(SEASONAL_KEY);
     if (raw === '0' || raw === 'false') return false;
+    if (raw === '1' || raw === 'true') return true;
+    // Migrate: anyone who had switched Christmas mode OFF keeps effects off.
+    // A legacy "on" carries no information (it only ever meant "on in December").
+    const legacy = localStorage.getItem(LEGACY_CHRISTMAS_KEY);
+    if (legacy === '0' || legacy === 'false') return false;
   } catch {}
-  return new Date().getMonth() === 11;
+  return true;
 }
 
-export function setChristmasEnabled(enabled: boolean) {
+export function setSeasonalEnabled(enabled: boolean) {
   const next = !!enabled;
   try {
-    localStorage.setItem(CHRISTMAS_KEY, next ? '1' : '0');
+    localStorage.setItem(SEASONAL_KEY, next ? '1' : '0');
   } catch {}
-  window.dispatchEvent(new CustomEvent(CHRISTMAS_EVENT, { detail: next }));
+  window.dispatchEvent(new CustomEvent(SEASONAL_EVENT, { detail: next }));
 }
 
 /** Restore the saved theme on startup and follow OS changes while in auto. */

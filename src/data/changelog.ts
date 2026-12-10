@@ -13,6 +13,23 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '4.1.0',
+    date: '2026-12-10',
+    title: 'Seasonal effects, festival celebrations, and a much lighter idle footprint',
+    items: [
+      'Snowfall every Christmas season: it now runs automatically from Dec 3 to Dec 30, every year, with falling snow and the corner snowmen, then switches itself off.',
+      'More celebrations on their own dates: New Year (confetti), Valentine\'s Day (hearts), Lunar New Year (lanterns), Eid al-Fitr (stars and crescents), Holi (colour clouds), Earth Day (leaves), World Music Day (floating notes), Diwali (golden sparks) and Halloween (bats and embers), each with a one-time greeting. Festival dates for 2027-2028 are built in.',
+      'Settings > Appearance > Seasonal effects: one switch for all of it, plus a live status line ("Active now: Christmas, until Dec 30" or "Next: New Year, Dec 31"). Effects pause automatically in Hyper Mode, when your laptop is unplugged at 20% battery or below, and with reduced motion.',
+      'Fixed: switching the Christmas effect on once could leave snow falling for the rest of the year. The switch now only turns effects on or off; the calendar decides when they appear.',
+      'Much lighter when idle: with nothing playing, FreQ now uses almost no CPU (the always-on shimmer in the search bar and the equalizer bars on a paused song no longer animate), and effects are drawn at 30 fps from pre-rendered sprites and stop completely when the window is hidden.',
+      'Faster start and smaller app: the Listen Together engine now loads only when you start or join a party (main script 860 KB to 510 KB), and the four Home backdrops went from 4.7 MB to under 50 KB with no visible change.',
+      'Smoother library saves: saves no longer block the app while writing, queued saves are written in order, a damaged file can no longer replace your good backup, and the app waits for a pending save before quitting.',
+      'Fixed: copying a party code could be silently blocked by the new permission rules; clipboard writes are allowed again.',
+      'New Hyper Mode transitions: a red frequency-surge animation when entering gaming mode and a matched reverse when exiting, so toggling it feels deliberate instead of abrupt.',
+      'Security: upgraded the desktop shell to Electron 45.7.0 (Chromium 156, the current patched line), and fixed a startup race that could leave your library showing 0 liked songs until a setting changed.',
+    ],
+  },
+  {
     version: '4.0.0',
     date: '2026-12-05',
     title: 'Light & Auto themes, 18 vivid accent colors, Spotify-style Artist pages, and Christmas snow',

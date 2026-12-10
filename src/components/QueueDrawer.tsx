@@ -17,6 +17,8 @@ interface QueueDrawerProps {
   onClearQueue: () => void;
   onMoveTrack?: (fromIndex: number, toIndex: number) => void;
   onPlayNext?: (index: number) => void;
+  /** Equalizer bars only animate while music is actually playing. */
+  isPlaying?: boolean;
 }
 
 export const QueueDrawer: React.FC<QueueDrawerProps> = ({
@@ -30,6 +32,7 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
   onClearQueue,
   onMoveTrack,
   onPlayNext,
+  isPlaying = true,
 }) => {
   const { visible, closing } = useExitTransition(isOpen, 240);
   if (!visible) return null;
@@ -118,7 +121,7 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
                 <span className="fq-ttitle" style={{ fontSize: '12.5px' }}>{currentTrack.title}</span>
                 <span className="fq-tsub">{currentTrack.artist}</span>
               </div>
-              <span className="fq-eq" style={{ position: 'static' }} aria-hidden="true">
+              <span className={`fq-eq${isPlaying ? '' : ' is-paused'}`} style={{ position: 'static' }} aria-hidden="true">
                 <i />
                 <i />
                 <i />

@@ -5,8 +5,22 @@ import { playbackPosition } from './playbackPosition';
 
 let isLowPower = false;
 let isHyperMode = false;
-let hyperTransition: 'idle' | 'entering' = 'idle';
+// Unplugged and nearly flat: purely decorative effects switch themselves off.
+let isBatterySaver = false;
+const BATTERY_SAVER_LEVEL = 0.2;
+export type HyperTransition = 'idle' | 'entering' | 'exiting';
+
+// The full overlay sequences. The mode itself flips a little before the
+// overlay finishes (HYPER_*_APPLY_AT_MS) so the veil lifts over the UI that
+// has already changed state, instead of the change popping in afterwards.
+const HYPER_ENTER_MS = 1400;
+const HYPER_ENTER_APPLY_AT_MS = 1120;
+const HYPER_EXIT_MS = 950;
+const HYPER_EXIT_APPLY_AT_MS = 620;
+
+let hyperTransition: HyperTransition = 'idle';
 let hyperIntroTimer: number | null = null;
+let hyperSettleTimer: number | null = null;
 const listeners = new Set<() => void>();
 
 function notify() {
@@ -75,8 +89,10 @@ function syncBackgroundIdle() {
 
 function recompute() {
   const docHidden = typeof document !== 'undefined' && document.hidden;
-  if (hyperTransition === 'entering' && (windowMinimizedOrHidden || docHidden)) {
-    setHyperMode(true);
+  if (hyperTransition !== 'idle' && (windowMinimizedOrHidden || docHidden)) {
+    // The overlay cannot be seen while hidden, so finish the transition now
+    // rather than leaving the app stuck mid-animation behind a game.
+    setHyperMode(hyperTransition === 'entering');
     return;
   }
   const changed = setLowPower(isHyperMode || windowMinimizedOrHidden || docHidden);
@@ -88,17 +104,22 @@ function recompute() {
  * Enable or disable Hyper Mode for the current app session only.
  * Never persisted so closing and reopening FreQ starts with Hyper Mode OFF.
  */
-export function setHyperMode(on: boolean) {
-  if (hyperIntroTimer !== null && typeof window !== 'undefined') {
+function clearHyperTimers() {
+  if (typeof window === 'undefined') return;
+  if (hyperIntroTimer !== null) {
     window.clearTimeout(hyperIntroTimer);
     hyperIntroTimer = null;
   }
-  hyperTransition = 'idle';
-  const next = !!on;
-  if (next === isHyperMode) {
-    notify();
-    return;
+  if (hyperSettleTimer !== null) {
+    window.clearTimeout(hyperSettleTimer);
+    hyperSettleTimer = null;
   }
+}
+
+/** Flips the real mode (classes, audio bypass, main-process flag) without touching the overlay transition. */
+function applyHyperMode(on: boolean): boolean {
+  const next = !!on;
+  if (next === isHyperMode) return false;
   isHyperMode = next;
   applyHyperClass(next);
   audioEngine.setHyperBypass(next);
@@ -108,37 +129,74 @@ export function setHyperMode(on: boolean) {
   setLowPower(isHyperMode || windowMinimizedOrHidden || docHidden);
   syncBackgroundIdle();
   notify();
+  return true;
+}
+
+export function setHyperMode(on: boolean) {
+  clearHyperTimers();
+  hyperTransition = 'idle';
+  if (!applyHyperMode(on)) notify();
 }
 
 /**
- * Plays a crisp warp-ignition animation before activating Hyper Mode,
- * or exits Hyper Mode immediately when already enabled.
+ * Plays the matched ignition / power-down sequences around the mode change:
+ * entering builds the crimson core up, then Hyper Mode engages as the veil
+ * lifts; exiting implodes the core, restores the visuals at the flash peak,
+ * and lets the veil fade out over the returning glass UI.
  */
 export function triggerHyperMode() {
-  if (isHyperMode) {
-    setHyperMode(false);
+  if (hyperTransition !== 'idle') return;
+  if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+    setHyperMode(!isHyperMode);
     return;
   }
-  if (hyperTransition === 'entering') return;
-  hyperTransition = 'entering';
+  const entering = !isHyperMode;
+  hyperTransition = entering ? 'entering' : 'exiting';
   notify();
   if (typeof window === 'undefined') {
-    setHyperMode(true);
+    setHyperMode(entering);
     return;
   }
+  const applyAt = entering ? HYPER_ENTER_APPLY_AT_MS : HYPER_EXIT_APPLY_AT_MS;
+  const total = entering ? HYPER_ENTER_MS : HYPER_EXIT_MS;
   hyperIntroTimer = window.setTimeout(() => {
     hyperIntroTimer = null;
-    setHyperMode(true);
-  }, 1400);
+    applyHyperMode(entering);
+    hyperSettleTimer = window.setTimeout(() => {
+      hyperSettleTimer = null;
+      hyperTransition = 'idle';
+      notify();
+    }, total - applyAt);
+  }, applyAt);
 }
 
 export function getHyperModeSnapshot(): boolean {
   return isHyperMode;
 }
 
+function initBatterySaver() {
+  try {
+    const getBattery = (navigator as any).getBattery as undefined | (() => Promise<any>);
+    if (!getBattery) return; // desktops and unsupported platforms: never "low battery"
+    getBattery.call(navigator).then(battery => {
+      const update = () => {
+        const next = !battery.charging && battery.level <= BATTERY_SAVER_LEVEL;
+        if (next === isBatterySaver) return;
+        isBatterySaver = next;
+        document.documentElement.classList.toggle('fq-battery-saver', next);
+        notify();
+      };
+      battery.addEventListener('chargingchange', update);
+      battery.addEventListener('levelchange', update);
+      update();
+    }).catch(() => {});
+  } catch {}
+}
+
 export function initPowerMode() {
   if (initialized || typeof window === 'undefined') return;
   initialized = true;
+  initBatterySaver();
 
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && document.hasFocus()) {
@@ -202,7 +260,7 @@ export function useHyperMode(): boolean {
   );
 }
 
-export function useHyperTransition(): 'idle' | 'entering' {
+export function useHyperTransition(): HyperTransition {
   initPowerMode();
   return useSyncExternalStore(
     fn => {
@@ -211,5 +269,18 @@ export function useHyperTransition(): 'idle' | 'entering' {
     },
     () => hyperTransition,
     () => 'idle',
+  );
+}
+
+/** True on battery at 20% or less. Decorative effects use this to stay off. */
+export function useBatterySaver(): boolean {
+  initPowerMode();
+  return useSyncExternalStore(
+    fn => {
+      listeners.add(fn);
+      return () => { listeners.delete(fn); };
+    },
+    () => isBatterySaver,
+    () => false,
   );
 }

@@ -350,16 +350,24 @@ const SidebarComponent: React.FC<SidebarProps> = ({
       <div className="fq-sidebar-foot">
         <button
           onClick={triggerHyperMode}
-          disabled={hyperTransition === 'entering'}
-          className={`fq-nav fq-hyper-btn${hyperMode ? ' is-hyper' : ''}`}
-          title={hyperMode ? 'Exit Hyper Mode' : 'Enter Hyper Mode'}
+          disabled={hyperTransition !== 'idle'}
+          className={`fq-nav fq-hyper-btn${hyperMode ? ' is-hyper' : ''}${hyperTransition !== 'idle' ? ' is-transitioning' : ''}`}
+          title={
+            hyperTransition === 'entering'
+              ? 'Entering Hyper Mode…'
+              : hyperTransition === 'exiting'
+                ? 'Exiting Hyper Mode…'
+                : hyperMode
+                  ? 'Exit Hyper Mode'
+                  : 'Enter Hyper Mode'
+          }
           style={{ height: '34px' }}
         >
           <Zap size={15} fill={hyperMode ? 'currentColor' : 'none'} />
           <span className="fq-label">Hyper Mode</span>
           {!collapsed && (
             <span className="fq-hyper-badge">
-              {hyperTransition === 'entering' ? '...' : hyperMode ? 'ON' : 'OFF'}
+              {hyperTransition !== 'idle' ? '···' : hyperMode ? 'ON' : 'OFF'}
             </span>
           )}
         </button>

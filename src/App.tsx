@@ -27,8 +27,8 @@ import {
   Users,
   Zap,
 } from 'lucide-react';
-import { ChristmasOverlay } from './components/ChristmasOverlay';
-import { getChristmasEnabled, setChristmasEnabled, setColorMode } from './services/theme';
+import { SeasonalOverlay } from './components/SeasonalOverlay';
+import { getSeasonalEnabled, setSeasonalEnabled, setColorMode } from './services/theme';
 
 import { HomeView } from './views/HomeView';
 
@@ -445,7 +445,7 @@ export const App: React.FC = () => {
 
   // Subscribe to library store changes
   useEffect(() => {
-    const unsub = libraryStore.subscribe(() => {
+    const sync = () => {
       setLikedTracks(libraryStore.getLikedTracks());
       setUserPlaylists(libraryStore.getUserPlaylists());
       setRecentlyPlayed(libraryStore.getRecentlyPlayed());
@@ -483,7 +483,12 @@ export const App: React.FC = () => {
       const storedMode = libraryStore.getAudioMode();
       setAudioMode(storedMode);
       audioEngine.setAudioMode(storedMode);
-    });
+    };
+    const unsub = libraryStore.subscribe(sync);
+    // The store loads asynchronously at startup. If it finished before this
+    // effect subscribed, its notify was missed and the UI would stay empty
+    // until the next change — sync once now so the library always appears.
+    sync();
     return unsub;
   }, []);
 
@@ -2151,15 +2156,15 @@ export const App: React.FC = () => {
         { id: 'theme-light', label: 'Appearance: Light theme', hint: 'Appearance', keywords: 'theme light bright white', icon: <Sun size={15} />, run: () => setColorMode('light') },
         { id: 'theme-auto', label: 'Appearance: Auto (device theme)', hint: 'Appearance', keywords: 'theme auto system os', icon: <Laptop2 size={15} />, run: () => setColorMode('auto') },
         {
-          id: 'christmas-toggle',
-          label: getChristmasEnabled() ? 'Turn Christmas Special off' : 'Turn Christmas Special on',
-          hint: 'Snow & Snowmen',
-          keywords: 'christmas snow holiday winter snowman',
+          id: 'seasonal-toggle',
+          label: getSeasonalEnabled() ? 'Turn seasonal effects off' : 'Turn seasonal effects on',
+          hint: 'Snow, hearts, festivals',
+          keywords: 'seasonal effects christmas snow holiday festival diwali holi halloween valentine new year confetti',
           icon: <Snowflake size={15} />,
           run: () => {
-            const next = !getChristmasEnabled();
-            setChristmasEnabled(next);
-            pushToast(next ? 'Christmas Special enabled' : 'Christmas Special disabled', 'info');
+            const next = !getSeasonalEnabled();
+            setSeasonalEnabled(next);
+            pushToast(next ? 'Seasonal effects on' : 'Seasonal effects off', 'info');
           },
         },
         { id: 'mini-player', label: isMiniMode ? 'Exit mini player' : 'Enter mini player', hint: 'Window', keywords: 'compact float always on top', icon: <Maximize2 size={15} />, run: isMiniMode ? exitMiniPlayer : enterMiniPlayer },
@@ -2196,7 +2201,7 @@ export const App: React.FC = () => {
           <div className="fq-grain" aria-hidden="true" />
         </>
       )}
-      {!nowPlayingOpaque && <ChristmasOverlay />}
+      {!nowPlayingOpaque && <SeasonalOverlay onGreet={message => pushToast(message, 'info')} />}
 
       {/* 1. Custom Frameless Windows TitleBar */}
       <TitleBar />
@@ -2624,6 +2629,7 @@ export const App: React.FC = () => {
         onClearQueue={handleQueueClear}
         onMoveTrack={handleMoveQueueTrack}
         onPlayNext={handlePlayNextInQueue}
+        isPlaying={isPlaying}
       />
       </Suspense>
       )}

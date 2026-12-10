@@ -6,7 +6,8 @@ import { REGIONS, regionDef } from '../services/regions';
 import { libraryStore, SHORTCUT_ACTIONS, prettyShortcut, ShortcutAction } from '../services/libraryStore';
 import { audioEngine } from '../services/audioEngine';
 import { useHyperMode } from '../services/powerMode';
-import { THEME_PRESETS, applyTheme, getThemeId, getThemePreset, getColorMode, setColorMode, resolveColorMode, MODE_EVENT, CHRISTMAS_EVENT, getChristmasEnabled, setChristmasEnabled, type ColorMode } from '../services/theme';
+import { THEME_PRESETS, applyTheme, getThemeId, getThemePreset, getColorMode, setColorMode, resolveColorMode, MODE_EVENT, SEASONAL_EVENT, getSeasonalEnabled, setSeasonalEnabled, type ColorMode } from '../services/theme';
+import { getActiveSeason, getNextSeason, getSeasonEnd } from '../services/seasons';
 import freqIcon from '../assets/freq-icon.png';
 import { FlatScrubber } from '../components/FlatScrubber';
 import { QUALITY_PRESET_EVENT } from '../components/PlayerBar';
@@ -245,29 +246,40 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
   const [themeId, setThemeId] = React.useState(() => getThemeId());
   const [colorMode, setColorModeState] = React.useState<ColorMode>(() => getColorMode());
   const [resolvedMode, setResolvedMode] = React.useState<'dark' | 'light'>(() => resolveColorMode());
-  const [christmasOn, setChristmasOn] = React.useState<boolean>(() => getChristmasEnabled());
+  const [seasonalOn, setSeasonalOn] = React.useState<boolean>(() => getSeasonalEnabled());
   const pickMode = (m: ColorMode) => {
     setColorMode(m);
     setColorModeState(m);
     setResolvedMode(resolveColorMode(m));
   };
-  const toggleChristmas = () => {
-    const next = !christmasOn;
-    setChristmasEnabled(next);
-    setChristmasOn(next);
+  const toggleSeasonal = () => {
+    const next = !seasonalOn;
+    setSeasonalEnabled(next);
+    setSeasonalOn(next);
   };
+  // "Active now: Christmas, until Dec 30" / "Next: New Year, Dec 31"
+  const seasonLine = (() => {
+    const fmt = (d: Date) => d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    const active = getActiveSeason();
+    if (active) {
+      const end = getSeasonEnd();
+      return `Active now: ${active.name}${end ? `, until ${fmt(end)}` : ''}`;
+    }
+    const next = getNextSeason();
+    return next ? `Next: ${next.event.name}, ${fmt(next.starts)}` : '';
+  })();
 
   React.useEffect(() => {
     const onMode = () => {
       setColorModeState(getColorMode());
       setResolvedMode(resolveColorMode());
     };
-    const onXmas = () => setChristmasOn(getChristmasEnabled());
+    const onSeasonal = () => setSeasonalOn(getSeasonalEnabled());
     window.addEventListener(MODE_EVENT, onMode);
-    window.addEventListener(CHRISTMAS_EVENT, onXmas);
+    window.addEventListener(SEASONAL_EVENT, onSeasonal);
     return () => {
       window.removeEventListener(MODE_EVENT, onMode);
-      window.removeEventListener(CHRISTMAS_EVENT, onXmas);
+      window.removeEventListener(SEASONAL_EVENT, onSeasonal);
     };
   }, []);
   const [cacheInfo, setCacheInfo] = React.useState<{ files: number; bytes: number } | null>(null);
@@ -656,18 +668,25 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
             <button
               type="button"
               className="fq-set-row"
-              onClick={toggleChristmas}
+              onClick={toggleSeasonal}
+              role="switch"
+              aria-checked={seasonalOn}
               style={{ textAlign: 'left', cursor: 'pointer' }}
             >
               <span style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <Snowflake size={15} color={christmasOn ? 'var(--accent-cyan)' : 'var(--text-muted)'} />
+                <Snowflake size={15} color={seasonalOn ? 'var(--accent-cyan)' : 'var(--text-muted)'} />
                 <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '2px' }}>
-                  <span style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--text-primary)' }}>Christmas special</span>
-                  <span style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>Snowfall &amp; festive snowmen across the app (automatically pauses in Hyper Mode)</span>
+                  <span style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--text-primary)' }}>Seasonal effects</span>
+                  <span style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
+                    Snow at Christmas (Dec 3–30), plus New Year, Valentine&apos;s Day, Lunar New Year, Eid, Holi, Earth Day, World Music Day, Diwali and Halloween. They appear on their own dates and pause in Hyper Mode, on low battery and with reduced motion.
+                  </span>
+                  {seasonLine && (
+                    <span style={{ fontSize: '11.5px', fontWeight: 600, color: seasonalOn ? 'var(--accent-cyan)' : 'var(--text-muted)' }}>{seasonLine}</span>
+                  )}
                 </span>
               </span>
-              <span className="fq-switch" style={{ background: christmasOn ? 'var(--accent-cyan)' : 'rgba(var(--ink-rgb), 0.14)' }}>
-                <i style={{ left: christmasOn ? '19px' : '2px', background: christmasOn ? 'var(--accent-ink)' : '#fff' }} />
+              <span className="fq-switch" style={{ background: seasonalOn ? 'var(--accent-cyan)' : 'rgba(var(--ink-rgb), 0.14)' }}>
+                <i style={{ left: seasonalOn ? '19px' : '2px', background: seasonalOn ? 'var(--accent-ink)' : '#fff' }} />
               </span>
             </button>
           </div>

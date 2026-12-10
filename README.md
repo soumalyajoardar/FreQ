@@ -89,8 +89,8 @@ Transform any track instantly with zero latency using our Web Audio DSP pipeline
 
 Download the latest version from the [**Releases Page**](https://github.com/soumalyajoardar/FreQ/releases/latest):
 
-- **NSIS Installer**: `FreQ.Setup.2.5.0.exe` (Automatic desktop shortcut & updater support)
-- **Portable Edition**: `FreQ-Portable-2.5.0.exe` (Standalone, runs anywhere without installation)
+- **NSIS Installer**: `FreQ.Setup.4.1.0.exe` (Automatic desktop shortcut & updater support)
+- **Portable Edition**: `FreQ-Portable-4.1.0.exe` (Standalone, runs anywhere without installation)
 
 ---
 

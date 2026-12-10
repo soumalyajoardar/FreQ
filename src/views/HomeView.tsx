@@ -29,13 +29,13 @@ type Daypart = 'morning' | 'afternoon' | 'evening' | 'night';
 function loadAtmosphericBackground(part: Daypart): Promise<string> {
   switch (part) {
     case 'morning':
-      return import('../assets/backgrounds/app_background_morning.jpg').then(m => m.default);
+      return import('../assets/backgrounds/app_background_morning.webp').then(m => m.default);
     case 'afternoon':
-      return import('../assets/backgrounds/app_background_afternoon.jpg').then(m => m.default);
+      return import('../assets/backgrounds/app_background_afternoon.webp').then(m => m.default);
     case 'evening':
-      return import('../assets/backgrounds/app_background_evening.jpg').then(m => m.default);
+      return import('../assets/backgrounds/app_background_evening.webp').then(m => m.default);
     default:
-      return import('../assets/backgrounds/app_background_night.jpg').then(m => m.default);
+      return import('../assets/backgrounds/app_background_night.webp').then(m => m.default);
   }
 }
 
@@ -126,7 +126,7 @@ const TrackCard: React.FC<{
         style={CARD_ART_STYLE}
       />
       {isCurrent && (
-        <span className="fq-eq" aria-hidden="true">
+        <span className={`fq-eq${isPlaying ? '' : ' is-paused'}`} aria-hidden="true">
           <i />
           <i />
           <i />

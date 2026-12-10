@@ -731,8 +731,8 @@ function createWindow() {
   mainWindow.webContents.on('render-process-gone', (e, details) => {
     log('render-process-gone:', details);
   });
-  mainWindow.webContents.on('console-message', (_event, _level, message, line, sourceId) => {
-    log(`[Renderer] ${message} (${sourceId}:${line})`);
+  mainWindow.webContents.on('console-message', (event) => {
+    log(`[Renderer] ${event.message} (${event.sourceId}:${event.lineNumber})`);
   });
   mainWindow.webContents.on('did-finish-load', () => {
     updateThumbar();
@@ -1275,11 +1275,11 @@ app.whenReady().then(() => {
       return;
     }
     // Everything except media (handled above) and a short safe list is denied.
-    callback(permission === 'speaker-selection' || permission === 'fullscreen');
+    callback(permission === 'speaker-selection' || permission === 'fullscreen' || permission === 'clipboard-sanitized-write');
   });
   ses.setPermissionCheckHandler((_wc, permission: any, _origin: any, details: any) => {
     if (permission === 'media') return details?.mediaType !== 'video';
-    return permission === 'speaker-selection';
+    return permission === 'speaker-selection' || permission === 'clipboard-sanitized-write';
   });
 
   createWindow();
@@ -1350,8 +1350,18 @@ app.on('window-all-closed', () => {
   }
 });
 
-app.on('before-quit', () => {
+let quitFlushed = false;
+app.on('before-quit', event => {
   isQuitting = true;
+  if (!quitFlushed) {
+    quitFlushed = true;
+    event.preventDefault();
+    const bail = setTimeout(() => app.quit(), 3000);
+    libraryWriteChain.finally(() => {
+      clearTimeout(bail);
+      app.quit();
+    });
+  }
 });
 
 app.on('will-quit', () => {
@@ -2273,27 +2283,71 @@ ipcMain.handle('get-library-data', async () => {
   return null;
 });
 
-ipcMain.handle('save-library-data', async (_event, payload: any) => {
-  const filePath = getLibraryFilePath();
+// Saves are queued and written with async I/O so a big library never freezes the
+// main process, and always atomically (temp file + fsync + rename) so a crash or
+// power cut can never leave a half-written library behind.
+let libraryWriteChain: Promise<unknown> = Promise.resolve();
+let lastLibraryBackupAt = 0;
+const LIBRARY_BACKUP_EVERY_MS = 60_000;
+
+/** Cheap sanity check (reads only the tail): does this file end like a complete JSON object? */
+async function looksComplete(file: string): Promise<boolean> {
   try {
-    const json = JSON.stringify(payload);
-    if (typeof json !== 'string') return { success: false, error: 'Library payload is not serialisable' };
-    // Guard against a runaway/compromised renderer filling the disk.
-    if (json.length > 64 * 1024 * 1024) {
-      return { success: false, error: 'Library data exceeds the 64 MB limit' };
+    const handle = await fs.promises.open(file, 'r');
+    try {
+      const { size } = await handle.stat();
+      if (size < 2) return false;
+      const len = Math.min(64, size);
+      const buf = Buffer.alloc(len);
+      await handle.read(buf, 0, len, size - len);
+      return buf.toString('utf-8').trimEnd().endsWith('}');
+    } finally {
+      await handle.close();
     }
-    // Atomic write: temp file then rename, so a crash mid-write cannot truncate the library.
-    const tmp = filePath + '.tmp';
-    fs.writeFileSync(tmp, json, 'utf-8');
-    if (fs.existsSync(filePath)) {
-      try { fs.copyFileSync(filePath, filePath + '.bak'); } catch {}
-    }
-    fs.renameSync(tmp, filePath);
-    return { success: true };
-  } catch (e: any) {
-    console.error('Failed to save library file:', e);
-    return { success: false, error: e.message };
+  } catch {
+    return false;
   }
+}
+
+async function writeLibraryAtomic(filePath: string, json: string) {
+  const tmp = filePath + '.tmp';
+  const handle = await fs.promises.open(tmp, 'w');
+  try {
+    await handle.writeFile(json, 'utf-8');
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+  // Keep the previous good copy, at most once a minute, and never replace a good
+  // backup with a file that already looks damaged.
+  if (Date.now() - lastLibraryBackupAt > LIBRARY_BACKUP_EVERY_MS && (await looksComplete(filePath))) {
+    try {
+      await fs.promises.copyFile(filePath, filePath + '.bak');
+      lastLibraryBackupAt = Date.now();
+    } catch {}
+  }
+  await fs.promises.rename(tmp, filePath);
+}
+
+ipcMain.handle('save-library-data', (_event, payload: any) => {
+  const filePath = getLibraryFilePath();
+  const job = libraryWriteChain.then(async () => {
+    try {
+      const json = JSON.stringify(payload);
+      if (typeof json !== 'string') return { success: false, error: 'Library payload is not serialisable' };
+      // Guard against a runaway/compromised renderer filling the disk.
+      if (json.length > 64 * 1024 * 1024) {
+        return { success: false, error: 'Library data exceeds the 64 MB limit' };
+      }
+      await writeLibraryAtomic(filePath, json);
+      return { success: true };
+    } catch (e: any) {
+      console.error('Failed to save library file:', e);
+      return { success: false, error: e.message };
+    }
+  });
+  libraryWriteChain = job.catch(() => {});
+  return job;
 });
 
 // Local yt-dlp Track Search IPC Handler (cached + aborts stale superseded searches)

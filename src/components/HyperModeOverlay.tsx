@@ -2,76 +2,93 @@ import React from 'react';
 import { Zap } from 'lucide-react';
 import { useHyperTransition } from '../services/powerMode';
 
-const SPEED_STREAKS = [
-  { top: '10%', left: '5%', width: '210px', delay: '0.02s', rotate: '-19deg' },
-  { top: '16%', right: '7%', width: '250px', delay: '0.08s', rotate: '16deg' },
-  { top: '24%', left: '12%', width: '185px', delay: '0.14s', rotate: '-12deg' },
-  { top: '31%', right: '4%', width: '280px', delay: '0.04s', rotate: '9deg' },
-  { top: '39%', left: '2%', width: '260px', delay: '0.11s', rotate: '-6deg' },
-  { top: '47%', right: '11%', width: '240px', delay: '0.18s', rotate: '4deg' },
-  { top: '53%', left: '8%', width: '270px', delay: '0.06s', rotate: '6deg' },
-  { top: '61%', right: '3%', width: '255px', delay: '0.13s', rotate: '-10deg' },
-  { top: '69%', left: '14%', width: '220px', delay: '0.20s', rotate: '-16deg' },
-  { top: '76%', right: '8%', width: '235px', delay: '0.09s', rotate: '15deg' },
-  { top: '84%', left: '6%', width: '200px', delay: '0.16s', rotate: '-20deg' },
-  { top: '89%', right: '15%', width: '180px', delay: '0.22s', rotate: '19deg' },
-];
+// Deterministic particle field: golden-angle spread so the layout is stable
+// between renders. Particles converge to the core on entry and drift back
+// out on exit.
+const PARTICLES = Array.from({ length: 30 }, (_, i) => {
+  const angle = (i * 137.5 * Math.PI) / 180;
+  const dist = 24 + ((i * 47) % 48);
+  return {
+    sx: `${(Math.cos(angle) * dist).toFixed(1)}vw`,
+    sy: `${(Math.sin(angle) * dist * 0.62).toFixed(1)}vh`,
+    size: 2 + (i % 3),
+    delay: (i % 9) * 0.045,
+  };
+});
+
+// Spectrum bars: tallest in the middle, rippling outward from the core.
+const BARS = Array.from({ length: 31 }, (_, i) => {
+  const fromCenter = Math.abs(i - 15) / 15;
+  return {
+    height: Math.round(78 - fromCenter * 48 + ((i * 29) % 13)),
+    delay: Math.abs(i - 15) * 0.018,
+  };
+});
+
+const TITLE = 'HYPER MODE';
 
 export const HyperModeOverlay: React.FC = () => {
   const transition = useHyperTransition();
-  if (transition !== 'entering') return null;
+  if (transition === 'idle') return null;
+  const entering = transition === 'entering';
 
   return (
-    <div className="fq-hyper-intro" role="status" aria-live="polite">
-      <div className="fq-hyper-intro-vignette" aria-hidden="true" />
-      <div className="fq-hyper-intro-floor" aria-hidden="true" />
-      <div className="fq-hyper-intro-grid" aria-hidden="true" />
-      <div className="fq-hyper-intro-flash" aria-hidden="true" />
-      <div className="fq-hyper-intro-sweep" aria-hidden="true" />
-      <div className="fq-hyper-intro-sweep fq-hyper-intro-sweep-soft" aria-hidden="true" />
+    <div
+      className={`fq-hyper-surge${entering ? ' is-entering' : ' is-exiting'}`}
+      data-hyper-transition={transition}
+      role="status"
+      aria-live="polite"
+    >
+      <div className="fq-surge-aurora fq-surge-aurora-a" aria-hidden="true" />
+      <div className="fq-surge-aurora fq-surge-aurora-b" aria-hidden="true" />
+      <div className="fq-surge-tunnel" aria-hidden="true" />
 
-      {SPEED_STREAKS.map((s, idx) => (
-        <span
-          key={idx}
-          className="fq-hyper-intro-streak"
-          aria-hidden="true"
-          style={{
-            top: s.top,
-            left: s.left,
-            right: s.right,
-            width: s.width,
-            animationDelay: s.delay,
-            ['--fq-streak-rot' as string]: s.rotate,
-          }}
-        />
-      ))}
+      <div className="fq-surge-particles" aria-hidden="true">
+        {PARTICLES.map((p, i) => (
+          <span
+            key={i}
+            className="fq-surge-particle"
+            style={{
+              width: p.size,
+              height: p.size,
+              animationDelay: `${p.delay}s`,
+              ['--fq-px' as string]: p.sx,
+              ['--fq-py' as string]: p.sy,
+            }}
+          />
+        ))}
+      </div>
 
-      <div className="fq-hyper-intro-core">
-        <div className="fq-hyper-brackets" aria-hidden="true">
-          <span className="fq-hyper-bracket tl" />
-          <span className="fq-hyper-bracket tr" />
-          <span className="fq-hyper-bracket bl" />
-          <span className="fq-hyper-bracket br" />
+      <div className="fq-surge-beam" aria-hidden="true" />
+      <div className="fq-surge-flash" aria-hidden="true" />
+
+      <div className="fq-surge-stage">
+        <div className="fq-surge-wave" aria-hidden="true">
+          {BARS.map((b, i) => (
+            <span
+              key={i}
+              className="fq-surge-bar"
+              style={{ height: `${b.height}px`, animationDelay: `${b.delay}s` }}
+            />
+          ))}
         </div>
 
-        <div className="fq-hyper-intro-rings" aria-hidden="true">
-          <span className="fq-hyper-ring fq-hyper-ring-halo" />
-          <span className="fq-hyper-ring fq-hyper-ring-turbine" />
-          <span className="fq-hyper-ring fq-hyper-ring-outer" />
-          <span className="fq-hyper-ring fq-hyper-ring-inner" />
-          <span className="fq-hyper-diamond" />
-          <span className="fq-hyper-ring-pulse" />
-          <span className="fq-hyper-ring-pulse fq-hyper-ring-pulse-2" />
-          <span className="fq-hyper-ring-pulse fq-hyper-ring-pulse-3" />
+        <div className="fq-surge-core" aria-hidden="true">
+          <Zap size={30} strokeWidth={2.1} fill="currentColor" />
         </div>
 
-        <div className="fq-hyper-intro-emblem">
-          <Zap size={36} strokeWidth={2.2} fill="currentColor" />
-        </div>
-
-        <div className="fq-hyper-intro-copy">
-          <h2 className="fq-hyper-intro-title">ENTERING HYPER MODE</h2>
-          <span className="fq-hyper-intro-line" aria-hidden="true" />
+        <div className="fq-surge-copy">
+          <h2 className="fq-surge-title" aria-label="Hyper Mode">
+            {TITLE.split('').map((ch, i) => (
+              <span key={i} className="fq-surge-char" style={{ animationDelay: `${i * 0.035}s` }} aria-hidden="true">
+                {ch === ' ' ? '\u00A0' : ch}
+              </span>
+            ))}
+          </h2>
+          <span className="fq-surge-line" aria-hidden="true" />
+          <span className="fq-surge-subtitle">
+            {entering ? 'Zero-lag performance engaged' : 'Restoring visuals & audio FX'}
+          </span>
         </div>
       </div>
     </div>

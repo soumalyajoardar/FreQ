@@ -1,4 +1,4 @@
-import mqtt, { MqttClient } from 'mqtt';
+import type { MqttClient } from 'mqtt';
 import { MediaTrack } from '../types';
 
 export interface PartyMember {
@@ -552,7 +552,11 @@ export class PartyService {
   }
 
   // --- MQTT Client Connection ---
-  private connectMqtt(code: string): Promise<void> {
+  private async connectMqtt(code: string): Promise<void> {
+    // mqtt.js is ~340 KB. Load it only when someone actually starts or joins a party,
+    // so it no longer weighs down every app launch.
+    const mqttModule: any = await import('mqtt');
+    const mqtt = (mqttModule.default ?? mqttModule) as typeof import('mqtt').default;
     return new Promise((resolve, reject) => {
       const topic = this.getTopic(code);
       const clientId = `freq_${this.myMemberId}_${Math.floor(Math.random() * 10000)}`;
