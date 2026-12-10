@@ -902,6 +902,7 @@ function createWindow() {
     y: winState.y,
     minWidth: 700,
     minHeight: 460,
+    icon: loadDesktopIcon('app-icon.png'),
     frame: false, // Frameless for custom liquid-glass titlebar
     backgroundColor: '#090A0F',
     webPreferences: {

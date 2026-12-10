@@ -21,6 +21,7 @@ export const CHANGELOG: ChangelogEntry[] = [
       'yt-dlp now updates itself: FreQ checks the official yt-dlp release at most once a day (or on demand), verifies the download\'s SHA-256, and swaps in the newer binary — so YouTube extraction breakage gets fixed without waiting for an app update. The bundled binary remains the fallback.',
       'Settings → Source health: live status for the FreQ cloud API, JioSaavn mirrors, and YouTube extraction (yt-dlp version, source, and recent extraction results), with a Refresh button and one-click yt-dlp update when a newer build is available.',
       'Fixed: song tiles showed two playing animations at the same time (a corner pill plus equalizer bars in the play button). Tiles now show a single indicator in the play button.',
+      'Fixed: the FreQ icon now reliably appears in the Windows taskbar and Alt-Tab — the window icon is set explicitly and the app icon ships in all standard sizes (16–256).',
     ],
   },
   {
