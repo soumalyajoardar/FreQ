@@ -13,6 +13,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '4.1.2',
+    date: '2026-12-10',
+    title: 'Taskbar icon fix',
+    items: [
+      'Fixed: the FreQ icon now reliably appears in the Windows taskbar and Alt-Tab — the window icon is set explicitly and the app icon ships in all standard sizes (16–256). If FreQ is pinned to your taskbar and still shows a blank icon, unpin and re-pin it once.',
+    ],
+  },
+  {
     version: '4.1.1',
     date: '2026-12-10',
     title: 'Seamless party track changes, self-updating YouTube extractor, and a source health panel',
