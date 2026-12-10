@@ -8,16 +8,95 @@
 //                         resolved binary, its version, and recent outcomes)
 import type { YtDlpStatus } from '../../electron/preload';
 
+export type SourceId = 'cloud' | 'saavn' | 'ytdlp';
 export type SourceHealthStatus = 'ok' | 'degraded' | 'down' | 'unknown';
+export type SourceSimMode = 'real' | 'degraded' | 'down';
+export type SourceSimMap = Record<SourceId, SourceSimMode>;
 
 export interface SourceHealthRow {
-  id: 'cloud' | 'saavn' | 'ytdlp';
+  id: SourceId;
   label: string;
   status: SourceHealthStatus;
   detail: string;
   latencyMs: number | null;
   checkedAt: number;
+  simulated?: SourceSimMode;
   ytDlp?: YtDlpStatus | null;
+}
+
+export const SOURCE_SIM_EVENT = 'freq-source-sim-change';
+const SOURCE_SIM_KEY = 'freq_dev_source_sim';
+const SIM_DEGRADE_DELAY_MS = 1200;
+
+export const SOURCE_DEFS: readonly { id: SourceId; label: string; desc: string }[] = [
+  { id: 'cloud', label: 'FreQ cloud API', desc: 'Catalog, search, home & artists' },
+  { id: 'saavn', label: 'JioSaavn mirrors', desc: 'Fallback catalog & direct streams' },
+  { id: 'ytdlp', label: 'YouTube extraction (yt-dlp)', desc: 'Local stream & search resolver' },
+];
+
+export const SOURCE_SIM_MODES: readonly { id: SourceSimMode; label: string }[] = [
+  { id: 'real', label: 'Live' },
+  { id: 'degraded', label: 'Degraded' },
+  { id: 'down', label: 'Down' },
+];
+
+const DEFAULT_SIM_MAP: SourceSimMap = { cloud: 'real', saavn: 'real', ytdlp: 'real' };
+
+function validSimMode(v: unknown): SourceSimMode {
+  return v === 'degraded' || v === 'down' ? v : 'real';
+}
+
+export function getSourceSimulations(): SourceSimMap {
+  try {
+    const raw = sessionStorage.getItem(SOURCE_SIM_KEY);
+    if (!raw) return { ...DEFAULT_SIM_MAP };
+    const parsed = JSON.parse(raw);
+    return {
+      cloud: validSimMode(parsed?.cloud),
+      saavn: validSimMode(parsed?.saavn),
+      ytdlp: validSimMode(parsed?.ytdlp),
+    };
+  } catch {
+    return { ...DEFAULT_SIM_MAP };
+  }
+}
+
+export function getSourceSimulation(id: SourceId): SourceSimMode {
+  return getSourceSimulations()[id];
+}
+
+function writeSourceSimulations(next: SourceSimMap): void {
+  const anyActive = SOURCE_DEFS.some(d => next[d.id] !== 'real');
+  try {
+    if (anyActive) sessionStorage.setItem(SOURCE_SIM_KEY, JSON.stringify(next));
+    else sessionStorage.removeItem(SOURCE_SIM_KEY);
+  } catch {}
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(SOURCE_SIM_EVENT, { detail: next }));
+  }
+}
+
+export function setSourceSimulation(id: SourceId, mode: SourceSimMode): SourceSimMap {
+  const current = getSourceSimulations();
+  const next: SourceSimMap = { ...current, [id]: validSimMode(mode) };
+  writeSourceSimulations(next);
+  return next;
+}
+
+export function resetSourceSimulations(): SourceSimMap {
+  const next = { ...DEFAULT_SIM_MAP };
+  writeSourceSimulations(next);
+  return next;
+}
+
+export function isSourceSimulatedDown(id: SourceId): boolean {
+  return getSourceSimulation(id) === 'down';
+}
+
+export async function waitIfSourceDegraded(id: SourceId): Promise<void> {
+  if (getSourceSimulation(id) === 'degraded') {
+    await new Promise(resolve => setTimeout(resolve, SIM_DEGRADE_DELAY_MS));
+  }
 }
 
 const CHECK_TIMEOUT_MS = 6000;
@@ -132,9 +211,46 @@ async function checkYtDlp(): Promise<SourceHealthRow> {
   }
 }
 
+async function runWithSimulation(
+  id: SourceId,
+  label: string,
+  probe: () => Promise<SourceHealthRow>,
+): Promise<SourceHealthRow> {
+  const sim = getSourceSimulation(id);
+  if (sim === 'down') {
+    return {
+      id,
+      label,
+      status: 'down',
+      detail: 'Simulated outage (Dev mode)',
+      latencyMs: null,
+      checkedAt: Date.now(),
+      simulated: 'down',
+      ytDlp: null,
+    };
+  }
+  const row = await probe();
+  if (sim === 'degraded') {
+    await waitIfSourceDegraded(id);
+    return {
+      ...row,
+      status: row.status === 'down' ? 'down' : 'degraded',
+      detail: `${row.detail} · Simulated slow response`,
+      latencyMs: (row.latencyMs ?? 0) + SIM_DEGRADE_DELAY_MS,
+      simulated: 'degraded',
+    };
+  }
+  return row;
+}
+
+const SOURCE_PROBES: Record<SourceId, () => Promise<SourceHealthRow>> = {
+  cloud: checkCloudApi,
+  saavn: checkSaavn,
+  ytdlp: checkYtDlp,
+};
+
 export async function checkSourceHealth(): Promise<SourceHealthRow[]> {
-  const [cloud, saavn, ytdlp] = await Promise.all([checkCloudApi(), checkSaavn(), checkYtDlp()]);
-  return [cloud, saavn, ytdlp];
+  return Promise.all(SOURCE_DEFS.map(def => runWithSimulation(def.id, def.label, SOURCE_PROBES[def.id])));
 }
 
 export function formatCheckedAt(ts: number): string {

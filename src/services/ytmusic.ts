@@ -2,6 +2,7 @@ import { AlbumDetails, ArtistDetails, CatalogItem, CatalogSection, MediaTrack } 
 import { regionDef } from './regions';
 import { jioSaavnService } from './jiosaavn';
 import { isSameSong, normTitle } from './vibeMatch';
+import { isSourceSimulatedDown, waitIfSourceDegraded } from './sourceHealth';
 
 const BASE_URL = 'https://freq-api.vercel.app';
 
@@ -185,8 +186,9 @@ function mergeCatalogAndYouTube(
 
 class YtMusicService {
   async searchCatalog(query: string): Promise<MediaTrack[]> {
-    if (!query || query.trim().length < 2) return [];
+    if (!query || query.trim().length < 2 || isSourceSimulatedDown('cloud')) return [];
     const trimmed = query.trim();
+    await waitIfSourceDegraded('cloud');
 
     try {
       const res = await fetch(`${BASE_URL}/api/search?q=${encodeURIComponent(trimmed)}`);
@@ -212,8 +214,9 @@ class YtMusicService {
   }
 
   async searchYouTube(query: string, interactive = false): Promise<MediaTrack[]> {
-    if (!query || query.trim().length < 2 || !window.electronAPI?.searchTracks) return [];
+    if (!query || query.trim().length < 2 || !window.electronAPI?.searchTracks || isSourceSimulatedDown('ytdlp')) return [];
     try {
+      await waitIfSourceDegraded('ytdlp');
       const fallbackResults = await window.electronAPI.searchTracks(query.trim(), { interactive });
       if (Array.isArray(fallbackResults) && fallbackResults.length > 0) {
         return fallbackResults.map(normalizeTrack);
@@ -314,7 +317,9 @@ class YtMusicService {
   }
 
   async getHome(): Promise<{ sections: CatalogSection[] }> {
+    if (isSourceSimulatedDown('cloud')) return { sections: [] };
     try {
+      await waitIfSourceDegraded('cloud');
       const res = await fetch(`${BASE_URL}/api/home`);
       if (!res.ok) throw new Error(`Home failed: ${res.statusText}`);
       const data = await res.json();
@@ -347,8 +352,9 @@ class YtMusicService {
   }
 
   async getArtist(artistId: string): Promise<ArtistDetails | null> {
-    if (!artistId) return null;
+    if (!artistId || isSourceSimulatedDown('cloud')) return null;
     try {
+      await waitIfSourceDegraded('cloud');
       const res = await fetch(`${BASE_URL}/api/artists/${artistId}`);
       if (!res.ok) throw new Error(`Artist failed: ${res.statusText}`);
       const data = await res.json();
@@ -374,8 +380,9 @@ class YtMusicService {
   }
 
   async getAlbum(albumId: string): Promise<AlbumDetails | null> {
-    if (!albumId) return null;
+    if (!albumId || isSourceSimulatedDown('cloud')) return null;
     try {
+      await waitIfSourceDegraded('cloud');
       const res = await fetch(`${BASE_URL}/api/albums/${albumId}`);
       if (!res.ok) throw new Error(`Album failed: ${res.statusText}`);
       const data = await res.json();
@@ -558,8 +565,9 @@ class YtMusicService {
   }
 
   async getWatch(trackId: string, limit = 25): Promise<MediaTrack[]> {
-    if (!trackId) return [];
+    if (!trackId || isSourceSimulatedDown('cloud')) return [];
     try {
+      await waitIfSourceDegraded('cloud');
       const res = await fetch(`${BASE_URL}/api/watch/${encodeURIComponent(trackId)}?limit=${Math.min(Math.max(limit, 1), 50)}`);
       if (!res.ok) return [];
       const data = await res.json();
@@ -579,7 +587,8 @@ class YtMusicService {
     tracks: MediaTrack[];
     unavailableCount: number;
   } | null> {
-    if (!window.electronAPI?.importPlaylistLink) return null;
+    if (!window.electronAPI?.importPlaylistLink || isSourceSimulatedDown('ytdlp')) return null;
+    await waitIfSourceDegraded('ytdlp');
     const data = await window.electronAPI.importPlaylistLink(url);
     if (!data || !Array.isArray(data.tracks) || data.tracks.length === 0) return null;
 

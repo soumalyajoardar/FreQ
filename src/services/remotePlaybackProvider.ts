@@ -15,6 +15,7 @@
 import { MediaTrack } from '../types';
 import { isValidHttpsUrl, parseExpiryFromUrl, PlaybackSource } from './playbackSource';
 import { jioSaavnService } from './jiosaavn';
+import { isSourceSimulatedDown, waitIfSourceDegraded } from './sourceHealth';
 
 const CLOUD_BASE = 'https://freq-api.vercel.app';
 const SAAVN_PREFIX = 'saavn:';
@@ -39,6 +40,8 @@ class YtMusicRemoteProvider implements RemotePlaybackProvider {
 
   private async resolveInternal(track: MediaTrack): Promise<PlaybackSource> {
     const isYtId = /^[A-Za-z0-9_-]{11}$/.test(track.id);
+    const cloudDown = isSourceSimulatedDown('cloud');
+    const ytdlpDown = isSourceSimulatedDown('ytdlp');
 
     // 0. Tracks that came from JioSaavn already carry a direct stream. Only a
     //    missing downloadUrl needs a lookup by id.
@@ -54,10 +57,11 @@ class YtMusicRemoteProvider implements RemotePlaybackProvider {
     }
 
     // 1. Local yt-dlp bridge (own network first) for valid YouTube IDs.
-    if (isYtId) {
+    if (isYtId && !ytdlpDown) {
       try {
+        await waitIfSourceDegraded('ytdlp');
         if (window.electronAPI?.getStreamUrl) {
-          const s = await window.electronAPI.getStreamUrl(track.id);
+          const s = await window.electronAPI.getStreamUrl(track.id, cloudDown ? { skipCloud: true } : undefined);
           if (s?.streamUrl && isValidHttpsUrl(s.streamUrl)) {
             return {
               kind: 'remote',
@@ -73,13 +77,15 @@ class YtMusicRemoteProvider implements RemotePlaybackProvider {
 
     // Browser preview has no bridge — stream straight from the cloud endpoint.
     if (!window.electronAPI) {
-      return { kind: 'remote', url: `${CLOUD_BASE}/api/stream/${encodeURIComponent(track.id)}` };
-    }
-
-    // 2. Cloud yt-dlp fallback only when main-process bridge is unavailable.
-    //    (When `getStreamUrl` exists, `main.ts` already raced Cloud alongside local yt-dlp.)
-    if (isYtId && !window.electronAPI?.getStreamUrl) {
+      if (!cloudDown) {
+        await waitIfSourceDegraded('cloud');
+        return { kind: 'remote', url: `${CLOUD_BASE}/api/stream/${encodeURIComponent(track.id)}` };
+      }
+    } else if (isYtId && !cloudDown && (!window.electronAPI?.getStreamUrl || ytdlpDown)) {
+      // 2. Cloud yt-dlp fallback when main-process bridge is unavailable or yt-dlp is simulated down.
+      //    (When `getStreamUrl` runs normally, `main.ts` already races Cloud alongside local yt-dlp.)
       try {
+        await waitIfSourceDegraded('cloud');
         const ctrl = new AbortController();
         const timer = setTimeout(() => ctrl.abort(), 3500);
         const res = await fetch(`${CLOUD_BASE}/api/playback/${encodeURIComponent(track.id)}`, { signal: ctrl.signal });

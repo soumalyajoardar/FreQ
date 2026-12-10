@@ -164,9 +164,57 @@ function strip(def: EventDef): SeasonEvent {
   return event;
 }
 
+export const SEASON_PREVIEW_KEY = 'freq_season_preview';
+export const SEASON_PREVIEW_EVENT = 'freq-season-preview-change';
+export const SEASON_GREET_EVENT = 'freq-season-greet-preview';
+export const SEASON_EVENTS: readonly SeasonEvent[] = EVENTS.map(strip);
+export const SEASON_IDS = EVENTS.map(e => e.id);
+
+function readPreviewStorage(): string {
+  try {
+    return (
+      sessionStorage.getItem(SEASON_PREVIEW_KEY)?.trim() ||
+      localStorage.getItem(SEASON_PREVIEW_KEY)?.trim() ||
+      ''
+    );
+  } catch {
+    return '';
+  }
+}
+
+/** Test/dev override: 'off' forces no festival, an event id forces that event, null follows date. */
+export function getSeasonPreview(): string | null {
+  const raw = readPreviewStorage();
+  if (!raw) return null;
+  if (raw === 'off' || EVENTS.some(e => e.id === raw)) return raw;
+  return null;
+}
+
+export function setSeasonPreview(id: string | null): void {
+  const next = id === 'off' || (id && EVENTS.some(e => e.id === id)) ? id : null;
+  try {
+    if (next) sessionStorage.setItem(SEASON_PREVIEW_KEY, next);
+    else {
+      sessionStorage.removeItem(SEASON_PREVIEW_KEY);
+      localStorage.removeItem(SEASON_PREVIEW_KEY);
+    }
+  } catch {}
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(SEASON_PREVIEW_EVENT, { detail: next }));
+  }
+}
+
+export function previewSeasonGreeting(id?: string): void {
+  if (typeof window === 'undefined') return;
+  const target = id ? EVENTS.find(e => e.id === id) : getActiveSeason();
+  if (!target) return;
+  window.dispatchEvent(new CustomEvent(SEASON_GREET_EVENT, { detail: target.greeting }));
+}
+
 /** The event running on `date` (local time), or null. */
 export function getActiveSeason(date: Date = new Date()): SeasonEvent | null {
-  const preview = previewId();
+  const preview = getSeasonPreview();
+  if (preview === 'off') return null;
   if (preview) {
     const forced = EVENTS.find(e => e.id === preview);
     if (forced) return strip(forced);
@@ -201,13 +249,17 @@ export function getSeasonEnd(date: Date = new Date()): Date | null {
   return last;
 }
 
-/** Test hook: localStorage.freq_season_preview = 'holi' shows that event regardless of date. */
-function previewId(): string | null {
-  try {
-    return localStorage.getItem('freq_season_preview');
-  } catch {
-    return null;
+export function getSeasonStatusLine(date: Date = new Date()): string {
+  const preview = getSeasonPreview();
+  if (preview === 'off') return 'Simulated off in Developer mode';
+  const active = getActiveSeason(date);
+  if (active) {
+    if (preview) return `Simulating in Developer mode: ${active.name}`;
+    const fmt = (d: Date) => d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    const end = getSeasonEnd(date);
+    return `Active now: ${active.name}${end ? `, until ${fmt(end)}` : ''}`;
   }
+  const fmt = (d: Date) => d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  const next = getNextSeason(date);
+  return next ? `Next: ${next.event.name}, ${fmt(next.starts)}` : '';
 }
-
-export const SEASON_IDS = EVENTS.map(e => e.id);

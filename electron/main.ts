@@ -1735,28 +1735,34 @@ ipcMain.handle('desktop-set-jump-list', (_event, tracks: any) => {
 });
 
 // Audio stream resolution IPC (parallel Cloud + fast local race, local fallbacks)
-ipcMain.handle('get-stream-url', async (_event, videoId: string) => {
+ipcMain.handle('get-stream-url', async (_event, videoId: string, opts?: { skipCloud?: boolean }) => {
   if (!videoId || typeof videoId !== 'string' || !/^[A-Za-z0-9_-]{11}$/.test(videoId)) {
     throw new Error('Valid videoId is required');
   }
+  const forceSkipCloud = !!opts?.skipCloud;
 
   // 1. Check in-memory cache (60s safety margin: refresh near-expiry URLs
   // instead of handing the player a link that dies mid-track).
   const cached = streamCache.get(videoId);
-  if (cached && Date.now() + 60_000 < cached.expiresAt && isValidStreamUrl(cached.url)) {
+  if (
+    !(forceSkipCloud && streamSourceKind.get(videoId) === 'cloud') &&
+    cached &&
+    Date.now() + 60_000 < cached.expiresAt &&
+    isValidStreamUrl(cached.url)
+  ) {
     // Refresh LRU order without allocating a new entry.
     streamCache.delete(videoId);
     streamCache.set(videoId, cached);
     return { streamUrl: cached.url, fromCache: true, expiresAtMs: cached.expiresAt };
   }
 
-  // Share one extraction across concurrent requests for the same track.
-  const running = streamInflight.get(videoId);
+  // Share one extraction across concurrent requests for the same track (unless overriding cloud).
+  const running = !forceSkipCloud ? streamInflight.get(videoId) : undefined;
   if (running) return running;
-  const job = resolveStreamUrl(videoId).finally(() => {
+  const job = resolveStreamUrl(videoId, forceSkipCloud).finally(() => {
     if (streamInflight.get(videoId) === job) streamInflight.delete(videoId);
   });
-  streamInflight.set(videoId, job);
+  if (!forceSkipCloud) streamInflight.set(videoId, job);
   return job;
 });
 
@@ -1845,7 +1851,7 @@ async function runYtDlpAttempt(
   throw new Error('No valid progressive stream URL in yt-dlp output');
 }
 
-async function resolveStreamUrl(videoId: string) {
+async function resolveStreamUrl(videoId: string, forceSkipCloud = false) {
   const ytdlp = resolveYtDlp();
   // Default multi-client yt-dlp mode is resilient across both bundled (2026.08)
   // and auto-updated (2026.12+) binaries, avoiding `player_skip=configs` crashes.
@@ -1872,8 +1878,8 @@ async function resolveStreamUrl(videoId: string) {
   // If a cloud-resolved URL recently failed in <audio> (e.g. IP-locked 403),
   // skip cloud on retry so local extraction resolves on the user's IP.
   const bypassUntil = preferLocalUntil.get(videoId) ?? 0;
-  const skipCloud = bypassUntil > Date.now();
-  if (!skipCloud && bypassUntil > 0) preferLocalUntil.delete(videoId);
+  const skipCloud = forceSkipCloud || bypassUntil > Date.now();
+  if (!forceSkipCloud && !skipCloud && bypassUntil > 0) preferLocalUntil.delete(videoId);
 
   let lastLocalErr: any = null;
   let localPermanentFail = false;

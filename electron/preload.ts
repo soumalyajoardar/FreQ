@@ -84,7 +84,8 @@ export interface ElectronAPI {
   onGlobalMediaCommand: (callback: (action: 'playPause' | 'next' | 'prev') => void) => () => void;
   onOpenCommandPalette: (callback: () => void) => () => void;
   onLaunchAction: (callback: (action: DesktopLaunchAction) => void) => () => void;
-  getStreamUrl: (videoId: string) => Promise<{ streamUrl: string; fromCache: boolean; expiresAtMs?: number | null }>;
+  getStreamUrl: (videoId: string, opts?: { skipCloud?: boolean }) =>
+    Promise<{ streamUrl: string; fromCache: boolean; expiresAtMs?: number | null }>;
   getYtDlpStatus: () => Promise<YtDlpStatus>;
   checkYtDlpUpdate: () => Promise<YtDlpStatus>;
   getCanvasVideo: (payload: { videoId?: string; title?: string; artist?: string }) => Promise<{ videoUrl: string | null; fromCache: boolean }>;
@@ -193,7 +194,8 @@ const api: ElectronAPI = {
       ipcRenderer.removeListener('desktop-launch-action', subscription);
     };
   },
-  getStreamUrl: (videoId: string) => ipcRenderer.invoke('get-stream-url', videoId),
+  getStreamUrl: (videoId: string, opts?: { skipCloud?: boolean }) =>
+    ipcRenderer.invoke('get-stream-url', videoId, opts),
   getYtDlpStatus: () => ipcRenderer.invoke('yt-dlp-status'),
   checkYtDlpUpdate: () => ipcRenderer.invoke('yt-dlp-check-update'),
   getCanvasVideo: (payload: { videoId?: string; title?: string; artist?: string }) =>

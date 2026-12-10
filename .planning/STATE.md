@@ -2,7 +2,7 @@
 
 > **Active Phase**: `Phase 1: Project Scaffolding & Desktop Shell`
 > **Milestone**: `v1.0.0 Desktop MVP`
-> **Last Status Update**: 2026-12-05
+> **Last Status Update**: 2026-12-10
 
 ## Current Context
 - `S:\PROJECTS\WAVE\Android` analyzed thoroughly (FreQ Android architecture, UI design system, audio flavors, LRCLIB synced lyrics, AutoplayEngine, and YTMusic backend).
@@ -33,3 +33,4 @@
 | 261205-release-v4.0.0 | 2026-12-05 | complete | Release FreQ Desktop v4.0.0 (changelog, dist installers, freq release sync, tag & GitHub Release) |
 | 261210-fix-unavailable-songs | 2026-12-10 | complete | Fix yt-dlp 2026.12.06 player_skip extraction failures, search self-abort, Saavn mismatch, and auto-heal recovery |
 | 261210-release-v4.1.2 | 2026-12-10 | complete | Release FreQ Desktop v4.1.2 on GitHub (changelog, dist installers, freq release sync, tag & GitHub Release) |
+| 261210-devmode-simulators | 2026-12-10 | complete | Move Source health into Developer mode and add live Sources health & Festival decorations simulators |

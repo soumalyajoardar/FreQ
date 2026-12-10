@@ -17,6 +17,7 @@
 
 import { MediaTrack } from '../types';
 import { isAlternateUploadMatch } from './vibeMatch';
+import { isSourceSimulatedDown, waitIfSourceDegraded } from './sourceHealth';
 
 /** Public deployments of sumitkolhe/jiosaavn-api, tried in order. */
 const INSTANCES = ['https://saavn.sumit.co', 'https://saavn.dev'];
@@ -159,8 +160,10 @@ function fromDirect(raw: any): MediaTrack | null {
 class JioSaavnService {
   /** Search songs. Returns [] when every layer is unreachable. */
   async search(query: string, limit = 20): Promise<MediaTrack[]> {
+    if (isSourceSimulatedDown('saavn')) return [];
     const trimmed = (query || '').trim();
     if (trimmed.length < 2) return [];
+    await waitIfSourceDegraded('saavn');
     const capped = Math.min(Math.max(limit, 1), 50);
 
     // 1. Direct endpoint (main process) — fastest and never third-party.
@@ -180,7 +183,8 @@ class JioSaavnService {
 
   /** Direct stream for one Saavn song id (the part after `saavn:`). */
   async streamForId(songId: string): Promise<string | null> {
-    if (!songId) return null;
+    if (!songId || isSourceSimulatedDown('saavn')) return null;
+    await waitIfSourceDegraded('saavn');
 
     try {
       const direct = await window.electronAPI?.saavnStream?.(songId);
@@ -197,6 +201,7 @@ class JioSaavnService {
 
   /** Last-resort stream lookup by title/artist (used when yt-dlp fails). */
   async resolveStreamByTitle(title: string, artist?: string): Promise<string | null> {
+    if (isSourceSimulatedDown('saavn')) return null;
     const rawTitle = (title || '').trim();
     const cleanTitle = rawTitle.split('(')[0].split('[')[0].trim();
     if (cleanTitle.length < 2) return null;

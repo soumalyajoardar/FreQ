@@ -7,8 +7,29 @@ import { libraryStore, SHORTCUT_ACTIONS, prettyShortcut, ShortcutAction } from '
 import { audioEngine } from '../services/audioEngine';
 import { useHyperMode } from '../services/powerMode';
 import { THEME_PRESETS, applyTheme, getThemeId, getThemePreset, getColorMode, setColorMode, resolveColorMode, MODE_EVENT, SEASONAL_EVENT, getSeasonalEnabled, setSeasonalEnabled, type ColorMode } from '../services/theme';
-import { getActiveSeason, getNextSeason, getSeasonEnd } from '../services/seasons';
-import { checkSourceHealth, formatCheckedAt, type SourceHealthRow } from '../services/sourceHealth';
+import {
+  SEASON_EVENTS,
+  SEASON_PREVIEW_EVENT,
+  getActiveSeason,
+  getSeasonPreview,
+  getSeasonStatusLine,
+  previewSeasonGreeting,
+  setSeasonPreview,
+} from '../services/seasons';
+import {
+  SOURCE_DEFS,
+  SOURCE_SIM_EVENT,
+  SOURCE_SIM_MODES,
+  checkSourceHealth,
+  formatCheckedAt,
+  getSourceSimulations,
+  resetSourceSimulations,
+  setSourceSimulation,
+  type SourceHealthRow,
+  type SourceId,
+  type SourceSimMap,
+  type SourceSimMode,
+} from '../services/sourceHealth';
 import freqIcon from '../assets/freq-icon.png';
 import { FlatScrubber } from '../components/FlatScrubber';
 import { QUALITY_PRESET_EVENT } from '../components/PlayerBar';
@@ -16,6 +37,19 @@ import { QUALITY_PRESET_EVENT } from '../components/PlayerBar';
 // Unlocking is scoped to the running session, not persisted in localStorage.
 const DEV_PASSKEY = '2580';
 const DEV_SESSION_KEY = 'freq_dev_unlocked';
+
+const FESTIVAL_LABELS: Record<string, string> = {
+  christmas: '❄️ Snow + snowmen',
+  newyear: '🎉 Confetti',
+  lunarnewyear: '🏮 Lanterns',
+  valentines: '💜 Hearts',
+  eid: '🌙 Stars',
+  holi: '🎨 Powder clouds',
+  earthday: '🍃 Leaves',
+  worldmusicday: '🎶 Notes',
+  diwali: '🪔 Golden sparks',
+  halloween: '🎃 Bats + embers',
+};
 
 const DESKTOP_HOTKEY_ROWS: { id: DesktopHotkeyAction; label: string; desc: string }[] = [
   { id: 'playPause', label: 'Play / Pause', desc: 'Works while FreQ is in the tray or another app is focused.' },
@@ -223,11 +257,19 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
     }
   };
 
+  const [seasonPreviewId, setSeasonPreviewId] = React.useState<string | null>(() => getSeasonPreview());
+  const [greetOnPreviewSwitch, setGreetOnPreviewSwitch] = React.useState(true);
+  const [sourceSim, setSourceSim] = React.useState<SourceSimMap>(() => getSourceSimulations());
+
   const handleLockDev = () => {
     setDevUnlocked(false);
     setPassKeyInput('');
     setPassKeyError(null);
     setDevNotice(null);
+    resetSourceSimulations();
+    setSeasonPreview(null);
+    setSourceSim(getSourceSimulations());
+    setSeasonPreviewId(null);
     try {
       sessionStorage.removeItem(DEV_SESSION_KEY);
     } catch {}
@@ -258,17 +300,9 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
     setSeasonalEnabled(next);
     setSeasonalOn(next);
   };
-  // "Active now: Christmas, until Dec 30" / "Next: New Year, Dec 31"
-  const seasonLine = (() => {
-    const fmt = (d: Date) => d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-    const active = getActiveSeason();
-    if (active) {
-      const end = getSeasonEnd();
-      return `Active now: ${active.name}${end ? `, until ${fmt(end)}` : ''}`;
-    }
-    const next = getNextSeason();
-    return next ? `Next: ${next.event.name}, ${fmt(next.starts)}` : '';
-  })();
+  // "Active now: Christmas, until Dec 30" / "Simulating in Developer mode: Holi"
+  const activeSeasonNow = React.useMemo(() => getActiveSeason(), [seasonPreviewId]);
+  const seasonLine = React.useMemo(() => getSeasonStatusLine(), [seasonPreviewId]);
 
   React.useEffect(() => {
     const onMode = () => {
@@ -276,11 +310,17 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
       setResolvedMode(resolveColorMode());
     };
     const onSeasonal = () => setSeasonalOn(getSeasonalEnabled());
+    const onSeasonPreview = () => setSeasonPreviewId(getSeasonPreview());
+    const onSourceSim = () => setSourceSim(getSourceSimulations());
     window.addEventListener(MODE_EVENT, onMode);
     window.addEventListener(SEASONAL_EVENT, onSeasonal);
+    window.addEventListener(SEASON_PREVIEW_EVENT, onSeasonPreview);
+    window.addEventListener(SOURCE_SIM_EVENT, onSourceSim);
     return () => {
       window.removeEventListener(MODE_EVENT, onMode);
       window.removeEventListener(SEASONAL_EVENT, onSeasonal);
+      window.removeEventListener(SEASON_PREVIEW_EVENT, onSeasonPreview);
+      window.removeEventListener(SOURCE_SIM_EVENT, onSourceSim);
     };
   }, []);
   const [cacheInfo, setCacheInfo] = React.useState<{ files: number; bytes: number } | null>(null);
@@ -289,6 +329,7 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
   const [healthChecking, setHealthChecking] = React.useState(false);
   const [ytDlpUpdating, setYtDlpUpdating] = React.useState(false);
   const ytDlpStatus = sourceRows?.find(r => r.id === 'ytdlp')?.ytDlp ?? null;
+  const hasSimulatedSource = SOURCE_DEFS.some(d => sourceSim[d.id] !== 'real');
 
   const refreshSourceHealth = React.useCallback(async () => {
     setHealthChecking(true);
@@ -301,8 +342,26 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
   }, []);
 
   React.useEffect(() => {
+    if (devUnlocked) void refreshSourceHealth();
+  }, [devUnlocked, refreshSourceHealth]);
+
+  const handleSetSourceSim = (id: SourceId, mode: SourceSimMode) => {
+    setSourceSim(setSourceSimulation(id, mode));
     void refreshSourceHealth();
-  }, [refreshSourceHealth]);
+  };
+
+  const handleResetSourceSims = () => {
+    setSourceSim(resetSourceSimulations());
+    void refreshSourceHealth();
+  };
+
+  const handlePickSeasonSim = (id: string | null) => {
+    setSeasonPreview(id);
+    setSeasonPreviewId(id);
+    if (id && id !== 'off' && greetOnPreviewSwitch) {
+      previewSeasonGreeting(id);
+    }
+  };
 
   const handleUpdateYtDlp = async () => {
     const api = window.electronAPI;
@@ -540,73 +599,6 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
               {cacheClearing ? 'Clearing…' : 'Clear'}
             </button>
           </div>
-        </section>
-
-        {/* Source health */}
-        <section className="fq-set-section">
-          <div className="fq-set-head">
-            <span className="fq-set-icon"><Activity size={16} /></span>
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <h2 className="fq-set-title">Source health</h2>
-              <p className="fq-set-desc">Live status of the services behind search, the fallback catalog, and YouTube playback.</p>
-            </div>
-            <button className="fq-btn" onClick={() => void refreshSourceHealth()} disabled={healthChecking} title="Re-check all sources">
-              <RefreshCw size={13} style={{ animation: healthChecking ? 'freqSpin 0.9s linear infinite' : 'none' }} />
-              {healthChecking ? 'Checking…' : 'Refresh'}
-            </button>
-          </div>
-
-          <div style={{ borderTop: '1px solid var(--line)', marginTop: '4px' }}>
-            {sourceRows === null ? (
-              <p style={{ fontSize: '11.5px', color: 'var(--text-muted)', padding: '12px 0 2px' }}>Checking sources…</p>
-            ) : (
-              sourceRows.map(row => {
-                const dotColor =
-                  row.status === 'ok' ? '#22c55e' : row.status === 'degraded' ? '#f59e0b' : row.status === 'down' ? '#ef4444' : 'var(--text-muted)';
-                return (
-                  <div
-                    key={row.id}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '10px',
-                      padding: '10px 0',
-                      borderBottom: '1px solid var(--line)',
-                    }}
-                  >
-                    <span
-                      aria-hidden="true"
-                      style={{ width: '8px', height: '8px', borderRadius: '50%', background: dotColor, flexShrink: 0, boxShadow: `0 0 8px ${dotColor}` }}
-                    />
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-primary)' }}>{row.label}</span>
-                      <span style={{ fontSize: '11px', color: 'var(--text-muted)', marginLeft: '8px' }}>
-                        {row.detail}
-                        {row.latencyMs != null ? ` · ${row.latencyMs} ms` : ''}
-                      </span>
-                    </div>
-                    {row.id === 'ytdlp' && ytDlpStatus?.updateAvailable && (
-                      <button
-                        className="fq-btn fq-btn-primary"
-                        onClick={() => void handleUpdateYtDlp()}
-                        disabled={ytDlpUpdating}
-                        title={ytDlpStatus.latestVersion ? `yt-dlp ${ytDlpStatus.latestVersion} is available` : 'Update yt-dlp'}
-                        style={{ flexShrink: 0 }}
-                      >
-                        {ytDlpUpdating ? 'Updating…' : 'Update yt-dlp'}
-                      </button>
-                    )}
-                  </div>
-                );
-              })
-            )}
-          </div>
-          {sourceRows && (
-            <p style={{ fontSize: '10.5px', color: 'var(--text-muted)', marginTop: '8px' }}>
-              Checked {formatCheckedAt(sourceRows[0].checkedAt)}
-              {ytDlpStatus?.lastUpdatedAt ? ` · yt-dlp auto-updated ${formatCheckedAt(ytDlpStatus.lastUpdatedAt)}` : ''}
-            </p>
-          )}
         </section>
 
         {/* Audio flavors */}
@@ -1238,6 +1230,8 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
                       hdClarity: audioEngine.getHdClarity(),
                       bassBoost: audioEngine.getBassBoost(),
                       appVersion: typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '2.7.1',
+                      sourceSimulations: sourceSim,
+                      seasonPreview: seasonPreviewId,
                       timestamp: new Date().toISOString(),
                     };
                     console.log('[FreQ Dev Diagnostic Dump]', dump);
@@ -1276,6 +1270,305 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
               {devNotice && (
                 <span style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>{devNotice}</span>
               )}
+
+              {/* Sources health & outage simulator */}
+              <div style={{ borderTop: '1px solid var(--line)', paddingTop: '14px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                  <Activity size={15} color="var(--accent-cyan)" />
+                  <div style={{ flex: 1, minWidth: '180px' }}>
+                    <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-strong)' }}>Sources health &amp; outage simulator</div>
+                    <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
+                      Live status of catalog, fallback mirrors, and yt-dlp, plus session overrides to test failover.
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                    {hasSimulatedSource && (
+                      <button
+                        type="button"
+                        className="fq-btn fq-btn-ghost"
+                        onClick={handleResetSourceSims}
+                        title="Restore all sources to live mode"
+                        style={{ fontSize: '11.5px' }}
+                      >
+                        <RotateCcw size={12} /> Reset all
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="fq-btn"
+                      onClick={() => void refreshSourceHealth()}
+                      disabled={healthChecking}
+                      title="Re-check all sources"
+                    >
+                      <RefreshCw size={13} style={{ animation: healthChecking ? 'freqSpin 0.9s linear infinite' : 'none' }} />
+                      {healthChecking ? 'Checking…' : 'Refresh'}
+                    </button>
+                  </div>
+                </div>
+
+                <div style={{ border: '1px solid var(--line)', borderRadius: '10px', background: 'rgba(var(--ink-rgb), 0.02)', padding: '2px 12px' }}>
+                  {SOURCE_DEFS.map((def, idx) => {
+                    const row = sourceRows?.find(r => r.id === def.id);
+                    const sim = sourceSim[def.id];
+                    const dotColor = !row
+                      ? 'var(--text-muted)'
+                      : row.status === 'ok'
+                        ? '#22c55e'
+                        : row.status === 'degraded'
+                          ? '#f59e0b'
+                          : row.status === 'down'
+                            ? '#ef4444'
+                            : 'var(--text-muted)';
+                    const rowDetail = row
+                      ? `${row.detail}${row.latencyMs != null ? ` · ${row.latencyMs} ms` : ''}`
+                      : healthChecking
+                        ? 'Checking…'
+                        : def.desc;
+                    return (
+                      <div
+                        key={def.id}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          flexWrap: 'wrap',
+                          gap: '10px',
+                          padding: '10px 0',
+                          borderBottom: idx < SOURCE_DEFS.length - 1 ? '1px solid var(--line)' : 'none',
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flex: 1, minWidth: '210px' }}>
+                          <span
+                            aria-hidden="true"
+                            style={{ width: '8px', height: '8px', borderRadius: '50%', background: dotColor, flexShrink: 0, boxShadow: `0 0 8px ${dotColor}` }}
+                          />
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                              <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-primary)' }}>{def.label}</span>
+                              {sim !== 'real' && (
+                                <span
+                                  className="fq-chip"
+                                  style={{
+                                    fontSize: '9.5px',
+                                    padding: '1px 6px',
+                                    color: sim === 'down' ? 'var(--danger-text)' : resolvedMode === 'light' ? '#b45309' : '#fbbf24',
+                                    borderColor: sim === 'down' ? 'rgba(239, 68, 68, 0.42)' : 'rgba(245, 158, 11, 0.45)',
+                                    background: sim === 'down' ? 'rgba(239, 68, 68, 0.1)' : 'rgba(245, 158, 11, 0.12)',
+                                  }}
+                                >
+                                  Simulated {sim}
+                                </span>
+                              )}
+                            </div>
+                            <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>{rowDetail}</span>
+                          </div>
+                        </div>
+
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+                          {def.id === 'ytdlp' && ytDlpStatus?.updateAvailable && sim === 'real' && (
+                            <button
+                              type="button"
+                              className="fq-btn fq-btn-primary"
+                              onClick={() => void handleUpdateYtDlp()}
+                              disabled={ytDlpUpdating}
+                              title={ytDlpStatus.latestVersion ? `yt-dlp ${ytDlpStatus.latestVersion} is available` : 'Update yt-dlp'}
+                              style={{ fontSize: '11px', padding: '5px 10px' }}
+                            >
+                              {ytDlpUpdating ? 'Updating…' : 'Update yt-dlp'}
+                            </button>
+                          )}
+
+                          <div
+                            role="radiogroup"
+                            aria-label={`${def.label} simulation`}
+                            style={{
+                              display: 'inline-flex',
+                              padding: '2px',
+                              borderRadius: '8px',
+                              border: '1px solid var(--line)',
+                              background: 'rgba(var(--ink-rgb), 0.03)',
+                              gap: '2px',
+                            }}
+                          >
+                            {SOURCE_SIM_MODES.map(m => {
+                              const active = sim === m.id;
+                              const activeColor = m.id === 'down'
+                                ? 'var(--danger-text)'
+                                : m.id === 'degraded'
+                                  ? (resolvedMode === 'light' ? '#b45309' : '#fbbf24')
+                                  : 'var(--accent-cyan)';
+                              const activeBg = m.id === 'down'
+                                ? 'rgba(239, 68, 68, 0.14)'
+                                : m.id === 'degraded'
+                                  ? 'rgba(245, 158, 11, 0.16)'
+                                  : 'var(--accent-soft)';
+                              return (
+                                <button
+                                  key={m.id}
+                                  type="button"
+                                  role="radio"
+                                  aria-checked={active}
+                                  onClick={() => handleSetSourceSim(def.id, m.id)}
+                                  style={{
+                                    border: 'none',
+                                    borderRadius: '6px',
+                                    padding: '4px 9px',
+                                    fontSize: '11px',
+                                    fontWeight: active ? 650 : 500,
+                                    cursor: 'pointer',
+                                    color: active ? activeColor : 'var(--text-muted)',
+                                    background: active ? activeBg : 'transparent',
+                                    transition: 'background var(--transition-fast), color var(--transition-fast)',
+                                  }}
+                                >
+                                  {m.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', fontSize: '10.5px', color: 'var(--text-muted)' }}>
+                  <span>
+                    {sourceRows
+                      ? `Checked ${formatCheckedAt(sourceRows[0].checkedAt)}${ytDlpStatus?.lastUpdatedAt ? ` · yt-dlp auto-updated ${formatCheckedAt(ytDlpStatus.lastUpdatedAt)}` : ''}`
+                      : 'Session-scoped checks for developer verification.'}
+                  </span>
+                  {hasSimulatedSource && (
+                    <span style={{ color: 'var(--danger-text)', fontWeight: 550 }}>
+                      Outage simulation affects live search and playback fallback until reset or Lock.
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* Festival decorations simulator */}
+              <div style={{ borderTop: '1px solid var(--line)', paddingTop: '14px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                  <Snowflake size={15} color="var(--accent-cyan)" />
+                  <div style={{ flex: 1, minWidth: '180px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                      <span style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-strong)' }}>Festival decorations simulator</span>
+                      <span className={`fq-chip${seasonPreviewId ? ' fq-chip-accent' : ''}`} style={{ fontSize: '10.5px' }}>
+                        {hyperMode
+                          ? 'Paused in Hyper Mode'
+                          : seasonPreviewId === 'off'
+                            ? 'Simulated: Off'
+                            : seasonPreviewId
+                              ? `Simulating: ${activeSeasonNow?.name ?? seasonPreviewId}`
+                              : activeSeasonNow
+                                ? `Real date: ${activeSeasonNow.name}`
+                                : 'Auto: No festival today'}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
+                      Preview any seasonal overlay, corner snowmen, and festival greeting toast regardless of calendar date.
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="fq-btn"
+                      onClick={() => setGreetOnPreviewSwitch(v => !v)}
+                      title="Show each festival's toast greeting automatically when switching"
+                      style={{
+                        fontSize: '11.5px',
+                        borderColor: greetOnPreviewSwitch ? 'rgba(var(--accent-rgb), 0.45)' : undefined,
+                        background: greetOnPreviewSwitch ? 'var(--accent-soft)' : undefined,
+                      }}
+                    >
+                      <Bell size={12} color={greetOnPreviewSwitch ? 'var(--accent-cyan)' : undefined} />
+                      Toast on switch: {greetOnPreviewSwitch ? 'On' : 'Off'}
+                    </button>
+                    <button
+                      type="button"
+                      className="fq-btn"
+                      onClick={() => previewSeasonGreeting(activeSeasonNow?.id)}
+                      disabled={!activeSeasonNow}
+                      title="Trigger the active festival greeting toast"
+                      style={{ fontSize: '11.5px' }}
+                    >
+                      <Sparkles size={12} color="var(--accent-cyan)" /> Preview greeting
+                    </button>
+                    {seasonPreviewId !== null && (
+                      <button
+                        type="button"
+                        className="fq-btn fq-btn-ghost"
+                        onClick={() => handlePickSeasonSim(null)}
+                        title="Return to the calendar schedule"
+                        style={{ fontSize: '11.5px' }}
+                      >
+                        <RotateCcw size={12} /> Auto date
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '7px' }}>
+                  <button
+                    type="button"
+                    className="fq-btn"
+                    onClick={() => handlePickSeasonSim(null)}
+                    aria-pressed={seasonPreviewId === null}
+                    style={{
+                      fontSize: '11.5px',
+                      borderColor: seasonPreviewId === null ? 'rgba(var(--accent-rgb), 0.55)' : undefined,
+                      background: seasonPreviewId === null ? 'var(--accent-soft)' : undefined,
+                      color: seasonPreviewId === null ? 'var(--text-strong)' : undefined,
+                    }}
+                  >
+                    Auto (real date)
+                  </button>
+                  <button
+                    type="button"
+                    className="fq-btn"
+                    onClick={() => handlePickSeasonSim('off')}
+                    aria-pressed={seasonPreviewId === 'off'}
+                    style={{
+                      fontSize: '11.5px',
+                      borderColor: seasonPreviewId === 'off' ? 'rgba(239, 68, 68, 0.5)' : undefined,
+                      background: seasonPreviewId === 'off' ? 'rgba(239, 68, 68, 0.12)' : undefined,
+                      color: seasonPreviewId === 'off' ? 'var(--danger-text)' : undefined,
+                    }}
+                  >
+                    Force off
+                  </button>
+                  {SEASON_EVENTS.map(ev => {
+                    const selected = seasonPreviewId === ev.id;
+                    return (
+                      <button
+                        key={ev.id}
+                        type="button"
+                        className="fq-btn"
+                        onClick={() => handlePickSeasonSim(ev.id)}
+                        aria-pressed={selected}
+                        title={`${ev.name} (${FESTIVAL_LABELS[ev.id] || ev.effect})`}
+                        style={{
+                          fontSize: '11.5px',
+                          borderColor: selected ? 'rgba(var(--accent-rgb), 0.55)' : undefined,
+                          background: selected ? 'var(--accent-soft)' : undefined,
+                          color: selected ? 'var(--text-strong)' : undefined,
+                        }}
+                      >
+                        <span>{ev.name}</span>
+                        <span style={{ fontSize: '10.5px', color: 'var(--text-muted)' }}>
+                          {FESTIVAL_LABELS[ev.id] || ev.effect}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {!seasonalOn && seasonPreviewId === null && (
+                  <p style={{ fontSize: '10.5px', color: 'var(--text-muted)' }}>
+                    Note: Seasonal effects are switched off in Appearance; selecting any festival above still renders a live preview.
+                  </p>
+                )}
+              </div>
             </div>
           </section>
         )}

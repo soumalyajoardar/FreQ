@@ -1,7 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { MODE_EVENT, SEASONAL_EVENT, getSeasonalEnabled, resolveColorMode } from '../services/theme';
 import { useBatterySaver, useHyperMode, useLowPowerMode } from '../services/powerMode';
-import { SeasonEvent, getActiveSeason } from '../services/seasons';
+import {
+  SEASON_GREET_EVENT,
+  SEASON_PREVIEW_EVENT,
+  SEASON_PREVIEW_KEY,
+  SeasonEvent,
+  getActiveSeason,
+  getSeasonPreview,
+} from '../services/seasons';
 import { getSprite, clearSpriteCache } from '../services/seasonSprites';
 import { EFFECTS, KindSpec, Layer } from './seasonEffects';
 import { ChristmasDecor } from './ChristmasDecor';
@@ -47,14 +54,20 @@ function pickKind(kinds: KindSpec[]): KindSpec {
   return kinds[0];
 }
 
-/** The season that is active today. Re-checked at midnight and when the window regains focus. */
-function useActiveSeason(): SeasonEvent | null {
+/** The season that is active today (or simulated in Dev Mode). Re-checked on preview changes, midnight, and focus. */
+function useActiveSeason(): { season: SeasonEvent | null; preview: string | null } {
   const [season, setSeason] = useState<SeasonEvent | null>(() => getActiveSeason());
+  const [preview, setPreview] = useState<string | null>(() => getSeasonPreview());
   useEffect(() => {
     let timer = 0;
     const refresh = () => {
       const next = getActiveSeason();
+      const nextPreview = getSeasonPreview();
       setSeason(prev => (prev?.id === next?.id ? prev : next));
+      setPreview(prev => (prev === nextPreview ? prev : nextPreview));
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (!e.key || e.key === SEASON_PREVIEW_KEY) refresh();
     };
     const schedule = () => {
       const now = new Date();
@@ -66,14 +79,18 @@ function useActiveSeason(): SeasonEvent | null {
     };
     schedule();
     window.addEventListener('focus', refresh);
+    window.addEventListener(SEASON_PREVIEW_EVENT, refresh);
+    window.addEventListener('storage', onStorage);
     document.addEventListener('visibilitychange', refresh);
     return () => {
       window.clearTimeout(timer);
       window.removeEventListener('focus', refresh);
+      window.removeEventListener(SEASON_PREVIEW_EVENT, refresh);
+      window.removeEventListener('storage', onStorage);
       document.removeEventListener('visibilitychange', refresh);
     };
   }, []);
-  return season;
+  return { season, preview };
 }
 
 const GREETED_KEY = 'freq_season_greeted';
@@ -95,7 +112,7 @@ interface SeasonalOverlayProps {
 }
 
 export const SeasonalOverlay: React.FC<SeasonalOverlayProps> = React.memo(({ onGreet }) => {
-  const season = useActiveSeason();
+  const { season, preview } = useActiveSeason();
   const [enabled, setEnabled] = useState<boolean>(() => getSeasonalEnabled());
   const [isLight, setIsLight] = useState<boolean>(() => resolveColorMode() === 'light');
   const [reducedMotion, setReducedMotion] = useState<boolean>(() => {
@@ -132,17 +149,28 @@ export const SeasonalOverlay: React.FC<SeasonalOverlayProps> = React.memo(({ onG
     };
   }, []);
 
-  const showing = !!season && enabled && !hyperMode && !lowPower;
+  const previewActive = !!preview && preview !== 'off';
+  const showing = !!season && (enabled || previewActive) && !hyperMode && !lowPower;
   const particlesOn = showing && !reducedMotion && !batterySaver;
   const effect = season?.effect;
 
-  // One friendly toast per event per year.
+  // One friendly toast per event per year (skipped during dev simulations so annual state stays clean).
   useEffect(() => {
-    if (!season || !enabled) return;
+    if (!season || !enabled || preview) return;
     if (!shouldGreet(season.id)) return;
     const t = window.setTimeout(() => greetRef.current?.(season.greeting), 1500);
     return () => window.clearTimeout(t);
-  }, [season?.id, enabled]);
+  }, [season?.id, enabled, preview]);
+
+  // Allow Developer mode to explicitly test a greeting toast on demand.
+  useEffect(() => {
+    const onPreviewGreet = (e: Event) => {
+      const message = (e as CustomEvent<string>).detail;
+      if (typeof message === 'string' && message) greetRef.current?.(message);
+    };
+    window.addEventListener(SEASON_GREET_EVENT, onPreviewGreet);
+    return () => window.removeEventListener(SEASON_GREET_EVENT, onPreviewGreet);
+  }, []);
 
   // ---- Particle engine ------------------------------------------------------
   useEffect(() => {
