@@ -146,8 +146,11 @@ function applyPin() {
 }
 
 // Required for Windows toast notifications to attribute correctly.
+// Dev runs get their own identity: sharing the production AUMID let the Windows
+// shell associate FreQ's app identity (and taskbar icon) with the dev
+// electron.exe, which then showed the default Electron icon for installed builds.
 if (process.platform === 'win32') {
-  app.setAppUserModelId('com.freq.music');
+  app.setAppUserModelId(app.isPackaged ? 'com.freq.music' : 'com.freq.music.dev');
   // Prevent Windows occlusion tracking from evicting the DirectComposition / D3D11
   // compositor surface when a fullscreen/borderless game covers FreQ, which otherwise
   // causes a black window (with clickable DOM) upon Alt+Tab return.

@@ -17,7 +17,7 @@ export const CHANGELOG: ChangelogEntry[] = [
     date: '2026-12-10',
     title: 'Taskbar icon fix',
     items: [
-      'Fixed: the FreQ icon now reliably appears in the Windows taskbar and Alt-Tab — the window icon is set explicitly and the app icon ships in all standard sizes (16–256). If FreQ is pinned to your taskbar and still shows a blank icon, unpin and re-pin it once.',
+      'Fixed: FreQ now always shows its own logo in the Windows taskbar and Alt-Tab. A leftover development shortcut that shared FreQ\'s app identity could make Windows show the default Electron icon instead; FreQ now uses its own distinct identity while developing.',
     ],
   },
   {
