@@ -37,3 +37,6 @@
 | 261210-tob-party-discord-rpc-layout-and-host-handof | 2026-12-10 | complete | Party Discord RPC layout (song, artist, host & listeners) and host handoff |
 | 261211-import-hyper-mode-animation | 2026-12-11 | complete | Import new WAAPI Hyper Mode animation from zip without overwriting existing files |
 | 261211-release-v4.1.3 | 2026-12-11 | complete | Release FreQ Desktop v4.1.3 (changelog, dist installers, freq release sync, tag & GitHub Release) |
+| 261211-fix-discord-line3-and-pass-host | 2026-12-11 | complete | Make Discord RPC party roster visible on card and add prominent Pass host UI + name sync |
+| 261211-fix-broken-playback-recovery | 2026-12-11 | complete | Fix yt-dlp queue saturation, format selector, JioSaavn cooldowns, and audio recovery race |
+| 261211-release-v4.1.4 | 2026-12-11 | complete | Release FreQ Desktop v4.1.4 (changelog, dist installers, freq release sync, tag & GitHub Release) |

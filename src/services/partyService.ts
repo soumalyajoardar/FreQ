@@ -236,10 +236,26 @@ export class PartyService {
     try {
       localStorage.setItem('freq_party_username', clean);
     } catch {}
-    // If in party, update our own member entry
+    // If in party, update our own member entry and notify peers
     const me = this.members.find(m => m.id === this.myMemberId);
-    if (me) {
-      me.name = clean;
+    if (me && me.name !== clean) {
+      this.members = this.members.map(m => (m.id === this.myMemberId ? { ...m, name: clean } : m));
+      if (this.isHost && this.partyCode) {
+        this.saveRecentParty({
+          code: this.partyCode,
+          hostName: clean,
+          isHost: true,
+          timestamp: Date.now(),
+        });
+        this.broadcastStateSync();
+      } else if (this.partyCode && this.status === 'connected') {
+        this.publish({
+          type: 'MEMBER_RENAME',
+          memberId: this.myMemberId,
+          name: clean,
+          senderId: this.myMemberId,
+        });
+      }
       this.notifyState();
     }
   }
@@ -1210,6 +1226,20 @@ export class PartyService {
             type: 'reaction',
             reaction: payload.reaction,
           });
+        }
+        break;
+      }
+
+      case 'MEMBER_RENAME': {
+        const memberId = typeof payload.memberId === 'string' ? payload.memberId : '';
+        const newName = typeof payload.name === 'string' ? payload.name.trim().slice(0, 24) : '';
+        if (!memberId || !newName) return;
+        const target = this.members.find(m => m.id === memberId);
+        if (!target || target.name === newName) return;
+        this.members = this.members.map(m => (m.id === memberId ? { ...m, name: newName } : m));
+        this.notifyState();
+        if (this.isHost) {
+          this.broadcastStateSync();
         }
         break;
       }

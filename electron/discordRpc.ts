@@ -27,24 +27,63 @@ export interface DiscordActivityPayload {
   };
 }
 
+function collectPartyNames(party: NonNullable<DiscordActivityPayload['party']>): string[] {
+  const names: string[] = [];
+  const seen = new Set<string>();
+  const add = (raw?: string) => {
+    const clean = (raw || '').trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    names.push(clean);
+  };
+  add(party.hostName);
+  if (Array.isArray(party.listeners)) {
+    for (const name of party.listeners) add(name);
+  }
+  return names;
+}
+
 /**
- * Formats the third RPC line for a Listen Together party: host name and all
- * non-host listener names, clamped within Discord's 128-character asset text limit.
+ * Formats the party member names cleanly as a comma-separated list for
+ * Discord tooltips and party state, clamped to Discord's 128-character limit.
  */
 export function formatPartyRoster(party: NonNullable<DiscordActivityPayload['party']>): string {
-  const rawHost = (party.hostName || '').trim();
-  const listeners = Array.isArray(party.listeners)
-    ? party.listeners.map(name => (name || '').trim()).filter(Boolean)
-    : [];
-  if (!rawHost && listeners.length === 0) {
+  const names = collectPartyNames(party);
+  if (names.length === 0) {
     return `FreQ Party (${party.size || 1}/${party.max || 5})`.slice(0, 128);
   }
-  const host = rawHost || 'Host';
-  const text = listeners.length > 0
-    ? `Host: ${host} • Listeners: ${listeners.join(', ')}`
-    : `Host: ${host}`;
+  const text = names.join(', ');
   if (text.length <= 128) return text;
   return `${text.slice(0, 127).trimEnd()}…`;
+}
+
+/**
+ * Formats Discord RPC's visible `state` line during a party so both the artist(s)
+ * and the member names appear directly on the activity card (since Discord
+ * renders `largeImageText` only on artwork hover).
+ */
+export function formatPartyState(
+  artistText: string,
+  party: NonNullable<DiscordActivityPayload['party']>
+): string {
+  const cleanArtist = (artistText || 'Unknown Artist').trim();
+  const names = collectPartyNames(party);
+  if (names.length === 0) {
+    return cleanArtist.slice(0, 128);
+  }
+  const roster = names.join(', ');
+  const full = `${cleanArtist} • ${roster}`;
+  if (full.length <= 128) return full;
+
+  const maxArtistLen = Math.max(18, 128 - roster.length - 3);
+  const shortArtist = cleanArtist.length > maxArtistLen
+    ? `${cleanArtist.slice(0, maxArtistLen - 1).trimEnd()}…`
+    : cleanArtist;
+  const combined = `${shortArtist} • ${roster}`;
+  if (combined.length <= 128) return combined;
+  return `${combined.slice(0, 127).trimEnd()}…`;
 }
 
 export class DiscordRpcManager {
@@ -442,8 +481,8 @@ export class DiscordRpcManager {
           // exposes the invite action, so a public party is published as a
           // joinable Playing session instead.
           type: privacy === 'public' ? 0 : 2,
-          details: 'Waiting for song to start',
-          state: `${partySize}/${partyMax} (${privacy === 'public' ? 'Public · joinable' : 'Private'})`,
+          details: `Waiting for song (${privacy === 'public' ? 'Public · joinable' : 'Private'})`,
+          state: rosterText,
           largeImageKey: 'freq_logo',
           largeImageText: rosterText,
           smallImageKey: 'freq_logo',
@@ -501,21 +540,21 @@ export class DiscordRpcManager {
     else if (audioMode === 'NIGHTCORE') flavorLabel = 'FreQ • Nightcore (1.2x Pitch)';
 
     // Layout:
-    // When in a party:
-    // Line 1 (heading): Song title
-    // Line 2: Artist name
-    // Line 3: Host & listener names
-    // When not in a party:
-    // Line 1 (heading): Song title
-    // Line 2: Artist name
-    // Line 3: Album / Audio mode
+    // Header / member list (`statusDisplayType: 2` / DETAILS): Song title
+    // Card line 1 (`details`): Song title
+    // Card line 2 (`state`): Artist(s) + member names when in a party
+    // Artwork hover tooltip (`largeImageText`): Full member name list (in party) or album (solo)
     // Bottom: Live timeline progress bar
     const songTitle = (track.title || 'Unknown Track').trim();
     const artistName = (track.artist || 'Unknown Artist').trim();
+    const artistText = isPlaying ? artistName : `${artistName} (Paused)`;
 
     const details = songTitle.slice(0, 128);
 
-    const state = (isPlaying ? artistName : `${artistName} (Paused)`).slice(0, 128);
+    const state = (inParty
+      ? formatPartyState(artistText, party!)
+      : artistText
+    ).slice(0, 128);
 
     const largeImageText = inParty
       ? formatPartyRoster(party!)
@@ -557,12 +596,13 @@ export class DiscordRpcManager {
             // Public parties are published as Playing sessions so Discord
             // exposes the Join button; solo listening stays a Listening card.
             type: inParty && partyPrivacy === 'public' ? 0 : 2,
-            details, // Line 1: Song title
-            state, // Line 2: Artist name
+            statusDisplayType: 2, // Highlight song title in member-list / compact status
+            details, // Card line 1: Song title
+            state, // Card line 2: Artist(s) + member names in party
             startTimestamp, // Timeline start
             endTimestamp, // Timeline end (renders live countdown timeline at the bottom)
             largeImageKey: track.artworkUrl || undefined,
-            largeImageText, // Line 3: Party roster (in party) or album (solo)
+            largeImageText, // Artwork hover tooltip: Full party roster (in party) or album (solo)
             smallImageKey: 'freq_logo', // FreQ app icon
             smallImageText: smallText.slice(0, 128),
             ...partyConfig,
@@ -570,6 +610,7 @@ export class DiscordRpcManager {
         } else {
           await this.client.user.setActivity({
             type: inParty && partyPrivacy === 'public' ? 0 : 2,
+            statusDisplayType: 2,
             details,
             state,
             largeImageKey: track.artworkUrl || undefined,

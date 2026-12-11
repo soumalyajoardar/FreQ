@@ -766,9 +766,6 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
                 <Snowflake size={15} color={seasonalOn ? 'var(--accent-cyan)' : 'var(--text-muted)'} />
                 <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '2px' }}>
                   <span style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--text-primary)' }}>Seasonal effects</span>
-                  <span style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
-                    Snow at Christmas (Dec 3–30), plus New Year, Valentine&apos;s Day, Lunar New Year, Eid, Holi, Earth Day, World Music Day, Diwali and Halloween. They appear on their own dates and pause in Hyper Mode, on low battery and with reduced motion.
-                  </span>
                   {seasonLine && (
                     <span style={{ fontSize: '11.5px', fontWeight: 600, color: seasonalOn ? 'var(--accent-cyan)' : 'var(--text-muted)' }}>{seasonLine}</span>
                   )}

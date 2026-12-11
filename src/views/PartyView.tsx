@@ -56,6 +56,7 @@ export const PartyView: React.FC<PartyViewProps> = ({
   const [inputCode, setInputCode] = useState('');
   const [displayName, setDisplayName] = useState(() => partyService.getMyName());
   const [copied, setCopied] = useState(false);
+  const [showPassHostPicker, setShowPassHostPicker] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -98,9 +99,14 @@ export const PartyView: React.FC<PartyViewProps> = ({
 
   useEffect(() => {
     const unsubState = partyService.subscribe(() => {
-      setMembers(partyService.getMembers());
+      const nextIsHost = partyService.getIsHost();
+      const nextMembers = partyService.getMembers();
+      setMembers(nextMembers);
       setPartyCode(partyService.getPartyCode());
-      setIsHost(partyService.getIsHost());
+      setIsHost(nextIsHost);
+      if (!nextIsHost || nextMembers.filter(m => !m.isHost).length <= 1) {
+        setShowPassHostPicker(false);
+      }
       setIsInParty(partyService.isInParty());
       setPrivacy(partyService.getPrivacy());
       setErrorMsg(partyService.getErrorMessage());
@@ -201,7 +207,9 @@ export const PartyView: React.FC<PartyViewProps> = ({
   };
 
   const handleTransferHost = (memberId: string) => {
-    partyService.transferHost(memberId);
+    if (partyService.transferHost(memberId)) {
+      setShowPassHostPicker(false);
+    }
   };
 
   const handleReaction = (emoji: string) => {
@@ -220,6 +228,7 @@ export const PartyView: React.FC<PartyViewProps> = ({
   };
 
   const hostName = partyService.getHostName();
+  const otherListeners = members.filter(m => !m.isHost);
 
   return (
     <div className="fq-view view-enter" style={{ display: 'flex', flexDirection: 'column', gap: '24px', paddingTop: '18px', maxWidth: '980px', width: '100%' }}>
@@ -435,12 +444,45 @@ export const PartyView: React.FC<PartyViewProps> = ({
                   </span>
                 </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
                   <span className="fq-chip">
                     <Crown size={11} color="#e9b872" />
                     Host: <strong style={{ color: 'var(--warm-text)', fontWeight: 700 }}>{hostName}</strong>
                     {isHost && <span style={{ color: 'var(--text-muted)' }}>· you</span>}
                   </span>
+
+                  {isHost && (
+                    <button
+                      onClick={() => {
+                        if (otherListeners.length === 1) {
+                          handleTransferHost(otherListeners[0].id);
+                        } else if (otherListeners.length > 1) {
+                          setShowPassHostPicker(prev => !prev);
+                        }
+                      }}
+                      disabled={otherListeners.length === 0}
+                      className="fq-btn"
+                      title={
+                        otherListeners.length === 0
+                          ? 'Wait for at least one listener to join before passing host'
+                          : otherListeners.length === 1
+                            ? `Pass host controls to ${otherListeners[0].name}`
+                            : 'Choose a listener to pass host controls to'
+                      }
+                      style={{
+                        color: otherListeners.length > 0 ? 'var(--warm-text)' : 'var(--text-muted)',
+                        borderColor: otherListeners.length > 0 ? 'rgba(233, 184, 114, 0.42)' : 'var(--line)',
+                        background: otherListeners.length > 0 ? 'rgba(233, 184, 114, 0.14)' : 'rgba(var(--ink-rgb), 0.03)',
+                        opacity: otherListeners.length > 0 ? 1 : 0.65,
+                        cursor: otherListeners.length > 0 ? 'pointer' : 'not-allowed',
+                      }}
+                    >
+                      <Crown size={13} />
+                      {otherListeners.length === 1
+                        ? `Pass host (${otherListeners[0].name})`
+                        : 'Pass host'}
+                    </button>
+                  )}
 
                   <button
                     onClick={handleLeave}
@@ -451,6 +493,44 @@ export const PartyView: React.FC<PartyViewProps> = ({
                     {isHost ? 'End party' : 'Leave'}
                   </button>
                 </div>
+
+                {isHost && showPassHostPicker && otherListeners.length > 1 && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      flexWrap: 'wrap',
+                      justifyContent: 'flex-end',
+                      gap: '6px',
+                      padding: '8px 10px',
+                      borderRadius: '12px',
+                      border: '1px solid rgba(233, 184, 114, 0.3)',
+                      background: 'rgba(233, 184, 114, 0.08)',
+                    }}
+                  >
+                    <span className="fq-kicker" style={{ fontSize: '9px', color: 'var(--warm-text)', marginRight: '4px' }}>
+                      Select new host:
+                    </span>
+                    {otherListeners.map(listener => (
+                      <button
+                        key={listener.id}
+                        onClick={() => handleTransferHost(listener.id)}
+                        className="fq-chip"
+                        style={{
+                          height: '28px',
+                          padding: '0 10px',
+                          cursor: 'pointer',
+                          color: 'var(--text-strong)',
+                          borderColor: 'rgba(233, 184, 114, 0.35)',
+                          background: 'rgba(var(--ink-rgb), 0.08)',
+                        }}
+                      >
+                        <Crown size={11} color="#e9b872" />
+                        <span>{listener.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -541,11 +621,18 @@ export const PartyView: React.FC<PartyViewProps> = ({
               <span className="fq-set-icon"><Users size={16} /></span>
               <div style={{ flex: 1 }}>
                 <h2 className="fq-set-title">People in the room</h2>
-                <p className="fq-set-desc">{members.length} of 5 seats taken</p>
+                <p className="fq-set-desc">
+                  {members.length} of 5 seats taken
+                  {isHost
+                    ? otherListeners.length > 0
+                      ? ' · Click "Pass host" on any listener to transfer playback control.'
+                      : ' · Waiting for a listener to join so you can pass host.'
+                    : ''}
+                </p>
               </div>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(258px, 1fr))', gap: '10px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(310px, 1fr))', gap: '10px' }}>
               {members.map(m => {
                 const isMe = m.id === partyService.getMyMemberId();
                 return (
@@ -555,14 +642,15 @@ export const PartyView: React.FC<PartyViewProps> = ({
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'space-between',
+                      flexWrap: 'wrap',
                       gap: '10px',
-                      padding: '11px 13px',
+                      padding: '12px 14px',
                       borderRadius: '13px',
                       border: isMe ? '1px solid rgba(var(--accent-rgb), 0.24)' : '1px solid var(--line)',
                       background: isMe ? 'rgba(var(--accent-rgb), 0.05)' : 'rgba(var(--ink-rgb), 0.022)',
                     }}
                   >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: '1 1 140px' }}>
                       <div
                         style={{
                           width: '34px',
@@ -590,7 +678,7 @@ export const PartyView: React.FC<PartyViewProps> = ({
                       </div>
                     </div>
 
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
                       {isMe && <span className="fq-chip" style={{ height: '19px', fontSize: '8.5px' }}>YOU</span>}
                       {isHost && !m.isHost && (
                         <>
@@ -600,27 +688,27 @@ export const PartyView: React.FC<PartyViewProps> = ({
                             aria-label={`Pass host to ${m.name}`}
                             className="fq-chip"
                             style={{
-                              height: '26px',
-                              padding: '0 9px',
-                              fontSize: '10.5px',
+                              height: '28px',
+                              padding: '0 10px',
+                              fontSize: '11px',
                               fontWeight: 700,
-                              gap: '4px',
+                              gap: '5px',
                               cursor: 'pointer',
                               color: 'var(--warm-text)',
-                              borderColor: 'rgba(233, 184, 114, 0.28)',
-                              background: 'rgba(233, 184, 114, 0.08)',
+                              borderColor: 'rgba(233, 184, 114, 0.4)',
+                              background: 'rgba(233, 184, 114, 0.14)',
                               flexShrink: 0,
                             }}
                           >
                             <Crown size={11} />
-                            <span>Make host</span>
+                            <span>Pass host</span>
                           </button>
                           <button
                             onClick={() => handleKick(m.id)}
                             title={`Remove ${m.name} from party`}
                             aria-label={`Remove ${m.name} from party`}
                             className="fq-icon-btn"
-                            style={{ width: '26px', height: '26px', borderRadius: '7px', flexShrink: 0 }}
+                            style={{ width: '28px', height: '28px', borderRadius: '7px', flexShrink: 0 }}
                             onMouseEnter={e => { e.currentTarget.style.color = 'var(--danger-text)'; }}
                             onMouseLeave={e => { e.currentTarget.style.color = ''; }}
                           >

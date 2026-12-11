@@ -520,6 +520,13 @@ export const App: React.FC = () => {
   // Consecutive resolve failures across tracks. Caps auto-skip so a
   // stretch of dead uploads can't spin the queue forever.
   const resolveFailRef = useRef<number>(0);
+  const errorRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearErrorRetryTimer = () => {
+    if (errorRetryTimerRef.current !== null) {
+      clearTimeout(errorRetryTimerRef.current);
+      errorRetryTimerRef.current = null;
+    }
+  };
   const loadingRef = useRef<boolean>(false);
   const isTransitioningRef = useRef<boolean>(false);
   const repeatModeRef = useRef<RepeatMode>('OFF');
@@ -676,6 +683,10 @@ export const App: React.FC = () => {
 
     const offErr = audioEngine.onError((msg) => {
       console.error('Playback stream error:', msg);
+      // While handlePlayTrack is actively resolving/loading, its inline try/catch
+      // owns retries, cache invalidation, and alternate fallback so timers never race.
+      if (loadingRef.current) return;
+
       const badId = currentTrackRef.current?.id || null;
       if (badId && failRef.current.id === badId) {
         failRef.current.count += 1;
@@ -689,6 +700,7 @@ export const App: React.FC = () => {
           window.electronAPI.invalidateStreamUrl(badId).catch(() => {});
         }
       }
+      clearErrorRetryTimer();
       if (badId && failRef.current.count < 3) {
         if (failRef.current.count === 2) {
           // Second direct stream failure on this ID: fall back to an alternate upload.
@@ -700,10 +712,14 @@ export const App: React.FC = () => {
             : `Stream broken. Retrying... (${failRef.current.count}/3)`,
           'info',
         );
-        setTimeout(() => {
+        const expectedId = badId;
+        errorRetryTimerRef.current = setTimeout(() => {
+          errorRetryTimerRef.current = null;
           const tr = currentTrackRef.current;
           const q = queueRef.current.length ? queueRef.current : queue;
-          if (tr) handlePlayTrackRef.current(tr, q, true);
+          if (tr && tr.id === expectedId && !loadingRef.current) {
+            handlePlayTrackRef.current(tr, q, true);
+          }
         }, 900);
         return;
       } else if (badId && failRef.current.count >= 3) {
@@ -720,7 +736,10 @@ export const App: React.FC = () => {
           });
           return next;
         });
-        setTimeout(() => handleNextRef.current(), 300);
+        errorRetryTimerRef.current = setTimeout(() => {
+          errorRetryTimerRef.current = null;
+          handleNextRef.current();
+        }, 300);
         return;
       }
       handleNextRef.current();
@@ -733,7 +752,7 @@ export const App: React.FC = () => {
       onNext: () => handleNextRef.current(),
       onSeek: (pos) => handleSeekRef.current(pos),
     });
-    return () => { offPlay(); offPause(); offTime(); offEnd(); offErr(); };
+    return () => { clearErrorRetryTimer(); offPlay(); offPause(); offTime(); offEnd(); offErr(); };
   }, []);
 
   // Session restore (Android PlaybackPersistence parity): one-shot on
@@ -1059,6 +1078,7 @@ export const App: React.FC = () => {
       pushToast('Only the host can choose songs in a party. Leave the party to play your own music.', 'info');
       return;
     }
+    clearErrorRetryTimer();
     loadingRef.current = true;
     setIsTrackLoading(true);
     isTransitioningRef.current = true;
@@ -1070,6 +1090,7 @@ export const App: React.FC = () => {
     // Stop current audio immediately and reset the timeline; the new
     // track starts only after its stream resolves.
     audioEngine.pause();
+    clearErrorRetryTimer();
     loadingRef.current = true;
     setIsTrackLoading(true);
     lastPrefetchSecRef.current = -1;
@@ -1103,50 +1124,93 @@ export const App: React.FC = () => {
     }
 
     // Resolve audio through the ordered source chain (local → yt-dlp
-    // bridge → cloud → JioSaavn), falling back to alternate uploads if dead.
+    // bridge → cloud → JioSaavn), falling back to alternate uploads if dead
+    // or if the loaded media element rejects the resolved stream URL.
     try {
       let activeTrack = track;
-      let streamUrl: string | null = null;
+      let startedPlayback = false;
+      let lastError: unknown = null;
       const hasResolvableId =
         /^[A-Za-z0-9_-]{11}$/.test(track.id) ||
         track.id.startsWith('saavn:') ||
         !!track.mediaUri;
       const skipDirect = !hasResolvableId || isTrackMarkedDead(track.id);
-      try {
-        if (skipDirect) {
-          throw new Error('Track has no working direct stream ID; searching alternate uploads');
+
+      const invalidateCandidate = async (candidateId: string) => {
+        playbackManager.invalidateCachedSource(candidateId);
+        if (window.electronAPI?.invalidateStreamUrl) {
+          await window.electronAPI.invalidateStreamUrl(candidateId).catch(() => {});
         }
-        const resolved = await playbackManager.resolveSource(track);
-        streamUrl = isPlayableSource(resolved) ? sourceUrlOf(resolved) : null;
-        if (!streamUrl) throw new Error(`No playable source for ${track.id}`);
-        if (track.unavailable) {
-          libraryStore.markTrackUnavailable(track.id, false);
+      };
+
+      const attemptDirectStart = async (): Promise<boolean> => {
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          if (token !== loadTokenRef.current) return false;
+          const resolved = await playbackManager.resolveSource(track);
+          const resolvedUrl = isPlayableSource(resolved) ? sourceUrlOf(resolved) : null;
+          if (!resolvedUrl) {
+            lastError = new Error(`No playable source for ${track.id}`);
+            return false;
+          }
+          if (token !== loadTokenRef.current) return false;
+          try {
+            await audioEngine.loadAndPlay(resolvedUrl, track, startAtSec);
+            if (track.unavailable) {
+              libraryStore.markTrackUnavailable(track.id, false);
+            }
+            activeTrack = track;
+            return true;
+          } catch (err) {
+            lastError = err;
+            if (token !== loadTokenRef.current) return false;
+            await invalidateCandidate(track.id);
+          }
         }
-      } catch (resolveErr) {
-        // Primary upload is dead/unavailable — record as dead for this session and
-        // automatically search YouTube/JioSaavn for a working upload.
+        return false;
+      };
+
+      if (!skipDirect) {
+        startedPlayback = await attemptDirectStart();
+      }
+
+      if (!startedPlayback && token === loadTokenRef.current) {
         if (hasResolvableId && navigator.onLine !== false) {
           markDeadInSession(track.id);
         }
-        const alt = hasSearchableTrackMeta(track) ? await resolveAlternateUpload(track, token) : null;
-        if (!alt || token !== loadTokenRef.current) throw resolveErr;
-        activeTrack = alt.track;
-        streamUrl = alt.url;
-        setQueue(prev => prev.map(t => (t.id === track.id ? alt.track : t)));
-        setCurrentTrack(alt.track);
-        if (track.unavailable) {
-          libraryStore.healPlaylistTrack(track.id, alt.track);
+        if (hasSearchableTrackMeta(track)) {
+          for (let altAttempt = 0; altAttempt < 2; altAttempt += 1) {
+            const alt = await resolveAlternateUpload(track, token);
+            if (!alt || token !== loadTokenRef.current) break;
+            try {
+              await audioEngine.loadAndPlay(alt.url, alt.track, startAtSec);
+              activeTrack = alt.track;
+              setQueue(prev => prev.map(t => (t.id === track.id ? alt.track : t)));
+              setCurrentTrack(alt.track);
+              if (track.unavailable) {
+                libraryStore.healPlaylistTrack(track.id, alt.track);
+              }
+              libraryStore.recordPlayed(alt.track);
+              pushToast(
+                track.unavailable ? `Fetched “${track.title}” from YouTube` : `Playing alternate upload of “${track.title}”`,
+                'info',
+              );
+              startedPlayback = true;
+              break;
+            } catch (altPlayErr) {
+              lastError = altPlayErr;
+              if (token !== loadTokenRef.current) break;
+              await invalidateCandidate(alt.track.id);
+              markDeadInSession(alt.track.id);
+            }
+          }
         }
-        libraryStore.recordPlayed(alt.track);
-        pushToast(
-          track.unavailable ? `Fetched “${track.title}” from YouTube` : `Playing alternate upload of “${track.title}”`,
-          'info',
-        );
       }
-      // A newer tap superseded this load — never start stale audio.
-      if (token !== loadTokenRef.current) return;
 
-      await audioEngine.loadAndPlay(streamUrl, activeTrack, startAtSec);
+      // A newer tap superseded this load — never start stale audio or mark errors.
+      if (token !== loadTokenRef.current) return;
+      if (!startedPlayback) {
+        throw lastError ?? new Error(`Song unavailable: ${track.title}`);
+      }
       // Party sync catch-up: Compensate for source resolution & audio buffering time on guest
       if (partyService.isInParty() && !partyService.getIsHost()) {
         if (!partyPlaybackDesiredRef.current) {
@@ -1296,6 +1360,7 @@ export const App: React.FC = () => {
     if (!currentTrack) return;
     bankListenedMs();
     // Cross: stop audio, cancel any pending load, reset and close the bar.
+    clearErrorRetryTimer();
     ++loadTokenRef.current;
     loadingRef.current = false;
     isTransitioningRef.current = false;

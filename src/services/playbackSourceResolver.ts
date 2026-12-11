@@ -12,7 +12,7 @@ import { RemotePlaybackProvider } from './remotePlaybackProvider';
 export class PlaybackSourceResolver {
   constructor(private readonly remoteProvider?: RemotePlaybackProvider | null) {}
 
-  async resolve(track: MediaTrack | null | undefined): Promise<PlaybackSource> {
+  async resolve(track: MediaTrack | null | undefined, opts?: { background?: boolean }): Promise<PlaybackSource> {
     if (!track) return { kind: 'unavailable' };
 
     const raw = track.mediaUri;
@@ -20,7 +20,7 @@ export class PlaybackSourceResolver {
 
     if (this.remoteProvider) {
       try {
-        return await this.remoteProvider.resolvePlaybackSource(track);
+        return await this.remoteProvider.resolvePlaybackSource(track, opts);
       } catch {
         return { kind: 'unavailable' };
       }

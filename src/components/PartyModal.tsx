@@ -709,19 +709,19 @@ export const PartyModal: React.FC<PartyModalProps> = ({
                               aria-label={`Pass host to ${member.name}`}
                               className="fq-chip"
                               style={{
-                                height: '26px',
-                                padding: '0 9px',
-                                fontSize: '10.5px',
+                                height: '28px',
+                                padding: '0 10px',
+                                fontSize: '11px',
                                 fontWeight: 700,
                                 gap: '4px',
                                 cursor: 'pointer',
                                 color: 'var(--warm-text)',
-                                borderColor: 'rgba(233, 184, 114, 0.28)',
-                                background: 'rgba(233, 184, 114, 0.08)',
+                                borderColor: 'rgba(233, 184, 114, 0.4)',
+                                background: 'rgba(233, 184, 114, 0.14)',
                               }}
                             >
                               <Crown size={11} />
-                              <span>Make host</span>
+                              <span>Pass host</span>
                             </button>
                             <button
                               onClick={() => handleKick(member.id)}

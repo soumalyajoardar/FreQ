@@ -1,6 +1,6 @@
 {
   "name": "freq-desktop",
-  "version": "4.1.3",
+  "version": "4.1.4",
   "description": "FreQ - Windows Desktop Music Player with Liquid Glass UI and Audio Flavors",
   "main": "dist-electron/main.js",
   "scripts": {

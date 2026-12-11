@@ -56,7 +56,7 @@ class PlaybackManager {
   }
 
   /** Cached source when fresh, else resolved + cached when playable. */
-  async resolveSource(track: MediaTrack): Promise<PlaybackSource> {
+  async resolveSource(track: MediaTrack, opts?: { background?: boolean }): Promise<PlaybackSource> {
     const hit = this.sourceCache.get(track.id);
     if (hit) {
       if (this.isSourceFresh(hit)) {
@@ -65,10 +65,9 @@ class PlaybackManager {
         this.sourceCache.set(track.id, hit);
         return hit;
       }
-      // Expired remote or poisoned entry — drop and re-resolve.
       this.sourceCache.delete(track.id);
     }
-    const resolved = await this.resolver.resolve(track);
+    const resolved = await this.resolver.resolve(track, opts);
     if (resolved.kind !== 'unavailable') this.writeCache(track.id, resolved);
     return resolved;
   }
@@ -98,7 +97,7 @@ class PlaybackManager {
 
       this.hoverInflightId = targetId;
       this.lastHoverPrefetchAt = now;
-      this.resolveSource(track)
+      this.resolveSource(track, { background: true })
         .catch(() => {})
         .finally(() => {
           if (this.hoverInflightId === targetId) this.hoverInflightId = null;
@@ -145,7 +144,7 @@ class PlaybackManager {
     const step = async () => {
       while (this.warmQueue.length && !this.hoverPrefetchBlocked) {
         const t = this.warmQueue.shift()!;
-        try { await this.resolveSource(t); } catch {}
+        try { await this.resolveSource(t, { background: true }); } catch {}
       }
       this.warmRunning = false;
     };
@@ -176,7 +175,7 @@ class PlaybackManager {
     if (this.prefetchKey === key) return false;
     this.prefetchKey = key;
     // Best-effort: failures simply mean no warm cache at the boundary.
-    this.resolveSource(next).catch(() => {});
+    this.resolveSource(next, { background: true }).catch(() => {});
     return true;
   }
 

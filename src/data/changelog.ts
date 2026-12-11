@@ -13,6 +13,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '4.1.4',
+    date: '2026-12-11',
+    title: 'Playback stability fixes, cleaner Discord party presence & prominent Make host controls',
+    items: [
+      'Fixed broken playback & skip loops across songs: added a priority queue for local yt-dlp stream extraction so background prefetches never starve active playback clicks, tightened format selection to progressive audio-only streams so unplayable H.264/HLS streams are skipped, replaced broken legacy extraction clients, and serialized audio retry and alternate-upload recovery.',
+      'Improved JioSaavn fallback reliability: normalized HTTPS stream links, respected 320 kbps track availability flags, improved primary-artist matching, and added automatic cooldowns when community mirrors rate-limit or fail.',
+      'Cleaner Discord Rich Presence in parties: member names now appear directly on the activity card as a clean comma-separated list (without "Host:" or "Listeners:" labels) alongside artist details, with live listener name updates and a prominent Make host button in both the Party view and modal.',
+      'Appearance settings polish: removed the verbose description text under Settings > Appearance > Seasonal effects.',
+    ],
+  },
+  {
     version: '4.1.3',
     date: '2026-12-11',
     title: 'Redesigned Hyper Mode transitions, Listen Together host handoff & Discord RPC roster',

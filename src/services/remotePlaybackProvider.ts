@@ -20,25 +20,29 @@ import { isSourceSimulatedDown, waitIfSourceDegraded } from './sourceHealth';
 const CLOUD_BASE = 'https://freq-api.vercel.app';
 const SAAVN_PREFIX = 'saavn:';
 
+export interface RemoteResolveOptions {
+  background?: boolean;
+}
+
 export interface RemotePlaybackProvider {
-  resolvePlaybackSource(track: MediaTrack): Promise<PlaybackSource>;
+  resolvePlaybackSource(track: MediaTrack, opts?: RemoteResolveOptions): Promise<PlaybackSource>;
 }
 
 class YtMusicRemoteProvider implements RemotePlaybackProvider {
   private inflight = new Map<string, Promise<PlaybackSource>>();
 
-  resolvePlaybackSource(track: MediaTrack): Promise<PlaybackSource> {
+  resolvePlaybackSource(track: MediaTrack, opts?: RemoteResolveOptions): Promise<PlaybackSource> {
     if (!track?.id) return Promise.resolve({ kind: 'unavailable' });
     const existing = this.inflight.get(track.id);
     if (existing) return existing;
-    const job = this.resolveInternal(track).finally(() => {
+    const job = this.resolveInternal(track, opts).finally(() => {
       if (this.inflight.get(track.id) === job) this.inflight.delete(track.id);
     });
     this.inflight.set(track.id, job);
     return job;
   }
 
-  private async resolveInternal(track: MediaTrack): Promise<PlaybackSource> {
+  private async resolveInternal(track: MediaTrack, opts?: RemoteResolveOptions): Promise<PlaybackSource> {
     const isYtId = /^[A-Za-z0-9_-]{11}$/.test(track.id);
     const cloudDown = isSourceSimulatedDown('cloud');
     const ytdlpDown = isSourceSimulatedDown('ytdlp');
@@ -61,7 +65,10 @@ class YtMusicRemoteProvider implements RemotePlaybackProvider {
       try {
         await waitIfSourceDegraded('ytdlp');
         if (window.electronAPI?.getStreamUrl) {
-          const s = await window.electronAPI.getStreamUrl(track.id, cloudDown ? { skipCloud: true } : undefined);
+          const streamOpts = (cloudDown || opts?.background)
+            ? { ...(cloudDown ? { skipCloud: true } : {}), ...(opts?.background ? { background: true } : {}) }
+            : undefined;
+          const s = await window.electronAPI.getStreamUrl(track.id, streamOpts);
           if (s?.streamUrl && isValidHttpsUrl(s.streamUrl)) {
             return {
               kind: 'remote',

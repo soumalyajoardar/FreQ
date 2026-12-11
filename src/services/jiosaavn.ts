@@ -22,15 +22,29 @@ import { isSourceSimulatedDown, waitIfSourceDegraded } from './sourceHealth';
 /** Public deployments of sumitkolhe/jiosaavn-api, tried in order. */
 const INSTANCES = ['https://saavn.sumit.co', 'https://saavn.dev'];
 
-/** A dead mirror must never delay playback. */
+/** A dead or rate-limited mirror must never delay playback. */
 const TIMEOUT_MS = 3500;
+const MIRROR_COOLDOWN_MS = 120_000;
 let preferredIndex = 0;
+const mirrorCooldownUntil: number[] = INSTANCES.map(() => 0);
+
+function normalizeSaavnMediaUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('https://')) return trimmed;
+  if (trimmed.startsWith('http://')) return `https://${trimmed.slice('http://'.length)}`;
+  return null;
+}
 
 async function fetchJson(path: string): Promise<any | null> {
-  const order = [preferredIndex];
+  const now = Date.now();
+  const order: number[] = [];
+  if (mirrorCooldownUntil[preferredIndex] <= now) order.push(preferredIndex);
   for (let i = 0; i < INSTANCES.length; i++) {
-    if (i !== preferredIndex) order.push(i);
+    if (i !== preferredIndex && mirrorCooldownUntil[i] <= now) order.push(i);
   }
+  if (order.length === 0) return null;
 
   for (const index of order) {
     const controller = new AbortController();
@@ -41,13 +55,20 @@ async function fetchJson(path: string): Promise<any | null> {
         headers: { Accept: 'application/json' },
       });
       clearTimeout(timer);
-      if (!res.ok) continue;
+      if (!res.ok) {
+        if (res.status === 429 || res.status >= 500 || res.status === 403) {
+          mirrorCooldownUntil[index] = Date.now() + MIRROR_COOLDOWN_MS;
+        }
+        continue;
+      }
       const data = await res.json();
       if (!data) continue;
+      mirrorCooldownUntil[index] = 0;
       preferredIndex = index;
       return data;
     } catch {
       clearTimeout(timer);
+      mirrorCooldownUntil[index] = Date.now() + MIRROR_COOLDOWN_MS;
     }
   }
   return null;
@@ -143,8 +164,7 @@ function fromHostedSearch(data: any): MediaTrack[] {
 /** Shape returned by the main-process bridge (`saavn-search`). */
 function fromDirect(raw: any): MediaTrack | null {
   if (!raw || typeof raw.id !== 'string' || typeof raw.title !== 'string') return null;
-  const mediaUri =
-    typeof raw.mediaUri === 'string' && raw.mediaUri.startsWith('https://') ? raw.mediaUri : null;
+  const mediaUri = normalizeSaavnMediaUrl(raw.mediaUri);
   return {
     id: `saavn:${raw.id}`,
     title: decodeEntities(raw.title),
@@ -188,7 +208,8 @@ class JioSaavnService {
 
     try {
       const direct = await window.electronAPI?.saavnStream?.(songId);
-      if (typeof direct === 'string' && direct.startsWith('https://')) return direct;
+      const safeDirect = normalizeSaavnMediaUrl(direct);
+      if (safeDirect) return safeDirect;
     } catch {
       // Fall through to the hosted mirrors.
     }

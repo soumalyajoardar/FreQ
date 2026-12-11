@@ -84,7 +84,7 @@ export interface ElectronAPI {
   onGlobalMediaCommand: (callback: (action: 'playPause' | 'next' | 'prev') => void) => () => void;
   onOpenCommandPalette: (callback: () => void) => () => void;
   onLaunchAction: (callback: (action: DesktopLaunchAction) => void) => () => void;
-  getStreamUrl: (videoId: string, opts?: { skipCloud?: boolean }) =>
+  getStreamUrl: (videoId: string, opts?: { skipCloud?: boolean; background?: boolean }) =>
     Promise<{ streamUrl: string; fromCache: boolean; expiresAtMs?: number | null }>;
   getYtDlpStatus: () => Promise<YtDlpStatus>;
   checkYtDlpUpdate: () => Promise<YtDlpStatus>;
@@ -194,7 +194,7 @@ const api: ElectronAPI = {
       ipcRenderer.removeListener('desktop-launch-action', subscription);
     };
   },
-  getStreamUrl: (videoId: string, opts?: { skipCloud?: boolean }) =>
+  getStreamUrl: (videoId: string, opts?: { skipCloud?: boolean; background?: boolean }) =>
     ipcRenderer.invoke('get-stream-url', videoId, opts),
   getYtDlpStatus: () => ipcRenderer.invoke('yt-dlp-status'),
   checkYtDlpUpdate: () => ipcRenderer.invoke('yt-dlp-check-update'),

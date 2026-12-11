@@ -822,14 +822,7 @@ function checkYtDlpUpdate(manual = false): Promise<any> {
   return ytDlpCheckInflight;
 }
 
-function resolveYtDlp(): YtDlpCommand {
-  // 0. Self-updated binary in userData (newer than the bundled one)
-  try {
-    const userBin = ytDlpUserBinPath();
-    if (fs.existsSync(userBin)) {
-      return { cmd: userBin, prefixArgs: [] };
-    }
-  } catch {}
+function resolveBundledYtDlp(): YtDlpCommand {
   // 1. Packaged Electron extraResources path
   try {
     const packagedPath = path.join(process.resourcesPath, 'bin', 'yt-dlp.exe');
@@ -866,6 +859,17 @@ function resolveYtDlp(): YtDlpCommand {
   } catch {}
   // 4. System PATH fallback
   return { cmd: 'yt-dlp', prefixArgs: [] };
+}
+
+function resolveYtDlp(): YtDlpCommand {
+  // 0. Self-updated binary in userData (newer than the bundled one)
+  try {
+    const userBin = ytDlpUserBinPath();
+    if (fs.existsSync(userBin)) {
+      return { cmd: userBin, prefixArgs: [] };
+    }
+  } catch {}
+  return resolveBundledYtDlp();
 }
 
 function getLibraryFilePath(): string {
@@ -1734,12 +1738,86 @@ ipcMain.handle('desktop-set-jump-list', (_event, tracks: any) => {
   return { ok: true };
 });
 
-// Audio stream resolution IPC (parallel Cloud + fast local race, local fallbacks)
-ipcMain.handle('get-stream-url', async (_event, videoId: string, opts?: { skipCloud?: boolean }) => {
+// Audio stream resolution IPC (parallel Cloud + fast local race, priority-queued local fallbacks)
+const MAX_YTDLP_STREAM_CONCURRENCY = 2;
+let ytDlpStreamRunning = 0;
+const ytDlpStreamQueue: Array<{
+  key: string;
+  background: boolean;
+  start: () => void;
+}> = [];
+
+function promoteYtDlpStream(key: string) {
+  const idx = ytDlpStreamQueue.findIndex(item => item.key === key && item.background);
+  if (idx === -1) return;
+  const [entry] = ytDlpStreamQueue.splice(idx, 1);
+  entry.background = false;
+  const insertAt = ytDlpStreamQueue.findIndex(item => item.background);
+  if (insertAt === -1) ytDlpStreamQueue.push(entry);
+  else ytDlpStreamQueue.splice(insertAt, 0, entry);
+}
+
+/** Caps simultaneous PyInstaller yt-dlp spawns so prefetches never starve active playback. */
+async function runWithYtDlpStreamSlot<T>(
+  key: string,
+  task: () => Promise<T>,
+  signal?: AbortSignal,
+  background = false,
+): Promise<T> {
+  if (signal?.aborted) {
+    throw new Error('Aborted');
+  }
+  if (ytDlpStreamRunning < MAX_YTDLP_STREAM_CONCURRENCY) {
+    ytDlpStreamRunning += 1;
+  } else {
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const onAbort = () => {
+        if (settled) return;
+        settled = true;
+        const pos = ytDlpStreamQueue.indexOf(entry);
+        if (pos !== -1) ytDlpStreamQueue.splice(pos, 1);
+        reject(new Error('Aborted'));
+      };
+      const entry = {
+        key,
+        background,
+        start: () => {
+          if (settled) return;
+          settled = true;
+          signal?.removeEventListener('abort', onAbort);
+          resolve();
+        },
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+      if (background) {
+        ytDlpStreamQueue.push(entry);
+      } else {
+        const insertAt = ytDlpStreamQueue.findIndex(item => item.background);
+        if (insertAt === -1) ytDlpStreamQueue.push(entry);
+        else ytDlpStreamQueue.splice(insertAt, 0, entry);
+      }
+    });
+  }
+  try {
+    if (signal?.aborted) throw new Error('Aborted');
+    return await task();
+  } finally {
+    const next = ytDlpStreamQueue.shift();
+    if (next) {
+      next.start();
+    } else {
+      ytDlpStreamRunning = Math.max(0, ytDlpStreamRunning - 1);
+    }
+  }
+}
+
+ipcMain.handle('get-stream-url', async (_event, videoId: string, opts?: { skipCloud?: boolean; background?: boolean }) => {
   if (!videoId || typeof videoId !== 'string' || !/^[A-Za-z0-9_-]{11}$/.test(videoId)) {
     throw new Error('Valid videoId is required');
   }
   const forceSkipCloud = !!opts?.skipCloud;
+  const background = !!opts?.background;
 
   // 1. Check in-memory cache (60s safety margin: refresh near-expiry URLs
   // instead of handing the player a link that dies mid-track).
@@ -1758,8 +1836,11 @@ ipcMain.handle('get-stream-url', async (_event, videoId: string, opts?: { skipCl
 
   // Share one extraction across concurrent requests for the same track (unless overriding cloud).
   const running = !forceSkipCloud ? streamInflight.get(videoId) : undefined;
-  if (running) return running;
-  const job = resolveStreamUrl(videoId, forceSkipCloud).finally(() => {
+  if (running) {
+    if (!background) promoteYtDlpStream(videoId);
+    return running;
+  }
+  const job = resolveStreamUrl(videoId, forceSkipCloud, background).finally(() => {
     if (streamInflight.get(videoId) === job) streamInflight.delete(videoId);
   });
   if (!forceSkipCloud) streamInflight.set(videoId, job);
@@ -1800,10 +1881,10 @@ async function resolveFromCloud(videoId: string, parentSignal: AbortSignal): Pro
 }
 
 const AUDIO_FORMAT_SELECTOR =
+  'ba[vcodec=none][protocol!=m3u8][protocol!=m3u8_native]/' +
   'ba[protocol!=m3u8][protocol!=m3u8_native]/' +
-  'ba*[protocol!=m3u8][protocol!=m3u8_native]/' +
-  'b[protocol!=m3u8][protocol!=m3u8_native]/' +
-  'ba/ba*';
+  'ba*[vcodec!*=avc][protocol!=m3u8][protocol!=m3u8_native]/' +
+  'ba[protocol!*=m3u8]';
 
 function extractErrorSummary(err: any): string {
   const raw = String(err?.stderr || err?.stdout || err?.message || err || 'yt-dlp extraction failed');
@@ -1824,21 +1905,29 @@ async function runYtDlpAttempt(
   attempt: { url: string; extraArgs: string[] },
   signal?: AbortSignal,
   timeoutMs = 20000,
+  queueKey = attempt.url,
+  background = false,
 ): Promise<ResolvedStreamCandidate> {
-  const { stdout } = await execFileAsync(
-    ytdlp.cmd,
-    [
-      ...ytdlp.prefixArgs,
-      ...attempt.extraArgs,
-      '--no-playlist',
-      '--socket-timeout',
-      '6',
-      '-f',
-      AUDIO_FORMAT_SELECTOR,
-      '-g',
-      attempt.url,
-    ],
-    signal ? { timeout: timeoutMs, signal } : { timeout: timeoutMs },
+  const { stdout } = await runWithYtDlpStreamSlot(
+    queueKey,
+    () =>
+      execFileAsync(
+        ytdlp.cmd,
+        [
+          ...ytdlp.prefixArgs,
+          ...attempt.extraArgs,
+          '--no-playlist',
+          '--socket-timeout',
+          '6',
+          '-f',
+          AUDIO_FORMAT_SELECTOR,
+          '-g',
+          attempt.url,
+        ],
+        signal ? { timeout: timeoutMs, signal } : { timeout: timeoutMs },
+      ),
+    signal,
+    background,
   );
 
   const lines = stdout.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
@@ -1851,28 +1940,24 @@ async function runYtDlpAttempt(
   throw new Error('No valid progressive stream URL in yt-dlp output');
 }
 
-async function resolveStreamUrl(videoId: string, forceSkipCloud = false) {
+async function resolveStreamUrl(videoId: string, forceSkipCloud = false, background = false) {
   const ytdlp = resolveYtDlp();
-  // Default multi-client yt-dlp mode is resilient across both bundled (2026.08)
-  // and auto-updated (2026.12+) binaries, avoiding `player_skip=configs` crashes.
+  const bundledYtdlp = resolveBundledYtDlp();
+  const useBundledFallback = bundledYtdlp.cmd !== ytdlp.cmd;
+  // Default multi-client yt-dlp mode (VISIONOS progressive audio) is resilient across
+  // both bundled (2026.08) and auto-updated (2026.12+) binaries. In 2026.12+, legacy
+  // android/ios/mweb overrides fail format negotiation, so fall back cleanly via
+  // music.youtube, IPv4, and the bundled binary when needed.
   const primaryAttempt = {
     url: `https://www.youtube.com/watch?v=${videoId}`,
     extraArgs: ['--no-warnings'],
   };
-  const fallbackAttempts: { url: string; extraArgs: string[] }[] = [
+  const fallbackAttempts: { url: string; extraArgs: string[]; bin?: YtDlpCommand }[] = [
     { url: `https://music.youtube.com/watch?v=${videoId}`, extraArgs: ['--no-warnings'] },
-    {
-      url: `https://www.youtube.com/watch?v=${videoId}`,
-      extraArgs: ['--extractor-args', 'youtube:player_client=android', '--no-warnings'],
-    },
-    {
-      url: `https://www.youtube.com/watch?v=${videoId}`,
-      extraArgs: ['--extractor-args', 'youtube:player_client=ios', '--no-warnings'],
-    },
-    {
-      url: `https://music.youtube.com/watch?v=${videoId}`,
-      extraArgs: ['--extractor-args', 'youtube:player_client=mweb,android', '--no-warnings'],
-    },
+    { url: `https://www.youtube.com/watch?v=${videoId}`, extraArgs: ['--force-ipv4', '--no-warnings'] },
+    ...(useBundledFallback
+      ? [{ url: `https://www.youtube.com/watch?v=${videoId}`, extraArgs: ['--no-warnings'], bin: bundledYtdlp }]
+      : []),
   ];
 
   // If a cloud-resolved URL recently failed in <audio> (e.g. IP-locked 403),
@@ -1886,7 +1971,7 @@ async function resolveStreamUrl(videoId: string, forceSkipCloud = false) {
 
   if (!skipCloud) {
     const raceController = new AbortController();
-    const trackedLocal = runYtDlpAttempt(ytdlp, primaryAttempt, raceController.signal, 22000).catch(err => {
+    const trackedLocal = runYtDlpAttempt(ytdlp, primaryAttempt, raceController.signal, 22000, videoId, background).catch(err => {
       if (!raceController.signal.aborted) {
         lastLocalErr = err;
         localPermanentFail = isPermanentUnavailableError(err);
@@ -1913,7 +1998,7 @@ async function resolveStreamUrl(videoId: string, forceSkipCloud = false) {
     }
   } else {
     try {
-      const primaryLocal = await runYtDlpAttempt(ytdlp, primaryAttempt, undefined, 22000);
+      const primaryLocal = await runYtDlpAttempt(ytdlp, primaryAttempt, undefined, 22000, videoId, background);
       noteYtDlpOutcome(true);
       cacheStreamUrl(videoId, primaryLocal.streamUrl, primaryLocal.expiresAt);
       streamSourceKind.set(videoId, 'local');
@@ -1929,7 +2014,7 @@ async function resolveStreamUrl(videoId: string, forceSkipCloud = false) {
   if (!localPermanentFail) {
     for (const attempt of fallbackAttempts) {
       try {
-        const candidate = await runYtDlpAttempt(ytdlp, attempt, undefined, 16000);
+        const candidate = await runYtDlpAttempt(attempt.bin || ytdlp, attempt, undefined, 16000, videoId, background);
         noteYtDlpOutcome(true);
         cacheStreamUrl(videoId, candidate.streamUrl, candidate.expiresAt);
         streamSourceKind.set(videoId, 'local');
@@ -3001,11 +3086,12 @@ function saavnDecrypt(encrypted: unknown): string | null {
   return null;
 }
 
-/** Decrypted 96 kbps link upgraded to the 320 kbps master when available. */
-function saavnUpgradeUrl(url: string | null): string | null {
+/** Decrypted 96 kbps link normalized to HTTPS and upgraded to 320 kbps when available. */
+function saavnUpgradeUrl(url: string | null, allow320 = true): string | null {
   if (!url) return null;
-  if (url.includes('_96.mp4')) return url.replace('_96.mp4', '_320.mp4');
-  return url;
+  const httpsUrl = url.replace(/^http:\/\//i, 'https://');
+  if (allow320 && httpsUrl.includes('_96.mp4')) return httpsUrl.replace('_96.mp4', '_320.mp4');
+  return httpsUrl;
 }
 
 async function saavnGet(pathAndQuery: string): Promise<any | null> {
@@ -3040,14 +3126,21 @@ function saavnShape(raw: any): SaavnTrackPayload | null {
   const info = raw.more_info || {};
   const duration = Number(info.duration ?? raw.duration) || 0;
   const encrypted = info.encrypted_media_url || raw.encrypted_media_url;
+  const allow320 = info['320kbps'] !== 'false' && raw['320kbps'] !== 'false';
+  const primaryArtists = Array.isArray(info.artistMap?.primary_artists)
+    ? info.artistMap.primary_artists
+        .map((a: any) => (typeof a?.name === 'string' ? a.name.trim() : ''))
+        .filter(Boolean)
+        .join(', ')
+    : '';
   return {
     id: raw.id,
     title: raw.title,
-    artist: raw.subtitle || info.music || 'Unknown artist',
+    artist: primaryArtists || raw.subtitle || info.music || 'Unknown artist',
     album: info.album || '',
     durationSeconds: duration > 0 ? Math.round(duration) : 0,
     artworkUrl: typeof raw.image === 'string' ? raw.image.replace('150x150', '500x500') : null,
-    mediaUri: saavnUpgradeUrl(saavnDecrypt(encrypted)),
+    mediaUri: saavnUpgradeUrl(saavnDecrypt(encrypted), allow320),
   };
 }
 
@@ -3070,8 +3163,10 @@ ipcMain.handle('saavn-stream', async (_event, songId: string) => {
   if (!data) return null;
   const first = data[songId.trim()] ?? Object.values(data)[0];
   if (!first) return null;
+  const allow320 = (first as any)['320kbps'] !== 'false' && (first as any).more_info?.['320kbps'] !== 'false';
   return saavnUpgradeUrl(
-    saavnDecrypt((first as any).encrypted_media_url ?? (first as any).more_info?.encrypted_media_url)
+    saavnDecrypt((first as any).encrypted_media_url ?? (first as any).more_info?.encrypted_media_url),
+    allow320,
   );
 });
 
