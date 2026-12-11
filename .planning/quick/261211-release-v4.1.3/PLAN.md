@@ -1,7 +1,7 @@
 ---
 slug: 261211-release-v4.1.3
 date: 2026-12-11
-status: in_progress
+status: complete
 ---
 
 # Quick Plan: Release FreQ Desktop v4.1.3
