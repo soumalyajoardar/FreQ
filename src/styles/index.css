@@ -2757,331 +2757,141 @@ html.fq-hyper .fq-scrubber-thumb {
   color: var(--danger-text);
 }
 
-/* Hyper Mode transition: "frequency surge". Particles converge from across
-   the screen while a spectrum waveform ignites around the core, collapses
-   into a single light line at lock-in (the mode flips under the flash), and
-   the veil lifts. Exit plays the film backwards: the core implodes, the
-   line bursts back into the wave, and particles drift outward and slow as
-   the glass UI returns. Exit animations carry !important because
-   html.fq-low-power (active until the flip) disables animation globally. */
+/* ==========================================================================
+   Hyper Mode transition (HyperModeOverlay.tsx)
+   Static styling only. All motion is Web Animations API on transform/opacity, and nothing here
+   uses animation, transition, filter, box-shadow or backdrop-filter: html.fq-hyper switches all
+   of those off app-wide at the exact moment this transition has to keep playing.
+   ========================================================================== */
 .fq-hyper-btn.is-transitioning {
   pointer-events: none;
 }
-.fq-hyper-surge {
+.fq-hx {
   position: fixed;
   inset: 0;
-  z-index: 99999;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  z-index: 99990;
   overflow: hidden;
-  pointer-events: all;
-  background:
-    radial-gradient(ellipse 70% 55% at 50% 42%, rgba(220, 38, 38, 0.3) 0%, transparent 60%),
-    radial-gradient(ellipse 45% 40% at 78% 20%, rgba(244, 63, 94, 0.14) 0%, transparent 70%),
-    linear-gradient(180deg, #0b0305 0%, #060203 55%, #030102 100%);
-  animation: fqSurgeBackdrop 1.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  pointer-events: none; /* never blocks the app */
+  contain: strict;
 }
-.fq-surge-aurora {
+.fq-hx--entering { --fx: 239, 68, 68; --fx-hot: 255, 165, 145; }
+.fq-hx--exiting { --fx: var(--accent-rgb); --fx-hot: 236, 224, 255; }
+
+.fq-hx-vignette,
+.fq-hx-flash { position: absolute; inset: 0; opacity: 0; }
+.fq-hx-vignette {
+  background: radial-gradient(ellipse at 50% 50%, rgba(var(--fx), 0) 50%, rgba(var(--fx), 0.34) 100%);
+}
+.fq-hx-flash { background: rgba(var(--fx-hot), 0.26); }
+html[data-mode='light'] .fq-hx-vignette {
+  background: radial-gradient(ellipse at 50% 50%, rgba(var(--fx), 0) 55%, rgba(var(--fx), 0.2) 100%);
+}
+html[data-mode='light'] .fq-hx-flash { background: rgba(var(--fx), 0.13); }
+
+/* Rings and the shockwave are positioned at the Hyper button (left/top set inline). */
+.fq-hx-ring,
+.fq-hx-shock { position: absolute; border-radius: 50%; opacity: 0; will-change: transform, opacity; }
+.fq-hx-ring {
+  width: 120px;
+  height: 120px;
+  margin: -60px 0 0 -60px;
+  border: 2px solid rgba(var(--fx-hot), 0.95);
+}
+.fq-hx-ring--ping { border-color: rgba(var(--fx), 0.9); }
+.fq-hx-shock {
+  width: 640px;
+  height: 640px;
+  margin: -320px 0 0 -320px;
+  background: radial-gradient(
+    closest-side,
+    rgba(var(--fx), 0.07) 0%,
+    rgba(var(--fx), 0) 66%,
+    rgba(var(--fx), 0.16) 80%,
+    rgba(var(--fx-hot), 0.62) 92%,
+    rgba(255, 255, 255, 0.92) 96.5%,
+    rgba(255, 255, 255, 0) 100%
+  );
+}
+.fq-hx-shock--soft {
+  background: radial-gradient(
+    closest-side,
+    rgba(var(--fx), 0) 0%,
+    rgba(var(--fx), 0) 70%,
+    rgba(var(--fx), 0.3) 90%,
+    rgba(var(--fx), 0) 100%
+  );
+}
+
+/* The confirmation card: deliberately flat, like the mode it announces. */
+.fq-hx-hudwrap {
   position: absolute;
-  width: 560px;
-  height: 560px;
-  border-radius: 50%;
-  filter: blur(90px);
-  opacity: 0.55;
-  pointer-events: none;
+  left: 0;
+  right: 0;
+  top: 30%;
+  display: flex;
+  justify-content: center;
 }
-.fq-surge-aurora-a {
-  left: 18%;
-  top: 8%;
-  background: radial-gradient(circle, rgba(239, 68, 68, 0.42) 0%, transparent 68%);
-  animation: fqSurgeAuroraInA 1.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-.fq-surge-aurora-b {
-  right: 14%;
-  bottom: 4%;
-  background: radial-gradient(circle, rgba(244, 63, 94, 0.34) 0%, transparent 68%);
-  animation: fqSurgeAuroraInB 1.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-.fq-surge-tunnel {
-  position: absolute;
-  inset: -25%;
-  background: repeating-conic-gradient(from 0deg at 50% 50%, transparent 0deg 10deg, rgba(248, 113, 113, 0.08) 10deg 11deg, transparent 11deg 22deg);
-  -webkit-mask-image: radial-gradient(circle at 50% 50%, black 0%, transparent 62%);
-  mask-image: radial-gradient(circle at 50% 50%, black 0%, transparent 62%);
-  animation: fqSurgeTunnelIn 1.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-.fq-surge-particle {
-  position: absolute;
-  left: 50%;
-  top: 44%;
-  border-radius: 50%;
-  background: #ffe4e6;
-  box-shadow: 0 0 10px rgba(239, 68, 68, 0.95), 0 0 3px rgba(255, 255, 255, 0.8);
-  opacity: 0;
-  animation: fqSurgeParticleIn 0.9s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-.fq-surge-beam {
-  position: absolute;
-  left: 8%;
-  right: 8%;
-  top: 44%;
-  height: 2px;
-  border-radius: 999px;
-  background: linear-gradient(90deg, transparent 0%, rgba(248, 113, 113, 0.85) 28%, #ffffff 50%, rgba(220, 38, 38, 0.85) 72%, transparent 100%);
-  box-shadow: 0 0 24px rgba(239, 68, 68, 0.85), 0 0 6px rgba(255, 255, 255, 0.7);
-  opacity: 0;
-  animation: fqSurgeBeamIn 1.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-.fq-surge-flash {
-  position: absolute;
-  left: 50%;
-  top: 44%;
-  width: 680px;
-  height: 680px;
-  margin: -340px 0 0 -340px;
-  border-radius: 50%;
-  background: radial-gradient(circle, rgba(255, 255, 255, 0.32) 0%, rgba(239, 68, 68, 0.42) 26%, rgba(244, 63, 94, 0.16) 52%, transparent 72%);
-  opacity: 0;
-  animation: fqSurgeFlashIn 1.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-.fq-surge-stage {
+.fq-hx-hud {
   position: relative;
+  width: min(320px, calc(100vw - 48px));
+  padding: 14px 16px 17px;
+  border-radius: 16px;
+  overflow: hidden;
+  opacity: 0;
+  color: #fff;
+  font-family: inherit;
+  background: linear-gradient(180deg, rgba(var(--fx), 0.17), rgba(var(--fx), 0.03) 62%), #0b0b11;
+  border: 1px solid rgba(var(--fx), 0.55);
+}
+.fq-hx-head {
   display: flex;
-  flex-direction: column;
   align-items: center;
+  gap: 10px;
+  padding-bottom: 12px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
 }
-.fq-surge-wave {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  height: 112px;
-}
-.fq-surge-bar {
-  width: 5px;
-  border-radius: 999px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.95) 0%, #fda4af 42%, #dc2626 100%);
-  box-shadow: 0 0 12px rgba(239, 68, 68, 0.7);
-  transform-origin: center;
-  animation: fqSurgeBarIn 1.15s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-.fq-surge-core {
-  position: absolute;
-  top: 18px;
-  left: calc(50% - 38px);
-  width: 76px;
-  height: 76px;
-  border-radius: 24px;
+.fq-hx-bolt {
   display: grid;
   place-items: center;
-  color: #ffffff;
-  background: linear-gradient(145deg, rgba(239, 68, 68, 0.55) 0%, rgba(26, 3, 6, 0.92) 58%, rgba(244, 63, 94, 0.28) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.38);
-  box-shadow: 0 0 44px rgba(239, 68, 68, 0.6), 0 0 12px rgba(244, 63, 94, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.35);
-  animation: fqSurgeCoreIn 1.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  color: rgb(var(--fx-hot));
+  background: rgba(var(--fx), 0.2);
+  border: 1px solid rgba(var(--fx), 0.5);
 }
-.fq-surge-copy {
-  margin-top: 36px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 12px;
-  text-align: center;
-}
-.fq-surge-title {
-  margin: 0;
-  font-size: clamp(32px, 4.4vw, 52px);
-  font-weight: 800;
-  letter-spacing: 0.14em;
-  color: #ffffff;
-  text-shadow: 0 0 34px rgba(239, 68, 68, 0.8), 0 0 10px rgba(255, 255, 255, 0.35);
-}
-.fq-surge-char {
-  display: inline-block;
-  opacity: 0;
-  animation: fqSurgeCharIn 0.7s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-.fq-surge-line {
-  width: 220px;
-  height: 2px;
+.fq-hx-title { flex: 1; font-size: 15px; font-weight: 700; letter-spacing: -0.01em; }
+.fq-hx-chip {
+  padding: 3px 9px;
   border-radius: 999px;
-  background: linear-gradient(90deg, transparent, #f87171 30%, #ffffff 50%, #dc2626 70%, transparent);
-  box-shadow: 0 0 16px rgba(239, 68, 68, 0.85);
-  animation: fqSurgeLineIn 0.8s cubic-bezier(0.16, 1, 0.3, 1) 0.3s forwards;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.09em;
+  color: rgb(var(--fx-hot));
+  background: rgba(var(--fx), 0.22);
 }
-.fq-surge-subtitle {
-  font-size: 11px;
-  font-weight: 650;
-  letter-spacing: 0.24em;
-  text-transform: uppercase;
-  color: rgba(254, 205, 211, 0.9);
-  opacity: 0;
-  animation: fqSurgeSubtitleIn 0.7s cubic-bezier(0.16, 1, 0.3, 1) 0.45s forwards;
+.fq-hx-row { display: flex; align-items: center; gap: 10px; height: 29px; font-size: 12.5px; opacity: 0; }
+.fq-hx-check {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  color: rgb(var(--fx-hot));
+  background: rgba(var(--fx), 0.3);
 }
-
-@keyframes fqSurgeBackdrop {
-  0% { opacity: 0; }
-  10% { opacity: 1; }
-  82% { opacity: 1; }
-  100% { opacity: 0; }
-}
-@keyframes fqSurgeAuroraInA {
-  0% { transform: translate(6vw, -4vh) scale(0.7); opacity: 0; }
-  40% { opacity: 0.55; }
-  100% { transform: translate(-4vw, 3vh) scale(1.15); opacity: 0.35; }
-}
-@keyframes fqSurgeAuroraInB {
-  0% { transform: translate(-6vw, 4vh) scale(0.7); opacity: 0; }
-  40% { opacity: 0.5; }
-  100% { transform: translate(4vw, -3vh) scale(1.1); opacity: 0.3; }
-}
-@keyframes fqSurgeTunnelIn {
-  0% { transform: scale(1.5); opacity: 0; }
-  30% { opacity: 0.9; }
-  100% { transform: scale(0.72); opacity: 0.25; }
-}
-@keyframes fqSurgeParticleIn {
-  0% { transform: translate(var(--fq-px, 20vw), var(--fq-py, 12vh)) scale(0.4); opacity: 0; }
-  35% { opacity: 1; }
-  100% { transform: translate(0, 0) scale(1.15); opacity: 0; }
-}
-@keyframes fqSurgeBeamIn {
-  0%, 52% { opacity: 0; transform: scaleX(0.12); }
-  72% { opacity: 1; transform: scaleX(1); }
-  84% { opacity: 0.9; transform: scaleX(1.15); }
-  100% { opacity: 0; transform: scaleX(1.5); }
-}
-@keyframes fqSurgeFlashIn {
-  0%, 58% { opacity: 0; transform: scale(0.35); }
-  80% { opacity: 0.95; transform: scale(1.05); }
-  100% { opacity: 0; transform: scale(1.7); }
-}
-@keyframes fqSurgeBarIn {
-  0% { transform: scaleY(0.06); opacity: 0.3; }
-  38% { transform: scaleY(1); opacity: 1; }
-  58% { transform: scaleY(0.68); opacity: 1; }
-  76% { transform: scaleY(1.08); opacity: 1; }
-  88% { transform: scaleY(0.07); opacity: 0.95; }
-  100% { transform: scaleY(0.05); opacity: 0; }
-}
-@keyframes fqSurgeCoreIn {
-  0% { transform: scale(0.5); opacity: 0; filter: blur(6px) brightness(0.6); }
-  42% { transform: scale(1.1); opacity: 1; filter: blur(0) brightness(1.25); }
-  62% { transform: scale(0.98); filter: blur(0) brightness(1); }
-  80% { transform: scale(1.14); opacity: 1; filter: blur(0) brightness(1.6); }
-  100% { transform: scale(1.4); opacity: 0; filter: blur(3px) brightness(1.8); }
-}
-@keyframes fqSurgeCharIn {
-  0% { opacity: 0; transform: translateY(20px); filter: blur(5px); }
-  100% { opacity: 1; transform: translateY(0); filter: blur(0); }
-}
-@keyframes fqSurgeLineIn {
-  0% { opacity: 0; transform: scaleX(0); }
-  100% { opacity: 0.9; transform: scaleX(1); }
-}
-@keyframes fqSurgeSubtitleIn {
-  0% { opacity: 0; transform: translateY(6px); }
-  100% { opacity: 1; transform: translateY(0); }
-}
-
-/* Exit: the surge played backwards. */
-.fq-hyper-surge.is-exiting {
-  animation: fqSurgeExitBackdrop 0.95s cubic-bezier(0.16, 1, 0.3, 1) forwards !important;
-}
-.fq-hyper-surge.is-exiting .fq-surge-aurora-a {
-  animation: fqSurgeAuroraOutA 0.95s cubic-bezier(0.16, 1, 0.3, 1) forwards !important;
-}
-.fq-hyper-surge.is-exiting .fq-surge-aurora-b {
-  animation: fqSurgeAuroraOutB 0.95s cubic-bezier(0.16, 1, 0.3, 1) forwards !important;
-}
-.fq-hyper-surge.is-exiting .fq-surge-tunnel {
-  animation: fqSurgeTunnelOut 0.95s cubic-bezier(0.16, 1, 0.3, 1) forwards !important;
-}
-.fq-hyper-surge.is-exiting .fq-surge-particle {
-  animation: fqSurgeParticleOut 0.72s cubic-bezier(0.16, 1, 0.3, 1) forwards !important;
-}
-.fq-hyper-surge.is-exiting .fq-surge-beam {
-  animation: fqSurgeBeamOut 0.95s cubic-bezier(0.16, 1, 0.3, 1) forwards !important;
-}
-.fq-hyper-surge.is-exiting .fq-surge-flash {
-  animation: fqSurgeFlashOut 0.95s cubic-bezier(0.16, 1, 0.3, 1) forwards !important;
-}
-.fq-hyper-surge.is-exiting .fq-surge-bar {
-  animation: fqSurgeBarOut 0.95s cubic-bezier(0.16, 1, 0.3, 1) forwards !important;
-}
-.fq-hyper-surge.is-exiting .fq-surge-core {
-  animation: fqSurgeCoreOut 0.95s cubic-bezier(0.16, 1, 0.3, 1) forwards !important;
-}
-.fq-hyper-surge.is-exiting .fq-surge-char {
-  animation: fqSurgeCharOut 0.7s cubic-bezier(0.16, 1, 0.3, 1) forwards !important;
-}
-.fq-hyper-surge.is-exiting .fq-surge-line {
-  animation: fqSurgeLineOut 0.95s cubic-bezier(0.16, 1, 0.3, 1) forwards !important;
-}
-.fq-hyper-surge.is-exiting .fq-surge-subtitle {
-  animation: fqSurgeSubtitleOut 0.95s ease-out forwards !important;
-}
-
-@keyframes fqSurgeExitBackdrop {
-  0% { opacity: 0; }
-  12% { opacity: 1; }
-  68% { opacity: 1; }
-  100% { opacity: 0; }
-}
-@keyframes fqSurgeAuroraOutA {
-  0% { transform: translate(-4vw, 3vh) scale(1.15); opacity: 0.35; }
-  100% { transform: translate(3vw, -3vh) scale(0.85); opacity: 0; }
-}
-@keyframes fqSurgeAuroraOutB {
-  0% { transform: translate(4vw, -3vh) scale(1.1); opacity: 0.3; }
-  100% { transform: translate(-3vw, 3vh) scale(0.85); opacity: 0; }
-}
-@keyframes fqSurgeTunnelOut {
-  0% { transform: scale(0.72); opacity: 0.3; }
-  100% { transform: scale(1.45); opacity: 0; }
-}
-@keyframes fqSurgeParticleOut {
-  0% { transform: translate(0, 0) scale(1.1); opacity: 0; }
-  30% { opacity: 1; }
-  100% { transform: translate(var(--fq-px, 20vw), var(--fq-py, 12vh)) scale(0.45); opacity: 0; }
-}
-@keyframes fqSurgeBeamOut {
-  0% { opacity: 0.95; transform: scaleX(1.1); }
-  45% { opacity: 0.8; transform: scaleX(0.5); }
-  100% { opacity: 0; transform: scaleX(0.06); }
-}
-@keyframes fqSurgeFlashOut {
-  0%, 48% { opacity: 0; transform: scale(0.5); }
-  68% { opacity: 0.85; transform: scale(1.1); }
-  100% { opacity: 0; transform: scale(1.8); }
-}
-@keyframes fqSurgeBarOut {
-  0% { transform: scaleY(0.9); opacity: 1; }
-  30% { transform: scaleY(1.06); opacity: 1; }
-  52% { transform: scaleY(0.55); opacity: 1; }
-  68% { transform: scaleY(0.07); opacity: 0.95; }
-  100% { transform: scaleY(0.1); opacity: 0; }
-}
-@keyframes fqSurgeCoreOut {
-  0% { transform: scale(1); opacity: 1; filter: blur(0) brightness(1.15); }
-  42% { transform: scale(0.93); opacity: 1; filter: blur(0) brightness(1); }
-  68% { transform: scale(0.52); opacity: 0.6; filter: blur(2px) brightness(0.8); }
-  100% { transform: scale(0.45); opacity: 0; filter: blur(4px) brightness(0.7); }
-}
-@keyframes fqSurgeCharOut {
-  0% { opacity: 1; transform: translateY(0); filter: blur(0); }
-  100% { opacity: 0; transform: translateY(16px); filter: blur(5px); }
-}
-@keyframes fqSurgeLineOut {
-  0% { opacity: 0.9; transform: scaleX(1); }
-  65% { opacity: 0.55; transform: scaleX(0.35); }
-  100% { opacity: 0; transform: scaleX(0.1); }
-}
-@keyframes fqSurgeSubtitleOut {
-  0% { opacity: 0; transform: translateY(4px); }
-  20% { opacity: 1; transform: translateY(0); }
-  72% { opacity: 0.85; }
-  100% { opacity: 0; transform: translateY(-4px); }
+.fq-hx-label { flex: 1; color: rgba(255, 255, 255, 0.7); }
+.fq-hx-value { font-weight: 650; font-variant-numeric: tabular-nums; }
+.fq-hx-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: rgb(var(--fx));
+  transform-origin: left center;
+  transform: scaleX(0);
 }
 
 /* --------------------------------------------------------------------------

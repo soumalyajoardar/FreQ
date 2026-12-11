@@ -13,6 +13,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '4.1.3',
+    date: '2026-12-11',
+    title: 'Redesigned Hyper Mode transitions, Listen Together host handoff & Discord RPC roster',
+    items: [
+      'New Hyper Mode enter & exit transition: entering Hyper Mode charges the sidebar toggle and blasts a crisp shockwave ring across the live UI, switching cleanly mid-flash before ticking off what changed (Visual effects Off, Audio flavors Bypassed, Background cache Trimmed). Exiting releases an accent-colored restore wave and confirmation card via the Web Animations API so disabling CSS effects never interrupts the animation.',
+      'Listen Together host handoff: party hosts can now pass host control to any joined listener via the new Make host button in the Party view or modal, smoothly transferring playback controls and live sync without restarting the room.',
+      'Richer Discord Rich Presence in parties: Line 1 shows the song title, Line 2 shows the artist(s), and Line 3 displays the live host and listener roster, updating automatically as tracks or members change.',
+      'Developer mode diagnostics & simulators: moved the Source health card into unlocked Developer mode and added per-source outage simulators (Cloud API, JioSaavn mirrors, and yt-dlp: Live / Degraded / Down) plus a Festival decorations simulator with greeting previews.',
+    ],
+  },
+  {
     version: '4.1.2',
     date: '2026-12-10',
     title: 'Playback reliability fix for unavailable songs & taskbar icon fix',

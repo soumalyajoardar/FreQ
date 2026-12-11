@@ -35,3 +35,5 @@
 | 261210-release-v4.1.2 | 2026-12-10 | complete | Release FreQ Desktop v4.1.2 on GitHub (changelog, dist installers, freq release sync, tag & GitHub Release) |
 | 261210-devmode-simulators | 2026-12-10 | complete | Move Source health into Developer mode and add live Sources health & Festival decorations simulators |
 | 261210-tob-party-discord-rpc-layout-and-host-handof | 2026-12-10 | complete | Party Discord RPC layout (song, artist, host & listeners) and host handoff |
+| 261211-import-hyper-mode-animation | 2026-12-11 | complete | Import new WAAPI Hyper Mode animation from zip without overwriting existing files |
+| 261211-release-v4.1.3 | 2026-12-11 | complete | Release FreQ Desktop v4.1.3 (changelog, dist installers, freq release sync, tag & GitHub Release) |

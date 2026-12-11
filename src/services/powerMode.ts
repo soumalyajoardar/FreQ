@@ -9,18 +9,41 @@ let isHyperMode = false;
 let isBatterySaver = false;
 const BATTERY_SAVER_LEVEL = 0.2;
 export type HyperTransition = 'idle' | 'entering' | 'exiting';
-
-// The full overlay sequences. The mode itself flips a little before the
-// overlay finishes (HYPER_*_APPLY_AT_MS) so the veil lifts over the UI that
-// has already changed state, instead of the change popping in afterwards.
-const HYPER_ENTER_MS = 1400;
-const HYPER_ENTER_APPLY_AT_MS = 1120;
-const HYPER_EXIT_MS = 950;
-const HYPER_EXIT_APPLY_AT_MS = 620;
-
 let hyperTransition: HyperTransition = 'idle';
-let hyperIntroTimer: number | null = null;
-let hyperSettleTimer: number | null = null;
+let hyperTimers: number[] = [];
+
+/**
+ * Hyper Mode animation timeline, in ms. Shared with HyperModeOverlay so the two can never drift.
+ * The mode really flips at `flip`, hidden under the peak of the shockwave flash, which is why the
+ * switch never looks like a jump cut. The overlay keeps playing until `total`.
+ */
+export const HYPER_TIMING = {
+  entering: { flip: 480, total: 1300 },
+  exiting: { flip: 260, total: 960 },
+} as const;
+
+/** QA hook: localStorage.freq_hyper_timescale = 6 plays the animation 6x slower (1 to 12). */
+export function hyperTimeScale(): number {
+  try {
+    const v = Number(localStorage.getItem('freq_hyper_timescale'));
+    return v >= 1 && v <= 12 ? v : 1;
+  } catch {
+    return 1;
+  }
+}
+
+function prefersReducedMotion(): boolean {
+  try {
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  } catch {
+    return false;
+  }
+}
+
+function clearHyperTimers() {
+  if (typeof window !== 'undefined') hyperTimers.forEach(t => window.clearTimeout(t));
+  hyperTimers = [];
+}
 const listeners = new Set<() => void>();
 
 function notify() {
@@ -100,26 +123,12 @@ function recompute() {
   if (changed) notify();
 }
 
-/**
- * Enable or disable Hyper Mode for the current app session only.
- * Never persisted so closing and reopening FreQ starts with Hyper Mode OFF.
- */
-function clearHyperTimers() {
-  if (typeof window === 'undefined') return;
-  if (hyperIntroTimer !== null) {
-    window.clearTimeout(hyperIntroTimer);
-    hyperIntroTimer = null;
+/** Actually switches the mode (classes, audio bypass, cache trim). Does not touch the animation phase. */
+function applyHyper(next: boolean) {
+  if (next === isHyperMode) {
+    notify();
+    return;
   }
-  if (hyperSettleTimer !== null) {
-    window.clearTimeout(hyperSettleTimer);
-    hyperSettleTimer = null;
-  }
-}
-
-/** Flips the real mode (classes, audio bypass, main-process flag) without touching the overlay transition. */
-function applyHyperMode(on: boolean): boolean {
-  const next = !!on;
-  if (next === isHyperMode) return false;
   isHyperMode = next;
   applyHyperClass(next);
   audioEngine.setHyperBypass(next);
@@ -129,45 +138,45 @@ function applyHyperMode(on: boolean): boolean {
   setLowPower(isHyperMode || windowMinimizedOrHidden || docHidden);
   syncBackgroundIdle();
   notify();
-  return true;
-}
-
-export function setHyperMode(on: boolean) {
-  clearHyperTimers();
-  hyperTransition = 'idle';
-  if (!applyHyperMode(on)) notify();
 }
 
 /**
- * Plays the matched ignition / power-down sequences around the mode change:
- * entering builds the crimson core up, then Hyper Mode engages as the veil
- * lifts; exiting implodes the core, restores the visuals at the flash peak,
- * and lets the veil fade out over the returning glass UI.
+ * Enable or disable Hyper Mode immediately, for the current app session only (never persisted,
+ * so closing and reopening FreQ starts with Hyper Mode OFF). Cancels any animation in progress.
+ */
+export function setHyperMode(on: boolean) {
+  clearHyperTimers();
+  hyperTransition = 'idle';
+  applyHyper(!!on);
+}
+
+/**
+ * Toggles Hyper Mode with its animation: a shockwave from the sidebar button on the way in,
+ * a calmer "restore" wave on the way out. The mode flips mid-animation (see HYPER_TIMING).
+ * Clicks while an animation is running are ignored.
  */
 export function triggerHyperMode() {
   if (hyperTransition !== 'idle') return;
-  if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
-    setHyperMode(!isHyperMode);
-    return;
-  }
-  const entering = !isHyperMode;
-  hyperTransition = entering ? 'entering' : 'exiting';
-  notify();
+  const target = !isHyperMode;
   if (typeof window === 'undefined') {
-    setHyperMode(entering);
+    applyHyper(target);
     return;
   }
-  const applyAt = entering ? HYPER_ENTER_APPLY_AT_MS : HYPER_EXIT_APPLY_AT_MS;
-  const total = entering ? HYPER_ENTER_MS : HYPER_EXIT_MS;
-  hyperIntroTimer = window.setTimeout(() => {
-    hyperIntroTimer = null;
-    applyHyperMode(entering);
-    hyperSettleTimer = window.setTimeout(() => {
-      hyperSettleTimer = null;
+  const phase: 'entering' | 'exiting' = target ? 'entering' : 'exiting';
+  const timing = HYPER_TIMING[phase];
+  const scale = hyperTimeScale();
+  hyperTransition = phase;
+  notify();
+  // Reduced motion: switch straight away; the overlay only shows a quiet confirmation card.
+  const flipAt = prefersReducedMotion() ? 0 : timing.flip * scale;
+  hyperTimers = [
+    window.setTimeout(() => applyHyper(target), flipAt),
+    window.setTimeout(() => {
+      hyperTimers = [];
       hyperTransition = 'idle';
       notify();
-    }, total - applyAt);
-  }, applyAt);
+    }, timing.total * scale),
+  ];
 }
 
 export function getHyperModeSnapshot(): boolean {
