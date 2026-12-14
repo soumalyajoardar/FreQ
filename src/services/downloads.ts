@@ -39,3 +39,25 @@ export function formatBytes(bytes: number): string {
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
+
+/** Best-effort duration probe for imported local files (0 when unknown). */
+export function probeAudioDurationSeconds(url: string): Promise<number> {
+  return new Promise(resolve => {
+    const audio = new Audio();
+    audio.preload = 'metadata';
+    const done = (v: number) => {
+      try { audio.src = ''; } catch {}
+      resolve(v);
+    };
+    const timer = setTimeout(() => done(0), 6000);
+    audio.onloadedmetadata = () => {
+      clearTimeout(timer);
+      done(Number.isFinite(audio.duration) ? audio.duration : 0);
+    };
+    audio.onerror = () => {
+      clearTimeout(timer);
+      done(0);
+    };
+    audio.src = url;
+  });
+}

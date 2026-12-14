@@ -13,6 +13,16 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '4.1.5',
+    date: '2026-12-14',
+    title: 'Offline MP3 imports, no-internet notice & party leave fixes',
+    items: [
+      'Play your own MP3 files offline: use Import files in Library to add audio from your device. Imported songs join your offline downloads and play in the player with no connection.',
+      'No internet? FreQ now tells you: opening the app (or losing connection) without internet shows a "No internet connection" banner with Retry, while local files keep playing.',
+      'Listen Together goodbyes that stick: leaving a party now reliably removes you from everyone\'s member list (leave messages are flushed before disconnecting), hosts prune members who vanish without warning, and roster removals now show "X left the party" just like direct leaves.',
+    ],
+  },
+  {
     version: '4.1.4',
     date: '2026-12-11',
     title: 'Playback stability fixes, cleaner Discord party presence & prominent Make host controls',

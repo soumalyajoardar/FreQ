@@ -1,6 +1,7 @@
 import {
   app,
   BrowserWindow,
+  dialog,
   ipcMain,
   shell,
   Notification,
@@ -2334,6 +2335,29 @@ ipcMain.handle('file-exists', async (_event, filePath: string) => {
   } catch {
     return false;
   }
+});
+
+ipcMain.handle('pick-local-audio', async (event) => {
+  const win = BrowserWindow.fromWebContents(event.sender);
+  const res = await dialog.showOpenDialog(win!, {
+    title: 'Import audio files',
+    properties: ['openFile', 'multiSelections'],
+    filters: [{ name: 'Audio files', extensions: ['mp3', 'm4a', 'wav', 'ogg', 'flac', 'opus', 'aac'] }],
+  });
+  if (res.canceled) return [];
+  const allowed = ['mp3', 'm4a', 'wav', 'ogg', 'flac', 'opus', 'aac'];
+  const dir = downloadsDir();
+  const out: Array<{ path: string; sizeBytes: number; originalName: string }> = [];
+  for (const src of res.filePaths) {
+    try {
+      const ext = path.extname(src).toLowerCase().replace('.', '');
+      if (!allowed.includes(ext)) continue;
+      const dest = path.join(dir, `local_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}.${ext}`);
+      fs.copyFileSync(src, dest);
+      out.push({ path: dest, sizeBytes: fs.statSync(dest).size, originalName: path.basename(src) });
+    } catch {}
+  }
+  return out;
 });
 
 function pickPlaylistThumb(list: any): string | null {

@@ -24,7 +24,9 @@ import {
   Snowflake,
   Sparkles,
   Sun,
+  RefreshCw,
   Users,
+  WifiOff,
   Zap,
 } from 'lucide-react';
 import { SeasonalOverlay } from './components/SeasonalOverlay';
@@ -59,7 +61,7 @@ import { initPowerMode, triggerHyperMode, useHyperMode } from './services/powerM
 import { HyperModeOverlay } from './components/HyperModeOverlay';
 import { partyService, PartyMember, PartyPrivacy } from './services/partyService';
 import { DownloadedTrack, FollowedArtist, libraryStore, LibraryStore, PlayStatEntry } from './services/libraryStore';
-import { formatBytes, withLocalFile } from './services/downloads';
+import { formatBytes, probeAudioDurationSeconds, toFileUrl, withLocalFile } from './services/downloads';
 import { AutoplayEngine } from './services/autoplayEngine';
 import { ytMusicService } from './services/ytmusic';
 import { jioSaavnService } from './services/jiosaavn';
@@ -370,6 +372,38 @@ export const App: React.FC = () => {
   const [renamePlaylistId, setRenamePlaylistId] = useState<string | null>(null);
   const [pendingDeletePlaylistId, setPendingDeletePlaylistId] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+
+  // Connectivity: drives the "No internet" banner. Native bridges (Android)
+  // can report the real network state; otherwise navigator events are used.
+  const [isOnline, setIsOnline] = useState<boolean>(() => (typeof navigator === 'undefined' ? true : navigator.onLine));
+  useEffect(() => {
+    let cancelled = false;
+    const applyOnline = (v: boolean) => { if (!cancelled) setIsOnline(v); };
+    const onOn = () => applyOnline(true);
+    const onOff = () => applyOnline(false);
+    window.addEventListener('online', onOn);
+    window.addEventListener('offline', onOff);
+    const api: any = (window as any).electronAPI;
+    api?.getNetworkStatus?.().then((s: any) => { if (s) applyOnline(!!s.online); }).catch(() => {});
+    const offNet = api?.onNetworkChange?.(applyOnline);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('online', onOn);
+      window.removeEventListener('offline', onOff);
+      offNet?.();
+    };
+  }, []);
+  const handleRetryNetwork = async () => {
+    const api: any = (window as any).electronAPI;
+    try {
+      if (api?.getNetworkStatus) {
+        const s = await api.getNetworkStatus();
+        setIsOnline(!!s?.online);
+        return;
+      }
+    } catch {}
+    setIsOnline(navigator.onLine);
+  };
 
   const pushToast = (message: string, kind: ToastItem['kind'] = 'success', onClick?: () => void) => {
     const id = Date.now() + Math.random();
@@ -852,6 +886,7 @@ export const App: React.FC = () => {
   // No track → browsing presence (handled main-side). Any real
   // interaction pokes the 5-minute AFK clock (throttled).
   const pausedRpcTimerRef = useRef<number | null>(null);
+  const lastRpcTrackIdRef = useRef<string | null>(null);
   useEffect(() => {
     const api = window.electronAPI;
     if (!api) return;
@@ -872,6 +907,7 @@ export const App: React.FC = () => {
       const enginePos = audioEngine.getCurrentTime();
       const reportedPos = enginePos > 0 ? enginePos : positionRef.current;
       const exactDuration = duration > 0 ? Math.round(duration) : (currentTrack.durationSeconds || 194);
+      lastRpcTrackIdRef.current = currentTrack.id;
       api.updateDiscordPresence({
         track: {
           id: currentTrack.id,
@@ -891,6 +927,7 @@ export const App: React.FC = () => {
     // Private mode / stopped: always browsing presence, never the track.
     if (!currentTrack || privateMode) {
       clearPausedTimer();
+      lastRpcTrackIdRef.current = null;
       api.updateDiscordPresence({
         track: null,
         isPlaying: false,
@@ -901,17 +938,24 @@ export const App: React.FC = () => {
       return clearPausedTimer;
     }
 
+    const isNewRpcTrack = currentTrack.id !== lastRpcTrackIdRef.current;
+
     if (isPlaying) {
       clearPausedTimer();
       sendPresence(true);
       return clearPausedTimer;
     }
 
-    // During auto-advance the engine briefly pauses the old source before the
-    // next one starts. Never publish "Paused" for that transient: the next
-    // track's play event sends the accurate state.
+    // When the song changed, publish the new track's title, artists, artwork, and party
+    // right away instead of leaving Discord stuck on the previous track while loading.
     if (isTrackLoading || isTransitioningRef.current) {
       clearPausedTimer();
+      if (isNewRpcTrack) {
+        const expectedPlaying = partyService.isInParty() && !partyService.getIsHost()
+          ? partyPlaybackDesiredRef.current
+          : true;
+        sendPresence(expectedPlaying);
+      }
       return clearPausedTimer;
     }
 
@@ -1705,6 +1749,46 @@ export const App: React.FC = () => {
     pushToast('Download removed', 'info');
   };
 
+  // Import MP3/audio files from disk so they play offline in the player.
+  // Files are copied into the downloads folder and registered like
+  // downloads, so the normal local-file playback path handles them.
+  const handleImportLocalAudio = async () => {
+    const api = window.electronAPI;
+    if (!api?.pickLocalAudio) {
+      pushToast('Importing local files needs the desktop app', 'danger');
+      return;
+    }
+    let picked: Array<{ path: string; sizeBytes: number; originalName: string; title?: string; artist?: string; durationMs?: number }>;
+    try {
+      picked = await api.pickLocalAudio();
+    } catch {
+      pushToast('Could not import files', 'danger');
+      return;
+    }
+    if (!picked?.length) return;
+    let added = 0;
+    for (const f of picked) {
+      const mediaUri = toFileUrl(f.path);
+      const durationSeconds = f.durationMs ? Math.round(f.durationMs / 1000) : Math.round(await probeAudioDurationSeconds(mediaUri));
+      const baseName = (f.originalName || 'Local audio').replace(/\.[^.]+$/, '').trim() || 'Local audio';
+      const track: MediaTrack = {
+        id: `local_${Math.random().toString(36).slice(2, 10)}`,
+        title: f.title?.trim() || baseName,
+        artist: f.artist?.trim() || 'Local file',
+        album: '',
+        durationSeconds,
+        artworkUrl: null,
+        mediaUri,
+        provider: 'local',
+      };
+      libraryStore.recordDownloaded(track, f.path, f.sizeBytes);
+      added++;
+    }
+    if (added > 0) {
+      pushToast(`Imported ${added} local ${added === 1 ? 'file' : 'files'}`, 'success');
+    }
+  };
+
   // Smart Playlists: rule-based virtual lists (computed only when viewing Library).
   const smartPlaylists: SmartMix[] = useMemo(() => {
     if (currentView !== 'library') return [];
@@ -2062,16 +2146,18 @@ export const App: React.FC = () => {
           if (!current || current.id !== ev.track.id) {
             // Pass fromPartySync = true so party guests are allowed to load the host's selected track
             handlePlayTrackRef.current(ev.track, [ev.track], true, hostPosNow, true);
-          } else if (ev.position !== undefined) {
-            audioEngine.syncDrift(hostPosNow);
-            setLivePosition(audioEngine.getCurrentTime());
-          }
-          if (isPlaying && !isPlayingRef.current) {
-            audioEngine.play().catch(() => {});
-          } else if (!isPlaying && isPlayingRef.current) {
-            audioEngine.pause();
-            audioEngine.setSyncRateMultiplier(1.0);
-            setIsPlaying(false);
+          } else {
+            if (ev.position !== undefined) {
+              audioEngine.syncDrift(hostPosNow);
+              setLivePosition(audioEngine.getCurrentTime());
+            }
+            if (isPlaying && !isPlayingRef.current) {
+              audioEngine.play().catch(() => {});
+            } else if (!isPlaying && isPlayingRef.current) {
+              audioEngine.pause();
+              audioEngine.setSyncRateMultiplier(1.0);
+              setIsPlaying(false);
+            }
           }
           break;
         }
@@ -2476,6 +2562,7 @@ export const App: React.FC = () => {
               onPlayMix={handlePlayMix}
               onPlayDiscoveryMix={handlePlayDiscoveryMix}
               onRemoveDownloaded={handleRemoveDownload}
+              onImportLocalFiles={handleImportLocalAudio}
               onImportPlaylistLink={handleImportPlaylistLink}
               onTrackContextMenu={(e, track) => { e.preventDefault(); setContextMenu({ x: e.clientX, y: e.clientY, track }); }} onPlayTrack={handlePlayTrack}
               onOpenPlaylist={id => handleNavigate('playlist', id)}
@@ -2959,6 +3046,19 @@ export const App: React.FC = () => {
         </Suspense>
       )}
       <HyperModeOverlay />
+      {!isOnline && (
+        <div className="fq-offline-banner" role="status" aria-live="polite">
+          <WifiOff size={15} className="fq-offline-banner-icon" />
+          <span className="fq-offline-banner-text">
+            No internet connection
+            <span className="fq-offline-banner-sub">Local files still play</span>
+          </span>
+          <button type="button" className="fq-offline-banner-retry" onClick={handleRetryNetwork}>
+            <RefreshCw size={12} />
+            Retry
+          </button>
+        </div>
+      )}
       <ToastStack toasts={toasts} />
     </div>
   );

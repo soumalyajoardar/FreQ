@@ -91,6 +91,7 @@ export interface ElectronAPI {
   getCanvasVideo: (payload: { videoId?: string; title?: string; artist?: string }) => Promise<{ videoUrl: string | null; fromCache: boolean }>;
   invalidateStreamUrl: (videoId: string) => Promise<void>;
   downloadTrack: (videoId: string) => Promise<{ path: string; sizeBytes: number; fromCache: boolean }>;
+  pickLocalAudio: () => Promise<Array<{ path: string; sizeBytes: number; originalName: string; title?: string; artist?: string; durationMs?: number }>>;
   deleteDownloadedFile: (filePath: string) => Promise<{ success: boolean }>;
   fileExists: (filePath: string) => Promise<boolean>;
   importPlaylistLink: (url: string) => Promise<{
@@ -202,6 +203,7 @@ const api: ElectronAPI = {
     ipcRenderer.invoke('get-canvas-video', payload),
   invalidateStreamUrl: (videoId: string) => ipcRenderer.invoke('invalidate-stream', videoId),
   downloadTrack: (videoId: string) => ipcRenderer.invoke('download-track', videoId),
+  pickLocalAudio: () => ipcRenderer.invoke('pick-local-audio'),
   deleteDownloadedFile: (filePath: string) => ipcRenderer.invoke('delete-downloaded-file', filePath),
   fileExists: (filePath: string) => ipcRenderer.invoke('file-exists', filePath),
   importPlaylistLink: (url: string) => ipcRenderer.invoke('import-playlist-link', url),

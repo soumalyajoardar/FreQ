@@ -105,11 +105,21 @@ export class PartyService {
   private stateListeners: Set<PartyListener> = new Set();
 
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private presenceTimer: ReturnType<typeof setInterval> | null = null;
+  // Last time each member was heard from (host prunes ghosts past 35s).
+  private memberLastSeen: Map<string, number> = new Map();
   private joinTimeoutTimer: ReturnType<typeof setInterval> | null = null;
+  // Settles the pending joinParty() wait promptly on accept/reject instead
+  // of relying on the retry interval (JOIN_ACCEPTED clears that interval,
+  // which used to leave the promise pending forever).
+  private joinResolve: (() => void) | null = null;
+  private joinReject: ((e: Error) => void) | null = null;
   private hostEpoch: number = 0;
   private activeBroker: string = PRIMARY_BROKER;
   private positionGetter: (() => number) | null = null;
   private nextTrackGetter: (() => MediaTrack | null) | null = null;
+  private lastTrackSyncAskAt: number = 0;
+  private lastTrackSyncReplyAt: number = 0;
 
   constructor() {
     // Try restoring saved display name if present
@@ -393,32 +403,39 @@ export class PartyService {
     try {
       await this.connectMqtt(cleanCode);
 
+      // Announce liveness so the host can prune us if we vanish abruptly.
+      this.startGuestPresence();
+
       // Send JOIN_REQUEST to room
       this.sendJoinRequest();
 
       // Wait up to 6 seconds for host acceptance
       await new Promise<void>((resolve, reject) => {
         let attempts = 0;
+        const settleResolve = () => { this.joinResolve = null; this.joinReject = null; resolve(); };
+        const settleReject = (e: Error) => { this.joinResolve = null; this.joinReject = null; reject(e); };
+        this.joinResolve = settleResolve;
+        this.joinReject = settleReject;
         const retryInterval = globalThis.setInterval(() => {
           if (this.status === 'connected') {
             globalThis.clearInterval(retryInterval);
-            resolve();
+            settleResolve();
             return;
           }
           if (this.status === 'error') {
             globalThis.clearInterval(retryInterval);
-            reject(new Error(this.errorMessage || 'Failed to join party.'));
+            settleReject(new Error(this.errorMessage || 'Failed to join party.'));
             return;
           }
           attempts++;
           if (attempts > 3) {
             globalThis.clearInterval(retryInterval);
-            this.leaveParty();
             const msg = 'Party not found or Host is offline. Check the 4-digit code and try again.';
+            settleReject(new Error(msg));
+            this.leaveParty();
             this.errorMessage = msg;
             this.status = 'error';
             this.notifyState();
-            reject(new Error(msg));
           } else {
             this.sendJoinRequest();
           }
@@ -457,25 +474,38 @@ export class PartyService {
       globalThis.clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
     }
+    this.stopGuestPresence();
+    this.memberLastSeen.clear();
+    this.joinReject?.(new Error('Left party before joining completed.'));
     if (this.joinTimeoutTimer) {
       globalThis.clearInterval(this.joinTimeoutTimer);
       this.joinTimeoutTimer = null;
     }
 
     if (this.client && this.partyCode) {
+      // Publish the leave and wait for the flush before ending the socket:
+      // force-ending immediately after publish often dropped the message,
+      // leaving a ghost member in everyone else's roster forever.
+      const client = this.client;
+      const code = this.partyCode;
+      const payload = this.isHost
+        ? { type: 'HOST_LEAVE', senderId: this.myMemberId }
+        : { type: 'MEMBER_LEAVE', memberId: this.myMemberId, senderId: this.myMemberId };
+      let finished = false;
+      const finish = () => {
+        if (finished) return;
+        finished = true;
+        try {
+          client.end(false);
+        } catch {}
+        if (this.client === client) this.client = null;
+      };
       try {
-        if (this.isHost) {
-          this.publish({ type: 'HOST_LEAVE', senderId: this.myMemberId });
-        } else {
-          this.publish({ type: 'MEMBER_LEAVE', memberId: this.myMemberId, senderId: this.myMemberId });
-        }
+        client.publish(this.getTopic(code), JSON.stringify(payload), { qos: 0 }, () => finish());
       } catch {
-        // Ignored
+        finish();
       }
-      try {
-        this.client.end(true);
-      } catch {}
-      this.client = null;
+      globalThis.setTimeout(finish, 700);
     }
 
     this.partyCode = null;
@@ -535,6 +565,8 @@ export class PartyService {
       timestamp: Date.now(),
       senderId: this.myMemberId,
     });
+    // We are a guest now: announce liveness so the new host keeps us listed.
+    this.startGuestPresence();
     return true;
   }
 
@@ -614,12 +646,57 @@ export class PartyService {
   }
 
   // --- Host Heartbeat & Periodic Sync ---
+  private startGuestPresence() {
+    if (this.presenceTimer || this.isHost) return;
+    this.presenceTimer = globalThis.setInterval(() => {
+      if (this.isHost || !this.partyCode || this.status !== 'connected') return;
+      this.publish({
+        type: 'PRESENCE',
+        memberId: this.myMemberId,
+        senderId: this.myMemberId,
+        timestamp: Date.now(),
+      });
+    }, 10000);
+  }
+
+  private stopGuestPresence() {
+    if (this.presenceTimer) {
+      globalThis.clearInterval(this.presenceTimer);
+      this.presenceTimer = null;
+    }
+  }
+
+  // Host-only: drop members that stopped announcing liveness (app closed,
+  // network died, leave message lost) so nobody haunts the roster forever.
+  private pruneStaleMembers() {
+    if (!this.isHost || !this.partyCode) return;
+    const now = Date.now();
+    const stale: PartyMember[] = [];
+    for (const m of this.members) {
+      if (m.id === this.myMemberId) continue;
+      const seen = this.memberLastSeen.get(m.id);
+      if (!seen) {
+        this.memberLastSeen.set(m.id, now);
+        continue;
+      }
+      if (now - seen > 35000) stale.push(m);
+    }
+    if (!stale.length) return;
+    const staleIds = new Set(stale.map(m => m.id));
+    this.members = this.members.filter(m => !staleIds.has(m.id));
+    stale.forEach(m => this.memberLastSeen.delete(m.id));
+    this.notifyState();
+    stale.forEach(m => this.notifySync({ type: 'memberLeft', member: m }));
+    this.broadcastStateSync();
+  }
+
   private startHostHeartbeat() {
     if (this.heartbeatTimer) globalThis.clearInterval(this.heartbeatTimer);
     let syncTick = 0;
     // Continuous 2.0s timeline sync — provides real-time phase alignment with negligible bandwidth (~0.05 KB/s)
     this.heartbeatTimer = globalThis.setInterval(() => {
       if (!this.isHost || !this.partyCode || this.status !== 'connected') return;
+      this.pruneStaleMembers();
       syncTick++;
       const now = Date.now();
       const currentPos = this.getCurrentPosition();
@@ -645,6 +722,7 @@ export class PartyService {
           position: currentPos,
           isPlaying: this.isPlaying,
           currentTrackId: this.currentTrack?.id || null,
+          currentTrack: this.currentTrack,
           membersCount: this.members.length,
           members: this.members,
           privacy: this.privacy,
@@ -689,6 +767,9 @@ export class PartyService {
       });
     }
 
+    const normalizedIds = new Set(normalized.map(m => m.id));
+    const removed = this.members.filter(m => m.id !== this.myMemberId && !normalizedIds.has(m.id));
+
     const changed =
       normalized.length !== this.members.length ||
       normalized.some((m, idx) => {
@@ -699,6 +780,11 @@ export class PartyService {
     if (changed) {
       this.members = normalized;
     }
+    // Roster removals are leaves too: surface them like MEMBER_LEAVE does.
+    removed.forEach(m => {
+      this.memberLastSeen.delete(m.id);
+      this.notifySync({ type: 'memberLeft', member: m });
+    });
     return changed;
   }
 
@@ -839,6 +925,11 @@ export class PartyService {
     // Ignore packets from self
     if (payload.senderId === this.myMemberId) return;
 
+    // Any traffic from a known member counts as liveness for pruning.
+    if (payload.senderId && this.members.some(m => m.id === payload.senderId)) {
+      this.memberLastSeen.set(payload.senderId, Date.now());
+    }
+
     switch (payload.type) {
       case 'JOIN_REQUEST': {
         if (!this.isHost) return;
@@ -856,6 +947,7 @@ export class PartyService {
           return;
         }
 
+        this.memberLastSeen.set(newMember.id, Date.now());
         // Add member if not already present
         const addedNewMember = !this.members.some(m => m.id === newMember.id);
         if (addedNewMember) {
@@ -898,6 +990,7 @@ export class PartyService {
         }
 
         this.status = 'connected';
+        this.joinResolve?.();
         if (typeof payload.hostEpoch === 'number') {
           this.hostEpoch = payload.hostEpoch;
         }
@@ -949,6 +1042,7 @@ export class PartyService {
         this.status = 'error';
         this.errorMessage = payload.reason || 'Party is full or cannot be joined.';
         this.notifyState();
+        this.joinReject?.(new Error(this.errorMessage));
         this.leaveParty();
         break;
       }
@@ -971,9 +1065,11 @@ export class PartyService {
             this.isHost = amINewHost;
             if (amINewHost) {
               this.startHostHeartbeat();
+              this.stopGuestPresence();
             } else if (this.heartbeatTimer) {
               globalThis.clearInterval(this.heartbeatTimer);
               this.heartbeatTimer = null;
+              this.startGuestPresence();
             }
           }
           if (changed || epochAdvanced) {
@@ -1025,6 +1121,7 @@ export class PartyService {
             this.position = Math.max(0, payload.position);
           }
           this.startHostHeartbeat();
+          this.stopGuestPresence();
           this.saveRecentParty({
             code: this.partyCode!,
             hostName: this.myName,
@@ -1036,6 +1133,7 @@ export class PartyService {
             globalThis.clearInterval(this.heartbeatTimer);
             this.heartbeatTimer = null;
           }
+          this.startGuestPresence();
           this.saveRecentParty({
             code: this.partyCode!,
             hostName: newHost?.name || 'Party Host',
@@ -1059,6 +1157,7 @@ export class PartyService {
             position: livePos,
             isPlaying: this.isPlaying,
             currentTrackId: this.currentTrack?.id || null,
+            currentTrack: this.currentTrack,
             membersCount: this.members.length,
             members: this.members,
             privacy: this.privacy,
@@ -1098,8 +1197,13 @@ export class PartyService {
           this.notifySync({ type: 'kicked', reason: 'You have been removed from the party by the host.' });
           this.leaveParty();
         } else {
+          const kicked = this.members.find(m => m.id === payload.targetMemberId);
           this.members = this.members.filter(m => m.id !== payload.targetMemberId);
+          this.memberLastSeen.delete(payload.targetMemberId);
           this.notifyState();
+          if (kicked) {
+            this.notifySync({ type: 'memberLeft', member: kicked });
+          }
         }
         break;
       }
@@ -1202,6 +1306,37 @@ export class PartyService {
         if (this.isHost) return;
 
         const directPos = Math.max(0, payload.position || 0);
+        // Self-heal if a guest missed an earlier MQTT QoS 0 TRACK_CHANGE packet:
+        // adopt the full track from HEARTBEAT or request a TRACK_CHANGE replay on TIMELINE_SYNC.
+        const reportedTrackId =
+          typeof payload.currentTrackId === 'string' && payload.currentTrackId
+            ? payload.currentTrackId
+            : payload.currentTrack?.id || null;
+        if (reportedTrackId && reportedTrackId !== this.currentTrack?.id) {
+          if (payload.currentTrack && payload.currentTrack.id === reportedTrackId) {
+            this.currentTrack = payload.currentTrack;
+            this.isPlaying = !!payload.isPlaying;
+            this.position = directPos;
+            this.notifySync({
+              type: 'track',
+              track: payload.currentTrack,
+              nextTrack: payload.nextTrack || null,
+              position: directPos,
+              isPlaying: !!payload.isPlaying,
+              timestamp: payload.timestamp || Date.now(),
+            });
+            break;
+          }
+          const now = Date.now();
+          if (now - this.lastTrackSyncAskAt >= 3000) {
+            this.lastTrackSyncAskAt = now;
+            this.publish({
+              type: 'TRACK_SYNC_REQUEST',
+              senderId: this.myMemberId,
+            });
+          }
+        }
+
         this.notifySync({
           type: 'timelineSync',
           nextTrack: payload.nextTrack || null,
@@ -1209,6 +1344,15 @@ export class PartyService {
           isPlaying: !!payload.isPlaying,
           timestamp: payload.timestamp || Date.now(),
         });
+        break;
+      }
+
+      case 'TRACK_SYNC_REQUEST': {
+        if (!this.isHost || !this.currentTrack) return;
+        const now = Date.now();
+        if (now - this.lastTrackSyncReplyAt < 1000) return;
+        this.lastTrackSyncReplyAt = now;
+        this.broadcastTrackChange(this.currentTrack, this.getCurrentPosition(), this.isPlaying);
         break;
       }
 

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Heart, Plus, Play, Trash2, Clock, Music, Pencil, Sparkles, Compass, HardDriveDownload, ListMusic, Link2 } from 'lucide-react';
+import { Heart, Plus, Play, Trash2, Clock, Music, Pencil, Sparkles, Compass, HardDriveDownload, ListMusic, Link2, Upload } from 'lucide-react';
 import { MediaTrack, SmartMix, UserPlaylist } from '../types';
 import { SquareArt } from '../components/SquareArt';
 import { DownloadedTrack } from '../services/libraryStore';
@@ -18,6 +18,7 @@ interface LibraryViewProps {
   onPlayMix: (mix: SmartMix) => void;
   onPlayDiscoveryMix: () => void;
   onRemoveDownloaded: (trackId: string) => void;
+  onImportLocalFiles?: () => void;
   onPlayTrack: (track: MediaTrack, queue?: MediaTrack[]) => void;
   onOpenPlaylist: (playlistId: string) => void;
   onImportPlaylistLink: (url: string) => Promise<{ title: string; count: number } | null>;
@@ -40,6 +41,7 @@ const LibraryViewComponent: React.FC<LibraryViewProps> = ({
   onPlayMix,
   onPlayDiscoveryMix,
   onRemoveDownloaded,
+  onImportLocalFiles,
   onPlayTrack,
   onOpenPlaylist,
   onOpenLiked,
@@ -205,20 +207,34 @@ const LibraryViewComponent: React.FC<LibraryViewProps> = ({
         </section>
       )}
 
-      {/* Downloads */}
-      {downloadedTracks.length > 0 && (
-        <section className="fq-section">
-          <div className="fq-section-head">
-            <div className="fq-section-title-wrap">
-              <h2 className="fq-h2">Offline downloads</h2>
-              <span className="fq-muted" style={{ fontSize: '12px' }}>Available without a connection</span>
-            </div>
-            <span className="fq-chip">
-              <HardDriveDownload size={12} />
-              {downloadedTracks.length} · {formatBytes(totalDownloadBytes)}
-            </span>
+      {/* Downloads & local files */}
+      <section className="fq-section">
+        <div className="fq-section-head">
+          <div className="fq-section-title-wrap">
+            <h2 className="fq-h2">Offline downloads</h2>
+            <span className="fq-muted" style={{ fontSize: '12px' }}>Available without a connection</span>
           </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            {downloadedTracks.length > 0 && (
+              <span className="fq-chip">
+                <HardDriveDownload size={12} />
+                {downloadedTracks.length} · {formatBytes(totalDownloadBytes)}
+              </span>
+            )}
+            {onImportLocalFiles && (
+              <button className="fq-btn fq-btn-ghost" onClick={onImportLocalFiles} title="Import MP3 or other audio files from your device">
+                <Upload size={13} />
+                Import files
+              </button>
+            )}
+          </div>
+        </div>
 
+        {downloadedTracks.length === 0 ? (
+          <div className="fq-muted" style={{ fontSize: '13px', padding: '6px 2px 2px' }}>
+            No offline files yet. Import MP3 files from your device or download songs to listen without a connection.
+          </div>
+        ) : (
           <div className="fq-table">
             {downloadedTracks.map(d => (
               <div key={d.track.id} className="fq-trow" onClick={() => onPlayTrack(d.track)} onContextMenu={e => onTrackContextMenu?.(e, d.track)} style={{ cursor: 'pointer' }}>
@@ -242,8 +258,8 @@ const LibraryViewComponent: React.FC<LibraryViewProps> = ({
               </div>
             ))}
           </div>
-        </section>
-      )}
+        )}
+      </section>
 
       {/* Playlists */}
       <section className="fq-section">

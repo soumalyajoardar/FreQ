@@ -64,6 +64,27 @@ export function formatPartyRoster(party: NonNullable<DiscordActivityPayload['par
   return `${list.slice(0, maxListLen).trimEnd()}… ${suffix}`;
 }
 
+export function sanitizeArtworkKey(artworkUrl?: string | null, trackId?: string | null): string {
+  const raw = typeof artworkUrl === 'string' ? artworkUrl.trim() : '';
+  if ((raw.startsWith('https://') || raw.startsWith('http://')) && raw.length <= 256) {
+    return raw;
+  }
+  const id = typeof trackId === 'string' ? trackId.trim() : '';
+  if (/^[A-Za-z0-9_-]{11}$/.test(id)) {
+    return `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
+  }
+  return 'freq_logo';
+}
+
+function buildTrackSignature(track: NonNullable<DiscordActivityPayload['track']>): string {
+  return [
+    track.id || '',
+    (track.title || '').trim(),
+    (track.artist || '').trim(),
+    sanitizeArtworkKey(track.artworkUrl, track.id),
+  ].join('|');
+}
+
 export class DiscordRpcManager {
   private client: Client | null = null;
   private isConnected = false;
@@ -76,12 +97,14 @@ export class DiscordRpcManager {
   private lastActive = Date.now();
   private lastPlaying = false;
   private lastTrackId: string | null = null;
+  private lastTrackSignature = '';
   // Requested state, updated synchronously when a payload is accepted. Change
   // detection must use this, not lastPlaying/lastTrackId (which only move
   // after the async Discord write resolves) — otherwise a fast pause → play
   // looks like "no change" and gets skipped, leaving a stale presence.
   private desiredPlaying = false;
   private desiredTrackId: string | null = null;
+  private desiredTrackSignature = '';
   private lastDuration = 0;
   private lastPosition = 0;
   private lastActivityTimestamp = 0;
@@ -98,6 +121,14 @@ export class DiscordRpcManager {
   private afkTimer: NodeJS.Timeout | null = null;
   private pendingUpdate: DiscordActivityPayload | null = null;
   private pendingTimer: NodeJS.Timeout | null = null;
+  private retryTimer: NodeJS.Timeout | null = null;
+
+  private clearRetryTimer() {
+    if (this.retryTimer) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
+  }
   // Every setActivity write is serialized. Discord's IPC is async and can
   // resolve out of order; without a queue an older "Paused" write can land
   // after the next track's "Playing" write — the wrong-state glitch at
@@ -169,6 +200,12 @@ export class DiscordRpcManager {
   public showBrowsing() {
     if (!this.isEnabled) return;
     this.lastPlaying = false;
+    this.lastTrackId = null;
+    this.lastTrackSignature = '';
+    this.desiredPlaying = false;
+    this.desiredTrackId = null;
+    this.desiredTrackSignature = '';
+    this.clearRetryTimer();
     this.showingAfk = false;
     this.joinableParty = null;
     this.lastInParty = false;
@@ -346,8 +383,11 @@ export class DiscordRpcManager {
     if (!payload || !payload.track || !payload.track.title) {
       this.lastPlaying = false;
       this.lastTrackId = null;
+      this.lastTrackSignature = '';
       this.desiredPlaying = false;
       this.desiredTrackId = null;
+      this.desiredTrackSignature = '';
+      this.clearRetryTimer();
       if (inParty && payload.party) {
         this.applyPartyIdle(payload.party);
       } else {
@@ -368,14 +408,15 @@ export class DiscordRpcManager {
     }
 
     const prevPlaying = this.desiredPlaying;
-    const prevTrackId = this.desiredTrackId;
+    const prevTrackSignature = this.desiredTrackSignature;
     const isPlaying = !!payload.isPlaying;
     const currentTrackId = payload.track?.id || null;
+    const trackSignature = buildTrackSignature(payload.track);
     const currentDuration = Math.round(payload.track?.durationSeconds || 0);
 
-    const playStateChanged = isPlaying !== prevPlaying;
-    const trackChanged = currentTrackId !== prevTrackId;
-    const durationChanged = currentDuration > 0 && Math.abs(currentDuration - this.lastDuration) >= 1;
+    const playStateChanged = isPlaying !== prevPlaying || isPlaying !== this.lastPlaying;
+    const trackChanged = trackSignature !== prevTrackSignature || trackSignature !== this.lastTrackSignature;
+    const durationChanged = currentDuration > 0 && Math.abs(currentDuration - this.lastDuration) >= 2;
 
     // Check if position was sought manually (jumped by > 2.5s from expected wall-clock progression)
     const expectedPos = this.lastPlaying && this.lastActivityTimestamp > 0
@@ -393,6 +434,7 @@ export class DiscordRpcManager {
     // This payload is now the authoritative requested state.
     this.desiredPlaying = isPlaying;
     this.desiredTrackId = currentTrackId;
+    this.desiredTrackSignature = trackSignature;
 
     const now = Date.now();
     const elapsed = now - this.lastUpdateTimestamp;
@@ -497,6 +539,7 @@ export class DiscordRpcManager {
     }
 
     const seq = ++this.activitySeq;
+    this.clearRetryTimer();
 
     const inParty = !!party;
     const partySize = party?.size || 1;
@@ -547,6 +590,9 @@ export class DiscordRpcManager {
         }
       : {};
 
+    const trackSignature = buildTrackSignature(track);
+    const largeImageKey = sanitizeArtworkKey(track.artworkUrl, track.id);
+
     const partyBadge = `Party (${partySize}/${partyMax} · ${partyPrivacy === 'public' ? 'Public' : 'Private'})`;
     let smallText = inParty ? `${partyBadge} • ${flavorLabel}` : flavorLabel;
     if (!isPlaying) smallText = inParty ? `${partyBadge} • Paused` : 'Paused';
@@ -556,7 +602,7 @@ export class DiscordRpcManager {
       if (seq !== this.activitySeq) return;
       if (!this.client || !this.client.user || !this.isConnected || !this.isEnabled) return;
 
-      try {
+      const sendPayload = async (imageKey: string) => {
         if (isPlaying) {
           const now = Date.now();
           const duration = Math.max(1, Math.round(track.durationSeconds || 194));
@@ -567,7 +613,7 @@ export class DiscordRpcManager {
           const startTimestamp = Math.max(0, Math.floor(now - effectivePos * 1000));
           const endTimestamp = Math.floor(startTimestamp + duration * 1000);
 
-          await this.client.user.setActivity({
+          await this.client!.user!.setActivity({
             // Public parties are published as Playing sessions so Discord
             // exposes the Join button; solo listening stays a Listening card.
             type: inParty && partyPrivacy === 'public' ? 0 : 2,
@@ -576,24 +622,36 @@ export class DiscordRpcManager {
             state, // Card line 2: Artist(s)
             startTimestamp, // Timeline start
             endTimestamp, // Timeline end (renders live countdown timeline at the bottom)
-            largeImageKey: track.artworkUrl || undefined,
+            largeImageKey: imageKey,
             largeImageText, // Card line 3 / tooltip: Party names (x/5) or album (solo)
             smallImageKey: 'freq_logo', // FreQ app icon
             smallImageText: smallText.slice(0, 128),
             ...partyConfig,
           });
         } else {
-          await this.client.user.setActivity({
+          await this.client!.user!.setActivity({
             type: inParty && partyPrivacy === 'public' ? 0 : 2,
             statusDisplayType: 2,
             details,
             state,
-            largeImageKey: track.artworkUrl || undefined,
+            largeImageKey: imageKey,
             largeImageText,
             smallImageKey: 'freq_logo',
             smallImageText: smallText.slice(0, 128),
             ...partyConfig,
           });
+        }
+      };
+
+      try {
+        try {
+          await sendPayload(largeImageKey);
+        } catch (primaryErr) {
+          if (largeImageKey !== 'freq_logo' && seq === this.activitySeq && this.client?.user && this.isConnected) {
+            await sendPayload('freq_logo');
+          } else {
+            throw primaryErr;
+          }
         }
 
         // Only the newest write owns the tracked state. An older in-flight
@@ -603,6 +661,7 @@ export class DiscordRpcManager {
 
         this.lastPlaying = isPlaying;
         this.lastTrackId = track.id || null;
+        this.lastTrackSignature = trackSignature;
         this.lastDuration = Math.max(1, Math.round(track.durationSeconds || 194));
         this.lastPosition = Math.max(0, position || 0);
         this.lastActivityTimestamp = Date.now();
@@ -614,6 +673,15 @@ export class DiscordRpcManager {
         this.lastUpdateTimestamp = Date.now();
       } catch (err: any) {
         console.warn('[Discord RPC] setActivity warning:', err.message || err);
+        if (seq === this.activitySeq && this.isConnected && this.isEnabled && this.lastActivity?.track) {
+          this.clearRetryTimer();
+          this.retryTimer = setTimeout(() => {
+            this.retryTimer = null;
+            if (seq === this.activitySeq && this.isConnected && this.isEnabled && this.lastActivity?.track) {
+              this.applyActivity(this.lastActivity);
+            }
+          }, 2000);
+        }
       }
     });
   }
@@ -621,6 +689,12 @@ export class DiscordRpcManager {
   public async clearActivity() {
     this.lastActivity = null;
     this.lastPlaying = false;
+    this.lastTrackId = null;
+    this.lastTrackSignature = '';
+    this.desiredPlaying = false;
+    this.desiredTrackId = null;
+    this.desiredTrackSignature = '';
+    this.clearRetryTimer();
     this.showingAfk = false;
     this.joinableParty = null;
     this.lastInParty = false;
@@ -655,7 +729,12 @@ export class DiscordRpcManager {
       clearTimeout(this.pendingTimer);
       this.pendingTimer = null;
     }
+    this.clearRetryTimer();
     this.pendingUpdate = null;
+    this.lastTrackId = null;
+    this.lastTrackSignature = '';
+    this.desiredTrackId = null;
+    this.desiredTrackSignature = '';
     if (this.client) {
       try {
         this.client.destroy();

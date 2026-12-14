@@ -73,3 +73,49 @@ button:focus:not(:focus-visible) { outline: none; }
 /* ---- Toast sits above the dock, never on top of content ---------------- */
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
 @media (prefers-reduced-transparency: reduce) { * { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; } }
+
+/* ---- Offline banner ------------------------------------------------------ */
+.fq-offline-banner {
+  position: fixed;
+  top: calc(var(--titlebar-height, 0px) + 12px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 9600;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  max-width: calc(100vw - 24px);
+  padding: 9px 12px 9px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: rgba(16, 16, 22, 0.94);
+  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
+  animation: fqOfflineIn 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.fq-offline-banner-icon { color: #f5a524; flex-shrink: 0; }
+.fq-offline-banner-text { display: flex; flex-direction: column; line-height: 1.25; min-width: 0; }
+.fq-offline-banner-sub { font-size: 11px; font-weight: 500; color: var(--text-muted); }
+.fq-offline-banner-retry {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid rgba(var(--accent-rgb), 0.4);
+  background: rgba(var(--accent-rgb), 0.16);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.fq-offline-banner-retry:active { transform: scale(0.96); }
+@keyframes fqOfflineIn {
+  from { opacity: 0; transform: translate(-50%, -8px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
