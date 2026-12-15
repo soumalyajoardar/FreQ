@@ -2387,6 +2387,12 @@ async function importYouTubePlaylist(listId: string) {
       '--no-warnings',
       '--ignore-errors',
       '--no-playlist-reverse',
+      // The app keeps at most 300 tracks; fetching a 1000-track playlist
+      // end-to-end took ~22s vs ~7s capped. Bound retries/timeouts so dead
+      // entries cannot stall the import either.
+      '--playlist-items', '1:300',
+      '--retries', '2',
+      '--socket-timeout', '10',
       `https://music.youtube.com/playlist?list=${listId}`,
     ],
     { timeout: 90000, maxBuffer: 32 * 1024 * 1024 },
@@ -2569,9 +2575,13 @@ async function importSoundCloudPlaylist(rawUrl: string) {
     ytdlp.cmd,
     [
       ...ytdlp.prefixArgs,
+      '--flat-playlist',
       '--dump-single-json',
       '--no-warnings',
       '--ignore-errors',
+      '--playlist-items', '1:300',
+      '--retries', '2',
+      '--socket-timeout', '10',
       targetUrl,
     ],
     { timeout: 120000, maxBuffer: 32 * 1024 * 1024 },

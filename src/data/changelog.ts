@@ -13,6 +13,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '4.1.6',
+    date: '2026-12-16',
+    title: 'Faster playlist imports',
+    items: [
+      'Playlist imports are much faster: large YouTube playlists no longer fetch every entry when only the first 300 tracks are kept (a 960-track playlist now imports in about 7 seconds instead of 22), and dead or private entries can no longer stall the import with repeated retries. SoundCloud fallback imports got the same speedups.',
+    ],
+  },
+  {
     version: '4.1.5',
     date: '2026-12-14',
     title: 'Offline MP3 imports, no-internet notice & party leave fixes',
