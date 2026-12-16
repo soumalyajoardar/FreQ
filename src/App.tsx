@@ -886,7 +886,6 @@ export const App: React.FC = () => {
   // No track → browsing presence (handled main-side). Any real
   // interaction pokes the 5-minute AFK clock (throttled).
   const pausedRpcTimerRef = useRef<number | null>(null);
-  const lastRpcTrackIdRef = useRef<string | null>(null);
   useEffect(() => {
     const api = window.electronAPI;
     if (!api) return;
@@ -907,7 +906,6 @@ export const App: React.FC = () => {
       const enginePos = audioEngine.getCurrentTime();
       const reportedPos = enginePos > 0 ? enginePos : positionRef.current;
       const exactDuration = duration > 0 ? Math.round(duration) : (currentTrack.durationSeconds || 194);
-      lastRpcTrackIdRef.current = currentTrack.id;
       api.updateDiscordPresence({
         track: {
           id: currentTrack.id,
@@ -927,7 +925,6 @@ export const App: React.FC = () => {
     // Private mode / stopped: always browsing presence, never the track.
     if (!currentTrack || privateMode) {
       clearPausedTimer();
-      lastRpcTrackIdRef.current = null;
       api.updateDiscordPresence({
         track: null,
         isPlaying: false,
@@ -938,24 +935,17 @@ export const App: React.FC = () => {
       return clearPausedTimer;
     }
 
-    const isNewRpcTrack = currentTrack.id !== lastRpcTrackIdRef.current;
-
     if (isPlaying) {
       clearPausedTimer();
       sendPresence(true);
       return clearPausedTimer;
     }
 
-    // When the song changed, publish the new track's title, artists, artwork, and party
-    // right away instead of leaving Discord stuck on the previous track while loading.
+    // During auto-advance the engine briefly pauses the old source before the
+    // next one starts. Never publish "Paused" for that transient: the next
+    // track's play event sends the accurate state.
     if (isTrackLoading || isTransitioningRef.current) {
       clearPausedTimer();
-      if (isNewRpcTrack) {
-        const expectedPlaying = partyService.isInParty() && !partyService.getIsHost()
-          ? partyPlaybackDesiredRef.current
-          : true;
-        sendPresence(expectedPlaying);
-      }
       return clearPausedTimer;
     }
 

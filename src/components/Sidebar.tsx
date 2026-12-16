@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Home,
   Library,
@@ -401,7 +402,7 @@ const SidebarComponent: React.FC<SidebarProps> = ({
           )}
         </button>
       </div>
-      {playlistMenu && (
+      {playlistMenu && createPortal(
         <div
           onMouseDown={e => e.stopPropagation()}
           style={{
@@ -434,7 +435,7 @@ const SidebarComponent: React.FC<SidebarProps> = ({
               style={{ height: '32px', fontSize: '12.5px', padding: '0 10px' }}
             >
               <Pencil size={13} />
-              <span>Rename playlist</span>
+              <span style={{ whiteSpace: 'nowrap' }}>Rename playlist</span>
             </button>
           )}
           {onDeletePlaylist && (
@@ -448,10 +449,11 @@ const SidebarComponent: React.FC<SidebarProps> = ({
               style={{ height: '32px', fontSize: '12.5px', padding: '0 10px', color: 'var(--danger-text)' }}
             >
               <Trash2 size={13} />
-              <span>Delete playlist</span>
+              <span style={{ whiteSpace: 'nowrap' }}>Delete playlist</span>
             </button>
           )}
-        </div>
+        </div>,
+        document.body,
       )}
     </aside>
   );

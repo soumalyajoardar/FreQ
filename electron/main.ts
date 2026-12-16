@@ -863,14 +863,21 @@ function resolveBundledYtDlp(): YtDlpCommand {
 }
 
 function resolveYtDlp(): YtDlpCommand {
-  // 0. Self-updated binary in userData (newer than the bundled one)
+  // Bundled binary first: this is the exact extractor 4.1.4 shipped with.
+  // The self-updated userData binary is only a fallback (see
+  // resolveStreamUrl) — auto-updates in the field have repeatedly broken
+  // extraction for some songs while the bundled build kept working.
+  return resolveBundledYtDlp();
+}
+
+function resolveUpdatedYtDlp(): YtDlpCommand | null {
   try {
     const userBin = ytDlpUserBinPath();
     if (fs.existsSync(userBin)) {
       return { cmd: userBin, prefixArgs: [] };
     }
   } catch {}
-  return resolveBundledYtDlp();
+  return null;
 }
 
 function getLibraryFilePath(): string {
@@ -1943,12 +1950,12 @@ async function runYtDlpAttempt(
 
 async function resolveStreamUrl(videoId: string, forceSkipCloud = false, background = false) {
   const ytdlp = resolveYtDlp();
-  const bundledYtdlp = resolveBundledYtDlp();
-  const useBundledFallback = bundledYtdlp.cmd !== ytdlp.cmd;
+  const updatedYtdlp = resolveUpdatedYtDlp();
+  const useUpdatedFallback = !!updatedYtdlp && updatedYtdlp.cmd !== ytdlp.cmd;
   // Default multi-client yt-dlp mode (VISIONOS progressive audio) is resilient across
   // both bundled (2026.08) and auto-updated (2026.12+) binaries. In 2026.12+, legacy
   // android/ios/mweb overrides fail format negotiation, so fall back cleanly via
-  // music.youtube, IPv4, and the bundled binary when needed.
+  // music.youtube, IPv4, and the self-updated binary when needed.
   const primaryAttempt = {
     url: `https://www.youtube.com/watch?v=${videoId}`,
     extraArgs: ['--no-warnings'],
@@ -1956,8 +1963,8 @@ async function resolveStreamUrl(videoId: string, forceSkipCloud = false, backgro
   const fallbackAttempts: { url: string; extraArgs: string[]; bin?: YtDlpCommand }[] = [
     { url: `https://music.youtube.com/watch?v=${videoId}`, extraArgs: ['--no-warnings'] },
     { url: `https://www.youtube.com/watch?v=${videoId}`, extraArgs: ['--force-ipv4', '--no-warnings'] },
-    ...(useBundledFallback
-      ? [{ url: `https://www.youtube.com/watch?v=${videoId}`, extraArgs: ['--no-warnings'], bin: bundledYtdlp }]
+    ...(useUpdatedFallback && updatedYtdlp
+      ? [{ url: `https://www.youtube.com/watch?v=${videoId}`, extraArgs: ['--no-warnings'], bin: updatedYtdlp }]
       : []),
   ];
 
