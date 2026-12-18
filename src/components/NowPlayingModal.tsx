@@ -28,7 +28,6 @@ import { SquareArt } from './SquareArt';
 import { SafeArtwork } from './SafeArtwork';
 import freqIcon from '../assets/freq-icon.png';
 import { useExitTransition } from './useExitTransition';
-import { CanvasBackdrop, useTrackCanvas } from './CanvasBackdrop';
 import { useHyperMode } from '../services/powerMode';
 
 const LyricalStageView = React.lazy(() =>
@@ -127,18 +126,6 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
   const [showLyrics, setShowLyrics] = useState(false);
   const [showQueue, setShowQueue] = useState(false);
   const [showSleep, setShowSleep] = useState(false);
-  const {
-    canvasOn,
-    toggleCanvas,
-    canvasUrl,
-    canvasLoading,
-    canvasFailed,
-    canvasReady,
-    setCanvasReady,
-    setCanvasFailed,
-    setCanvasUrl,
-    lowPower,
-  } = useTrackCanvas(isOpen && !showLyrics, currentTrack);
   const [lyrics, setLyrics] = useState<TrackLyrics | null>(null);
   const [isLyricsLoading, setIsLyricsLoading] = useState(false);
   const lyricsLookupRef = useRef<{ trackId: string; dur: number }>({ trackId: '', dur: 0 });
@@ -204,7 +191,6 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
   if (!modalVisible || !currentTrack) return null;
 
   const upcoming = queue.slice(queueIndex + 1);
-  const hasCanvas = !!(canvasOn && canvasUrl);
 
   const flavors: { id: AudioMode; label: string }[] = [
     { id: 'SNR', label: 'SnR' },
@@ -214,7 +200,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
 
   return (
     <div
-      className={`fq-np-root${hasCanvas ? ' is-canvas-mode' : ''}${showLyrics ? ' is-lyrics-mode' : ''}`}
+      className={`fq-np-root${showLyrics ? ' is-lyrics-mode' : ''}`}
       style={{
         position: 'fixed',
         top: 'var(--titlebar-height)',
@@ -267,22 +253,6 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
           }}
         />
       )}
-
-      {/* Deterministic 10-second Video Canvas */}
-      <CanvasBackdrop
-        url={canvasUrl}
-        active={canvasOn && !showLyrics}
-        isPlaying={isPlaying}
-        lowPower={lowPower}
-        ready={canvasReady}
-        zIndex={2}
-        onReady={() => setCanvasReady(true)}
-        onError={() => {
-          setCanvasUrl(null);
-          setCanvasReady(false);
-          setCanvasFailed(true);
-        }}
-      />
 
       {/* Fine grain + vignette */}
       <div
@@ -385,20 +355,10 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
         {/* Body */}
         <div className="np-body">
           <div className="np-left">
-            {/* Artwork (click thumbnail to toggle looping Video Canvas background) */}
+            {/* Artwork */}
             <div
               key={currentTrack.id + (showLyrics ? '-lyrics' : '')}
               className={showLyrics ? 'np-lyrics' : 'np-art-frame'}
-              onClick={showLyrics || hyperMode ? undefined : toggleCanvas}
-              title={
-                showLyrics
-                  ? undefined
-                  : hyperMode
-                    ? 'Video Canvas disabled in Hyper Mode'
-                    : canvasOn
-                      ? 'Hide video canvas (click thumbnail)'
-                      : 'Show video canvas in background (click thumbnail)'
-              }
               style={showLyrics ? {
                 width: 'clamp(260px, 42vh, 400px)',
                 height: 'clamp(260px, 42vh, 400px)',
@@ -411,7 +371,6 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
                 borderRadius: '18px',
                 overflow: 'hidden',
                 position: 'relative',
-                cursor: hyperMode ? 'default' : 'pointer',
                 animation: 'freqArtIn 0.35s cubic-bezier(0.16, 1, 0.3, 1)',
               }}
             >
@@ -447,45 +406,6 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
                   alt="FreQ"
                   style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                 />
-              )}
-              {!showLyrics && (
-                <span
-                  className={`np-canvas-badge${canvasOn ? ' is-on' : ''}`}
-                  style={{
-                    position: 'absolute',
-                    right: '10px',
-                    bottom: '10px',
-                    zIndex: 4,
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                    height: '24px',
-                    padding: '0 9px',
-                    borderRadius: '999px',
-                    fontSize: '10px',
-                    fontWeight: 600,
-                    letterSpacing: '0.02em',
-                    pointerEvents: 'none',
-                  }}
-                >
-                  <span
-                    style={{
-                      width: '6px',
-                      height: '6px',
-                      borderRadius: '50%',
-                      backgroundColor: hyperMode
-                        ? 'rgba(var(--ink-rgb), 0.35)'
-                        : canvasLoading
-                          ? '#facc15'
-                          : canvasOn && canvasUrl
-                            ? 'var(--accent-cyan)'
-                            : canvasOn && canvasFailed
-                              ? '#f87171'
-                              : 'rgba(var(--ink-rgb), 0.45)',
-                    }}
-                  />
-                  {hyperMode ? 'Canvas off (Hyper)' : canvasLoading ? 'Loading canvas…' : canvasOn && canvasFailed ? 'Canvas unavailable' : canvasOn ? 'Canvas' : 'Tap for Canvas'}
-                </span>
               )}
             </div>
 
@@ -700,7 +620,6 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
                 <ListMusic size={14} color="var(--text-muted)" />
                 <span className="fq-h3" style={{ fontSize: '14px' }}>Up next</span>
               </div>
-              <span className="fq-chip" style={{ height: '20px', fontSize: '9.5px' }}>{upcoming.length}</span>
             </div>
 
             <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '2px', minHeight: 0, margin: '0 -4px', padding: '0 4px' }}>

@@ -4,6 +4,7 @@ import { MediaTrack } from '../types';
 import { playbackManager } from '../services/playbackManager';
 import { formatTime } from '../components/PlayerBar';
 import { SquareArt } from '../components/SquareArt';
+import { PlaylistCover } from '../components/PlaylistCover';
 
 interface PlaylistDetailViewProps {
   title: string;
@@ -113,6 +114,8 @@ export const PlaylistDetailView: React.FC<PlaylistDetailViewProps> = ({
             >
               <Heart size={62} fill="var(--accent-cyan)" color="var(--accent-cyan)" />
             </div>
+          ) : tracks.some(t => !!t.artworkUrl) ? (
+            <PlaylistCover tracks={tracks} title={title} />
           ) : (
             <Music size={52} color="var(--text-muted)" />
           )}

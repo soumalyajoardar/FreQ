@@ -76,9 +76,6 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
         <div style={{ display: 'flex', alignItems: 'center', gap: '9px' }}>
           <Sparkles size={14} color="var(--text-secondary)" />
           <span className="fq-h3">Up Next</span>
-          <span className="fq-chip" style={{ height: '20px', fontSize: '9.5px' }}>
-            {upcomingTracks.length}
-          </span>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>

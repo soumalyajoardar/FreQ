@@ -23,6 +23,8 @@ const LEVEL_MIN_GAIN = 0.25;
 const LEVEL_MAX_GAIN = 4;
 
 const OUTPUT_DEVICE_KEY = 'freq_output_device';
+const CABLE_DEVICE_KEY = 'freq_cable_output_device';
+const DUAL_OUTPUT_KEY = 'freq_dual_output';
 
 class AudioEngine {
   private audio: HTMLAudioElement;
@@ -43,6 +45,15 @@ class AudioEngine {
   // hotter signal into the bass/EQ/limiter stages.
   private volumeNode: GainNode | null = null;
   private isAudioGraphReady = false;
+
+  // Dual output ("both"): the post-volume signal is ALSO tapped into a
+  // MediaStreamDestination played by a second element routed to the cable,
+  // so headphones and the virtual cable hear the same processed audio.
+  private cableStreamDest: MediaStreamAudioDestinationNode | null = null;
+  private cableGainNode: GainNode | null = null;
+  private cableAudio: HTMLAudioElement | null = null;
+  private cableDeviceId: string = 'default';
+  private dualOutputEnabled: boolean = false;
 
   // High Definition (HD) Audio Enhancer & Stereo Spatializer
   private hdClarityNode: BiquadFilterNode | null = null;
@@ -173,6 +184,8 @@ class AudioEngine {
 
     try {
       this.outputDeviceId = localStorage.getItem(OUTPUT_DEVICE_KEY) || 'default';
+      this.cableDeviceId = localStorage.getItem(CABLE_DEVICE_KEY) || 'default';
+      this.dualOutputEnabled = localStorage.getItem(DUAL_OUTPUT_KEY) === '1';
     } catch {}
 
     this.setupAudioListeners();
@@ -391,6 +404,17 @@ class AudioEngine {
       this.limiterNode.connect(this.finalGainNode);
       this.finalGainNode.connect(this.volumeNode);
       this.volumeNode.connect(this.audioCtx.destination);
+      // Dual-output tap: same post-volume signal also feeds the cable stream.
+      try {
+        this.cableStreamDest = this.audioCtx.createMediaStreamDestination();
+        this.cableGainNode = this.audioCtx.createGain();
+        this.cableGainNode.gain.value = 1.0;
+        this.volumeNode.connect(this.cableGainNode);
+        this.cableGainNode.connect(this.cableStreamDest);
+      } catch (_e) {
+        this.cableStreamDest = null;
+        this.cableGainNode = null;
+      }
 
       // The media element now always feeds the graph at unity; loudness is
       // controlled by the post-limiter volume node only.
@@ -427,6 +451,7 @@ class AudioEngine {
 
   private setupAudioListeners() {
     this.audio.addEventListener('play', () => {
+      this.syncCablePlayback();
       this.onPlayListeners.forEach(cb => cb());
       this.updateMediaSessionPlaybackState('playing');
       this.emitTime();
@@ -434,6 +459,7 @@ class AudioEngine {
     });
 
     this.audio.addEventListener('pause', () => {
+      this.syncCablePlayback();
       this.stopSmoothClock();
       // Exact freeze: timeupdate may lag a paused frame by ~250ms.
       this.emitTime();
@@ -681,6 +707,15 @@ class AudioEngine {
     return this.applyOutputDevice();
   }
 
+  /** True when an output name looks like a virtual cable (VB-CABLE etc.). */
+  public isVirtualOutputLabel(label: string): boolean {
+    return /(vb-audio|cable|virtual|voicemeeter|blackhole|soundflower)/i.test(label || '');
+  }
+
+  public findVirtualOutput(devices: MediaDeviceInfo[]): MediaDeviceInfo | null {
+    return devices.find(d => this.isVirtualOutputLabel(d.label || '')) || null;
+  }
+
   private async applyOutputDevice(): Promise<boolean> {
     let applied = false;
     const targets: any[] = [];
@@ -698,6 +733,86 @@ class AudioEngine {
       }
     }
     return applied;
+  }
+
+  // ---- Dual output (headphones + cable at the same time) --------------------
+
+  public isDualOutputEnabled(): boolean {
+    return this.dualOutputEnabled;
+  }
+
+  public getCableDeviceId(): string {
+    return this.cableDeviceId;
+  }
+
+  /** Enable/disable the cable leg. When enabling, the tap stream is routed
+   *  to the cable device and starts following the main element's play state. */
+  public async setDualOutput(enabled: boolean, cableDeviceId?: string): Promise<boolean> {
+    this.dualOutputEnabled = !!enabled;
+    if (cableDeviceId !== undefined) {
+      this.cableDeviceId = cableDeviceId || 'default';
+      try {
+        localStorage.setItem(CABLE_DEVICE_KEY, this.cableDeviceId);
+      } catch {}
+    }
+    try {
+      localStorage.setItem(DUAL_OUTPUT_KEY, this.dualOutputEnabled ? '1' : '0');
+    } catch {}
+    this.initAudioGraph();
+    if (!this.dualOutputEnabled) {
+      this.stopCablePlayback();
+      return true;
+    }
+    return this.startCablePlayback();
+  }
+
+  private ensureCableElement(): HTMLAudioElement | null {
+    if (this.cableAudio) return this.cableAudio;
+    if (!this.cableStreamDest) return null;
+    try {
+      const el = new Audio();
+      el.srcObject = this.cableStreamDest.stream;
+      el.volume = 1;
+      this.cableAudio = el;
+      return el;
+    } catch {
+      return null;
+    }
+  }
+
+  private async startCablePlayback(): Promise<boolean> {
+    const el = this.ensureCableElement();
+    if (!el) return false;
+    try {
+      const target: any = el as any;
+      if (typeof target.setSinkId === 'function') {
+        await target.setSinkId(this.cableDeviceId);
+      }
+    } catch {
+      // Cable gone: keep dual mode armed; playback resumes when it returns.
+    }
+    try {
+      if (!this.audio.paused) await el.play();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private stopCablePlayback() {
+    try {
+      this.cableAudio?.pause();
+    } catch {}
+  }
+
+  private syncCablePlayback() {
+    if (!this.dualOutputEnabled || !this.cableAudio) return;
+    const el = this.cableAudio;
+    if (this.audio.paused) {
+      try { el.pause(); } catch {}
+    } else if (el.paused) {
+      el.play().catch(() => {});
+    }
   }
 
   public setAudioMode(mode: AudioMode) {

@@ -22,6 +22,7 @@ import {
 import { AudioMode, UserPlaylist } from '../types';
 import freqIcon from '../assets/freq-icon.png';
 import { SquareArt } from './SquareArt';
+import { PlaylistCover } from './PlaylistCover';
 import { triggerHyperMode, useHyperMode, useHyperTransition } from '../services/powerMode';
 
 interface SidebarProps {
@@ -284,7 +285,7 @@ const SidebarComponent: React.FC<SidebarProps> = ({
           </button>
 
           {playlists.map(pl => {
-            const cover = pl.coverUrl || pl.artworkUrl;
+            const hasArt = pl.tracks.some(t => !!t.artworkUrl);
             return (
               <button
                 key={pl.id}
@@ -299,10 +300,12 @@ const SidebarComponent: React.FC<SidebarProps> = ({
                 }`}
                 title={`${pl.title} (right-click for options)`}
               >
-                {cover ? (
-                  <SquareArt
-                    src={cover}
-                    alt={pl.title}
+                {(pl.coverUrl || pl.artworkUrl || hasArt) ? (
+                  <PlaylistCover
+                    coverUrl={pl.coverUrl}
+                    artworkUrl={pl.artworkUrl}
+                    tracks={pl.tracks}
+                    title={pl.title}
                     style={{
                       width: '38px',
                       height: '38px',

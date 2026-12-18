@@ -13,6 +13,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '4.1.7',
+    date: '2026-12-18',
+    title: 'Playlist cover collages, session playlists, virtual cable output & Canvas removed',
+    items: [
+      'Playlist covers, YouTube Music style: playlists without an uploaded cover now show a 2x2 collage of the first four track thumbnails (Library, sidebar and playlist header). Uploaded covers still win.',
+      'Save what you listened to: songs played one after another outside any playlist are collected in Library under "This session", and one click turns them into a saved playlist.',
+      'Play into voice chat: FreQ detects virtual audio cables (VB-CABLE), can set one up in one click (official signed package, checksum verified), and can play to your headphones and the cable at the same time with the new "Both outputs" option.',
+      'Video Canvas removed entirely from the player and Dynamic Lyrics, along with its extractor and tint control. The upcoming-count chips are also gone from Up Next.',
+    ],
+  },
+  {
     version: '4.1.6',
     date: '2026-12-16',
     title: 'Faster playlist imports',

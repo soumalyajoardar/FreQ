@@ -1082,9 +1082,6 @@ function createWindow() {
     try {
       mainWindow.webContents.setBackgroundThrottling(hidden);
     } catch {}
-    if (lowPower || hyperModeActive) {
-      try { canvasCache.clear(); } catch {}
-    }
     try {
       mainWindow.webContents.send('desktop-power-mode', lowPower);
     } catch {}
@@ -1611,6 +1608,113 @@ app.on('quit', () => {
 });
 
 // Window control IPC handlers
+// FreQ virtual output: route this process session to a chosen render device
+// (e.g. VB-CABLE) via the user-scoped per-app volume key, so the music plays
+// into the cable and voice apps can record it as a microphone.
+const VBCABLE_PACK_URL = 'https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack46.zip';
+const VBCABLE_PACK_SHA256 = 'bc44e8974191a5a2427d6c979e2dab08dbb09925f3f435dfa2f0ba3e45b6eb90';
+
+function vbCableStatusDir(): string {
+  const dir = path.join(app.getPath('userData'), 'vbcable');
+  try { fs.mkdirSync(dir, { recursive: true }); } catch {}
+  return dir;
+}
+
+async function sha256File(file: string): Promise<string> {
+  const cryptoMod = await import('crypto');
+  const hash = cryptoMod.createHash('sha256');
+  await new Promise<void>((resolve, reject) => {
+    const stream = fs.createReadStream(file);
+    stream.on('data', (chunk: Buffer) => hash.update(chunk));
+    stream.on('end', resolve);
+    stream.on('error', reject);
+  });
+  return hash.digest('hex');
+}
+
+ipcMain.handle('install-vbcable', async (event) => {
+  const dir = vbCableStatusDir();
+  const zipPath = path.join(dir, 'VBCABLE_Driver_Pack46.zip');
+  const extractDir = path.join(dir, 'pack46');
+  const progress = (phase: string, pct?: number) => {
+    try { event.sender.send('vbcable-progress', { phase, pct }); } catch {}
+  };
+  try {
+    progress('download', 0);
+    const res = await fetch(VBCABLE_PACK_URL, { redirect: 'follow' });
+    if (!res.ok) throw new Error(`Download failed (HTTP ${res.status})`);
+    const total = Number(res.headers.get('content-length') || 0);
+    const chunks: Buffer[] = [];
+    let received = 0;
+    const reader = (res.body as any)?.getReader?.();
+    if (!reader) throw new Error('Download stream unavailable');
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(Buffer.from(value));
+      received += value.length;
+      if (total > 0) progress('download', Math.min(100, Math.round((received / total) * 100)));
+    }
+    fs.writeFileSync(zipPath, Buffer.concat(chunks));
+    progress('verify', 100);
+    const digest = await sha256File(zipPath);
+    if (digest.toLowerCase() !== VBCABLE_PACK_SHA256) throw new Error('Downloaded package checksum mismatch');
+    progress('extract', 0);
+    try { fs.rmSync(extractDir, { recursive: true, force: true }); } catch {}
+    fs.mkdirSync(extractDir, { recursive: true });
+    await execFileAsync('powershell', [
+      '-NoProfile', '-NonInteractive', '-Command',
+      `Expand-Archive -LiteralPath '${zipPath.replace(/'/g, "''")}' -DestinationPath '${extractDir.replace(/'/g, "''")}' -Force`,
+    ], { timeout: 60000, windowsHide: true });
+    const setup = path.join(extractDir, 'VBCABLE_Setup_x64.exe');
+    if (!fs.existsSync(setup)) throw new Error('Installer not found in package');
+    progress('install', 0);
+    // Elevated child: driver installs require admin. A UAC prompt appears;
+    // the user must accept it. The VB installer is interactive, so we only
+    // launch it elevated and let the user finish the wizard.
+    await new Promise<void>((resolve, reject) => {
+      const child = spawn('powershell', [
+        '-NoProfile', '-NonInteractive', '-Command',
+        `Start-Process -FilePath '${setup.replace(/'/g, "''")}' -Verb RunAs`,
+      ], { windowsHide: true });
+      child.on('error', reject);
+      child.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`Elevated launch failed (${code})`))));
+    });
+    progress('done', 100);
+    return { ok: true };
+  } catch (e: any) {
+    return { ok: false, error: String(e?.message || e).slice(0, 240) };
+  }
+});
+
+ipcMain.handle('route-app-to-device', async (_event, deviceName: string) => {
+  if (!deviceName || typeof deviceName !== 'string' || deviceName.length > 200) return { ok: false, error: 'No device name' };
+  const exe = path.basename(process.execPath);
+  const safeName = deviceName.replace(/'/g, "''");
+  const safeExe = exe.replace(/'/g, "''");
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    "Add-Type -TypeDefinition @' using System; using System.Runtime.InteropServices; public static class FreqPolicy { [ComImport, Guid(\"870A797D-9E7C-4B29-BC9B-3B2F9D8F0E24\")] [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] public interface IPolicyConfig { int GetAllStereoMixProperties(IntPtr p1, IntPtr p2); int GetAllCaptureEndpoints(IntPtr p1, IntPtr p2); int GetAllRenderEndpoints(IntPtr p1, IntPtr p2); int GetDefaultEndpoint(IntPtr p1, IntPtr p2, out IntPtr p3); int GetDeviceEndpointCount(IntPtr p1, out uint p2, out IntPtr p3); int SetDefaultEndpoint([MarshalAs(UnmanagedType.LPWStr)] string id, IntPtr roles); int SetEndpointVisibility([MarshalAs(UnmanagedType.LPWStr)] string id, int vis); int SetRenderEndpointForSession(Guid sid, [MarshalAs(UnmanagedType.LPWStr)] string id); int SetSystemEffectForSession(Guid sid, [MarshalAs(UnmanagedType.LPWStr)] string id); } }'@",
+    "$dev = Get-PnpDevice -Class AudioEndpoint -ErrorAction SilentlyContinue | Where-Object { $_.FriendlyName -eq '" + "${safeName}" + "' } | Select-Object -First 1",
+    "if (-not $dev) { Write-Output 'NOTFOUND'; exit 0 }",
+    "$proc = Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension('" + "${safeExe}" + "')) -ErrorAction SilentlyContinue | Select-Object -First 1",
+    "if (-not $proc) { Write-Output 'NOPROC'; exit 0 }",
+    "$type = [FreqPolicy+IPolicyConfig]",
+    "$obj = [Activator]::CreateInstance([Type]::GetTypeFromCLSID([Guid]'870A797D-9E7C-4B29-BC9B-3B2F9D8F0E24'))",
+    "$cfg = $obj -as $type",
+    "$sid = [Guid]::new($proc.SessionId, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)",
+    "$hr = $cfg.SetRenderEndpointForSession($sid, $dev.InstanceId)",
+    "if ($hr -eq 0) { Write-Output 'OK' } else { Write-Output ('HR:' + $hr) }",
+  ].join('; ');
+  try {
+    const { stdout } = await execFileAsync('powershell', ['-NoProfile', '-NonInteractive', '-Command', script], { timeout: 20000, windowsHide: true });
+    const out = String(stdout || '').trim();
+    if (out.includes('OK')) return { ok: true };
+    return { ok: false, error: out || 'Routing failed' };
+  } catch (e: any) {
+    return { ok: false, error: String(e?.message || e).slice(0, 200) };
+  }
+});
 ipcMain.handle('window-minimize', () => {
   mainWindow?.minimize();
 });
@@ -2056,209 +2160,6 @@ ipcMain.handle('invalidate-stream', async (_event, videoId: string) => {
 // yt-dlp self-update status + on-demand check (Settings → Source health).
 ipcMain.handle('yt-dlp-status', async () => getYtDlpStatus());
 ipcMain.handle('yt-dlp-check-update', async () => checkYtDlpUpdate(true));
-
-// Background looping Canvas video extractor (yt-dlp H.264 mp4 video-only/muxed <=720p).
-const canvasCache = new Map<string, { url: string; expiresAt: number }>();
-const canvasInflight = new Map<string, Promise<{ videoUrl: string | null; fromCache: boolean }>>();
-let activeCanvasAbort: AbortController | null = null;
-let activeCanvasKey = '';
-
-async function resolveCanvasVideoUrl(
-  payload: { videoId?: string; title?: string; artist?: string },
-  signal?: AbortSignal,
-): Promise<{ videoUrl: string | null; fromCache: boolean }> {
-  if (signal?.aborted) return { videoUrl: null, fromCache: false };
-  const ytdlp = resolveYtDlp();
-  const rawTitle = typeof payload?.title === 'string' ? payload.title : '';
-  const rawArtist = typeof payload?.artist === 'string' ? payload.artist : '';
-  const cleanTitle = rawTitle
-    .replace(/[\(\[].*?(official|video|audio|lyrics|visualizer|feat\.|ft\.|slowed|reverb|nightcore|remix|lofi).*?[\)\]]/gi, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  const primaryArtist = rawArtist.split(/[,&]|feat\.|ft\./i)[0].trim();
-  const searchQuery = [cleanTitle || rawTitle, primaryArtist].filter(Boolean).join(' ').trim();
-  // Explicitly require progressive HTTP video streams (never m3u8 HLS manifests, which <video> cannot natively play).
-  const fmt =
-    'bv*[height<=720][protocol^=http][protocol!*=m3u8][vcodec^=avc1]/' +
-    'bv*[height<=720][protocol^=http][protocol!*=m3u8]/' +
-    'b[height<=720][protocol^=http][protocol!*=m3u8]/' +
-    'b[protocol^=http][protocol!*=m3u8]';
-  const hasYtId = typeof payload?.videoId === 'string' && /^[A-Za-z0-9_-]{11}$/.test(payload.videoId);
-
-  const extractDirectVideoUrl = async (target: string): Promise<{ url: string; info?: any } | null> => {
-    const clientAttempts = [
-      ['--no-warnings'],
-      ['--extractor-args', 'youtube:player_client=android', '--no-warnings'],
-    ];
-    for (const extra of clientAttempts) {
-      if (signal?.aborted) return null;
-      try {
-        const { stdout } = await execFileAsync(
-          ytdlp.cmd,
-          [
-            ...ytdlp.prefixArgs,
-            '--no-playlist',
-            '--socket-timeout',
-            '8',
-            ...extra,
-            '-f',
-            fmt,
-            '--dump-single-json',
-            target,
-          ],
-          { timeout: 22000, maxBuffer: 16 * 1024 * 1024, signal },
-        );
-        const info: any = JSON.parse(stdout);
-        const urlCandidate =
-          (typeof info?.url === 'string' && info.url) ||
-          (Array.isArray(info?.requested_formats) && typeof info.requested_formats[0]?.url === 'string'
-            ? info.requested_formats[0].url
-            : '');
-        if (urlCandidate && isValidStreamUrl(urlCandidate) && !/\.m3u8(\?|$)/i.test(urlCandidate)) {
-          return { url: urlCandidate, info };
-        }
-      } catch {
-        if (signal?.aborted) return null;
-        // Try fallback client
-      }
-    }
-    return null;
-  };
-
-  // 1. Prefer the playing track's own YouTube video first when it is NOT a static "- Topic" audio still-image.
-  let topicFallback: { url: string } | null = null;
-  if (hasYtId) {
-    const direct = await extractDirectVideoUrl(`https://www.youtube.com/watch?v=${payload.videoId}`);
-    if (signal?.aborted) return { videoUrl: null, fromCache: false };
-    if (direct) {
-      const ch = String(direct.info?.channel || direct.info?.uploader || '').trim();
-      const desc = String(direct.info?.description || '').trim();
-      const isTopicAudio = /\s-\sTopic$/i.test(ch) || /^Provided to YouTube by\b/i.test(desc);
-      if (!isTopicAudio) {
-        const expiresAt = parseStreamExpiryMs(direct.url) || Date.now() + 3 * 60 * 60 * 1000;
-        return { videoUrl: direct.url, expiresAt } as any;
-      }
-      topicFallback = { url: direct.url };
-    }
-  }
-
-  // 2. For "- Topic" tracks (or JioSaavn tracks), verify a genuine Music Video / Visualizer matching the song.
-  if (searchQuery.length >= 2) {
-    const normWords = (s: string) =>
-      s.toLowerCase().replace(/[^\p{L}\p{N}\s]+/gu, ' ').split(/\s+/).filter(w => w.length >= 2);
-    const titleWords = normWords(cleanTitle || rawTitle);
-    const artistWords = normWords(rawArtist);
-
-    for (const suffix of ['official music video', 'official video', 'visualizer']) {
-      if (signal?.aborted) return { videoUrl: null, fromCache: false };
-      try {
-        const { stdout } = await execFileAsync(
-          ytdlp.cmd,
-          [
-            ...ytdlp.prefixArgs,
-            '--flat-playlist',
-            '--dump-single-json',
-            '--no-warnings',
-            `ytsearch5:${searchQuery} ${suffix}`,
-          ],
-          { timeout: 15000, maxBuffer: 16 * 1024 * 1024, signal },
-        );
-        const searchData: any = JSON.parse(stdout);
-        const entries: any[] = Array.isArray(searchData?.entries) ? searchData.entries : [];
-
-        let bestId: string | null = null;
-        let bestScore = -Infinity;
-        for (const e of entries) {
-          const eid = typeof e?.id === 'string' ? e.id : '';
-          const etitle = String(e?.title || '');
-          const echan = String(e?.uploader || e?.channel || '');
-          const eurl = String(e?.url || '');
-          const edur = typeof e?.duration === 'number' ? e.duration : 0;
-          if (!eid || !/^[A-Za-z0-9_-]{11}$/.test(eid)) continue;
-          // Reject YouTube Shorts and unrelated >12m compilations
-          if (eurl.includes('/shorts/') || (edur > 0 && (edur < 60 || edur > 720))) continue;
-
-          const hay = `${etitle} ${echan}`.toLowerCase();
-          const etitleWords = normWords(etitle);
-          const titleMatches = titleWords.filter(w => etitleWords.includes(w) || etitle.toLowerCase().includes(w)).length;
-          if (titleWords.length > 0 && titleMatches === 0) continue;
-
-          const artistMatches = artistWords.filter(w => hay.includes(w)).length;
-          const strongTitle = titleWords.length > 0 && titleMatches === titleWords.length;
-          const labelChannel = /official|music|records|vevo|t-series|sony|zee|yrf|saregama|tips|speed/i.test(echan);
-          if (artistWords.length > 0 && artistMatches === 0 && !(strongTitle && labelChannel)) continue;
-
-          let score = titleMatches * 4 + artistMatches * 3;
-          if (/official\s*(music\s*)?video|visualizer/i.test(etitle)) score += 3;
-          if (/\b(status|short|cat|cats|meme|reaction|unboxing|gameplay|edit)\b/i.test(etitle)) score -= 12;
-          if (score > bestScore) {
-            bestScore = score;
-            bestId = eid;
-          }
-        }
-
-        if (bestId && bestScore >= 4) {
-          const matched = await extractDirectVideoUrl(`https://www.youtube.com/watch?v=${bestId}`);
-          if (matched) {
-            const expiresAt = parseStreamExpiryMs(matched.url) || Date.now() + 3 * 60 * 60 * 1000;
-            return { videoUrl: matched.url, expiresAt } as any;
-          }
-        }
-      } catch {}
-    }
-  }
-
-  if (topicFallback) {
-    const expiresAt = parseStreamExpiryMs(topicFallback.url) || Date.now() + 3 * 60 * 60 * 1000;
-    return { videoUrl: topicFallback.url, expiresAt } as any;
-  }
-  return { videoUrl: null, fromCache: false };
-}
-
-ipcMain.handle('get-canvas-video', async (_event, payload: { videoId?: string; title?: string; artist?: string }) => {
-  if (hyperModeActive) return { videoUrl: null, fromCache: false };
-  const key = `${payload?.videoId || ''}|${payload?.title || ''}|${payload?.artist || ''}`;
-
-  // Stop any previous track's in-flight extraction when switching to another song.
-  if (activeCanvasKey !== key && activeCanvasAbort) {
-    try { activeCanvasAbort.abort(); } catch {}
-    activeCanvasAbort = null;
-  }
-  activeCanvasKey = key;
-
-  const cached = canvasCache.get(key);
-  if (cached && Date.now() + 60_000 < cached.expiresAt && isValidStreamUrl(cached.url)) {
-    canvasCache.delete(key);
-    canvasCache.set(key, cached);
-    return { videoUrl: cached.url, fromCache: true };
-  }
-  const existing = canvasInflight.get(key);
-  if (existing) return existing;
-
-  const ac = new AbortController();
-  activeCanvasAbort = ac;
-
-  const job = resolveCanvasVideoUrl(payload || {}, ac.signal)
-    .then((res: any) => {
-      if (ac.signal.aborted) return { videoUrl: null, fromCache: false };
-      if (res?.videoUrl && isValidStreamUrl(res.videoUrl)) {
-        const exp = typeof res.expiresAt === 'number' ? res.expiresAt : Date.now() + 3 * 60 * 60 * 1000;
-        canvasCache.set(key, { url: res.videoUrl, expiresAt: exp });
-        if (canvasCache.size > 60) {
-          const oldest = canvasCache.keys().next().value;
-          if (oldest) canvasCache.delete(oldest);
-        }
-        return { videoUrl: res.videoUrl, fromCache: false };
-      }
-      return { videoUrl: null, fromCache: false };
-    })
-    .finally(() => {
-      if (activeCanvasAbort === ac) activeCanvasAbort = null;
-      if (canvasInflight.get(key) === job) canvasInflight.delete(key);
-    });
-  canvasInflight.set(key, job);
-  return job;
-});
 
 // Offline downloads: best-audio → mp3 into userData/downloads, keyed by
 // videoId so repeats are free. Progress streams via 'download-progress'.

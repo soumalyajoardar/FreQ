@@ -22,6 +22,7 @@ import { MediaTrack } from '../types';
 import { formatTime } from '../components/PlayerBar';
 import { playbackPosition, usePlaybackPosition } from '../services/playbackPosition';
 import { SquareArt } from '../components/SquareArt';
+import { VirtualCableSetup } from '../components/VirtualCableSetup';
 
 interface PartyViewProps {
   currentTrack: MediaTrack | null;
@@ -493,6 +494,12 @@ export const PartyView: React.FC<PartyViewProps> = ({
                     {isHost ? 'End party' : 'Leave'}
                   </button>
                 </div>
+
+                {isHost && (
+                  <div style={{ marginTop: '10px', display: 'flex', justifyContent: 'flex-end' }}>
+                    <VirtualCableSetup compact />
+                  </div>
+                )}
 
                 {isHost && showPassHostPicker && otherListeners.length > 1 && (
                   <div

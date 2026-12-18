@@ -455,6 +455,7 @@ export const App: React.FC = () => {
   // Local Library State
   const [likedTracks, setLikedTracks] = useState<MediaTrack[]>(libraryStore.getLikedTracks());
   const [userPlaylists, setUserPlaylists] = useState<UserPlaylist[]>(libraryStore.getUserPlaylists());
+  const [sessionTracks, setSessionTracks] = useState<MediaTrack[]>(libraryStore.getSessionTracks());
   const [recentlyPlayed, setRecentlyPlayed] = useState<MediaTrack[]>(libraryStore.getRecentlyPlayed());
   const [searchHistory, setSearchHistory] = useState<string[]>(libraryStore.getSearchHistory());
   const [playStats, setPlayStats] = useState<PlayStatEntry[]>(libraryStore.getPlayStats());
@@ -486,6 +487,7 @@ export const App: React.FC = () => {
       setLikedTracks(libraryStore.getLikedTracks());
       setUserPlaylists(libraryStore.getUserPlaylists());
       setRecentlyPlayed(libraryStore.getRecentlyPlayed());
+      setSessionTracks(libraryStore.getSessionTracks());
       setSearchHistory(libraryStore.getSearchHistory());
       setPlayStats(libraryStore.getPlayStats());
       setDownloads(libraryStore.getDownloaded());
@@ -1132,6 +1134,11 @@ export const App: React.FC = () => {
     setDuration(0);
     setCurrentTrack(track);
     if (!track.unavailable) libraryStore.recordPlayed(track);
+    // Session list: only free listening (no playlist queue, not party sync),
+    // so "save session as playlist" captures exactly what was played freely.
+    if (!track.unavailable && !playlist && !fromPartySync) {
+      libraryStore.recordSessionTrack(track);
+    }
     // Warm dynamic lyrics immediately in the background so opening Lyrics is instant.
     void fetchLyrics(track.id, track.title, track.artist, track.album, track.durationSeconds).catch(() => {});
 
@@ -1737,6 +1744,21 @@ export const App: React.FC = () => {
       }
     }
     pushToast('Download removed', 'info');
+  };
+
+  // One-click: turn this session's freely-played songs into a playlist.
+  const handleSaveSessionAsPlaylist = () => {
+    const saved = libraryStore.saveSessionAsPlaylist();
+    if (!saved) {
+      pushToast('No free-listened songs to save yet', 'info');
+      return;
+    }
+    pushToast(`Saved “${saved.playlist.title}” (${saved.count} ${saved.count === 1 ? 'song' : 'songs'})`, 'success');
+  };
+
+  const handleClearSession = () => {
+    libraryStore.clearSession();
+    pushToast('Session cleared', 'info');
   };
 
   // Import MP3/audio files from disk so they play offline in the player.
@@ -2552,6 +2574,9 @@ export const App: React.FC = () => {
               onPlayMix={handlePlayMix}
               onPlayDiscoveryMix={handlePlayDiscoveryMix}
               onRemoveDownloaded={handleRemoveDownload}
+              sessionTracks={sessionTracks}
+              onSaveSessionAsPlaylist={handleSaveSessionAsPlaylist}
+              onClearSession={handleClearSession}
               onImportLocalFiles={handleImportLocalAudio}
               onImportPlaylistLink={handleImportPlaylistLink}
               onTrackContextMenu={(e, track) => { e.preventDefault(); setContextMenu({ x: e.clientX, y: e.clientY, track }); }} onPlayTrack={handlePlayTrack}

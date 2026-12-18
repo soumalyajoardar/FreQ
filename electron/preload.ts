@@ -88,10 +88,12 @@ export interface ElectronAPI {
     Promise<{ streamUrl: string; fromCache: boolean; expiresAtMs?: number | null }>;
   getYtDlpStatus: () => Promise<YtDlpStatus>;
   checkYtDlpUpdate: () => Promise<YtDlpStatus>;
-  getCanvasVideo: (payload: { videoId?: string; title?: string; artist?: string }) => Promise<{ videoUrl: string | null; fromCache: boolean }>;
   invalidateStreamUrl: (videoId: string) => Promise<void>;
   downloadTrack: (videoId: string) => Promise<{ path: string; sizeBytes: number; fromCache: boolean }>;
   pickLocalAudio: () => Promise<Array<{ path: string; sizeBytes: number; originalName: string; title?: string; artist?: string; durationMs?: number }>>;
+  routeAppToDevice?: (deviceName: string) => Promise<{ ok: boolean; error?: string }>;
+  installVbCable?: () => Promise<{ ok: boolean; error?: string }>;
+  onVbCableProgress?: (callback: (data: { phase: string; pct?: number }) => void) => () => void;
   deleteDownloadedFile: (filePath: string) => Promise<{ success: boolean }>;
   fileExists: (filePath: string) => Promise<boolean>;
   importPlaylistLink: (url: string) => Promise<{
@@ -199,11 +201,18 @@ const api: ElectronAPI = {
     ipcRenderer.invoke('get-stream-url', videoId, opts),
   getYtDlpStatus: () => ipcRenderer.invoke('yt-dlp-status'),
   checkYtDlpUpdate: () => ipcRenderer.invoke('yt-dlp-check-update'),
-  getCanvasVideo: (payload: { videoId?: string; title?: string; artist?: string }) =>
-    ipcRenderer.invoke('get-canvas-video', payload),
   invalidateStreamUrl: (videoId: string) => ipcRenderer.invoke('invalidate-stream', videoId),
   downloadTrack: (videoId: string) => ipcRenderer.invoke('download-track', videoId),
   pickLocalAudio: () => ipcRenderer.invoke('pick-local-audio'),
+  routeAppToDevice: (deviceName: string) => ipcRenderer.invoke('route-app-to-device', deviceName),
+  installVbCable: () => ipcRenderer.invoke('install-vbcable'),
+  onVbCableProgress: (callback: (data: { phase: string; pct?: number }) => void) => {
+    const subscription = (_event: any, data: { phase: string; pct?: number }) => callback(data);
+    ipcRenderer.on('vbcable-progress', subscription);
+    return () => {
+      ipcRenderer.removeListener('vbcable-progress', subscription);
+    };
+  },
   deleteDownloadedFile: (filePath: string) => ipcRenderer.invoke('delete-downloaded-file', filePath),
   fileExists: (filePath: string) => ipcRenderer.invoke('file-exists', filePath),
   importPlaylistLink: (url: string) => ipcRenderer.invoke('import-playlist-link', url),

@@ -4,6 +4,7 @@ import { MediaTrack } from '../types';
 import { ytMusicService } from '../services/ytmusic';
 import { audioEngine } from '../services/audioEngine';
 import { SquareArt } from './SquareArt';
+import { VirtualCableSetup } from './VirtualCableSetup';
 import { useExitTransition } from './useExitTransition';
 
 interface GlobalSearchProps {
@@ -28,6 +29,7 @@ export const GlobalSearch: React.FC<GlobalSearchProps> = React.memo(({
   const [outputOpen, setOutputOpen] = useState(false);
   const [outputDevices, setOutputDevices] = useState<MediaDeviceInfo[]>([]);
   const [outputId, setOutputId] = useState(() => audioEngine.getOutputDeviceId());
+  const [dualOutput, setDualOutput] = useState(() => audioEngine.isDualOutputEnabled());
   const inputRef = useRef<HTMLInputElement>(null);
   const searchFormRef = useRef<HTMLFormElement>(null);
   const outputRef = useRef<HTMLDivElement>(null);
@@ -376,6 +378,11 @@ export const GlobalSearch: React.FC<GlobalSearchProps> = React.memo(({
                     onClick={async () => {
                       setOutputId(device.deviceId);
                       await audioEngine.setOutputDevice(device.deviceId);
+                      // Virtual cables (VB-CABLE etc.): route this app session
+                      // to the cable so voice apps can record the music.
+                      if (audioEngine.isVirtualOutputLabel(outputLabel(device, index)) && window.electronAPI?.routeAppToDevice) {
+                        await window.electronAPI.routeAppToDevice(outputLabel(device, index)).catch(() => {});
+                      }
                       setOutputOpen(false);
                     }}
                   >
@@ -385,7 +392,37 @@ export const GlobalSearch: React.FC<GlobalSearchProps> = React.memo(({
                   </button>
                 );
               })}
-              <span className="fq-output-note">Switches playback instantly between speakers, headphones and virtual devices.</span>
+              {(() => {
+                const cable = outputDevices.find(d => audioEngine.isVirtualOutputLabel(outputLabel(d, 0)));
+                if (!cable) return null;
+                const cableLabel = outputLabel(cable, outputDevices.indexOf(cable));
+                return (
+                  <button
+                    type="button"
+                    role="menuitemcheckbox"
+                    aria-checked={dualOutput}
+                    className={`fq-output-item${dualOutput ? ' is-active' : ''}`}
+                    onClick={async () => {
+                      const next = !dualOutput;
+                      setDualOutput(next);
+                      await audioEngine.setDualOutput(next, cable.deviceId);
+                      setOutputOpen(false);
+                    }}
+                  >
+                    {renderDeviceIcon(cableLabel, 13)}
+                    <span>Both outputs (headphones + {cableLabel})</span>
+                    {dualOutput && <Check size={13} color="var(--accent-cyan)" />}
+                  </button>
+                );
+              })()}
+              <span className="fq-output-note">
+                {outputDevices.some(d => audioEngine.isVirtualOutputLabel(outputLabel(d, 0)))
+                  ? 'Virtual cable found: selecting it sends FreQ audio into the cable for voice apps. "Both outputs" keeps your headphones live too.'
+                  : 'No virtual cable yet — set one up in one click, then pick it here.'}
+              </span>
+              <div style={{ padding: '2px 10px 8px' }}>
+                <VirtualCableSetup compact />
+              </div>
             </div>
           )}
         </div>

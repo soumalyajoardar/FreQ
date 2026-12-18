@@ -1408,18 +1408,10 @@ img { image-rendering: auto; content-visibility: auto; }
     radial-gradient(120% 90% at 50% 0%, rgba(255, 255, 255, 0.06), transparent 62%),
     radial-gradient(100% 100% at 50% 100%, rgba(0, 0, 0, 0.42), transparent 62%);
 }
-.fq-np-root.is-canvas-mode .np-vignette {
-  background: linear-gradient(180deg, rgba(6, 6, 10, 0.52) 0%, rgba(6, 6, 10, 0.22) 45%, rgba(6, 6, 10, 0.72) 100%);
-}
 .np-scrim {
   background-color: rgba(7, 7, 10, 0.28);
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
-}
-.fq-np-root.is-canvas-mode .np-scrim {
-  background-color: rgba(7, 7, 10, 0.14);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
 }
 .np-icon-btn {
   width: 40px;
@@ -1455,20 +1447,8 @@ img { image-rendering: auto; content-visibility: auto; }
   background-color: #101015;
   box-shadow: 0 26px 64px rgba(0, 0, 0, 0.7);
 }
-.fq-np-root.is-canvas-mode .np-art-frame {
-  box-shadow: 0 26px 72px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(var(--accent-rgb), 0.35);
-}
 .np-art-glow {
   filter: blur(28px) brightness(0.65) saturate(1.4);
-}
-.np-canvas-badge {
-  background-color: rgba(8, 8, 12, 0.72);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  color: rgba(255, 255, 255, 0.78);
-}
-.np-canvas-badge.is-on {
-  border-color: rgba(var(--accent-rgb), 0.45);
-  color: #fff;
 }
 .np-title { color: #fff; }
 .np-play-btn {
