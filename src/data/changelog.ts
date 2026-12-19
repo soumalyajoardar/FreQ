@@ -13,6 +13,16 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '4.1.8',
+    date: '2026-12-19',
+    title: 'Branded startup splash, Listen Together speaker groups & searched-song fallbacks',
+    items: [
+      'New startup animation: FreQ loads with the logo, pulsing glow and equalizer bars over "FreQ by Origin Studios" for about five seconds before fading into the app.',
+      'Listen Together speaker groups: turn a party into synced stereo speakers. Choose Speaker group, press Sync now, and assign each device Left, Right or Full; everyone starts together cleanly.',
+      'Fallback playback keeps your song identity: when an upload cannot be fetched, a working alternate upload plays the audio while the searched title, artist, album and thumbnail stay displayed everywhere, including saved playlists.',
+    ],
+  },
+  {
     version: '4.1.7',
     date: '2026-12-18',
     title: 'Playlist cover collages, session playlists, virtual cable output & Canvas removed',

@@ -436,29 +436,42 @@ export class LibraryStore {
     }
   }
 
-  /** Replaces an unavailable/broken playlist entry with a verified working upload. */
+  /**
+   * Remembers a verified working alternate upload for a broken playlist
+   * entry WITHOUT changing its display identity. The searched song's title,
+   * artist, album and artwork always stay; only the hidden audioFallbackId
+   * is stored so future plays resolve the working upload directly.
+   * When the saved entry has no usable searched metadata at all (blank /
+   * "Song unavailable"), the replacement's metadata fills the gaps, but the
+   * entry id and any existing artwork are still preserved.
+   */
   public healPlaylistTrack(oldTrackId: string, replacement: MediaTrack) {
-    if (!oldTrackId || !replacement?.id) return;
+    if (!oldTrackId || !replacement?.id || replacement.id === oldTrackId) return;
     let changed = false;
     for (const pl of this.userPlaylists) {
       for (let i = 0; i < pl.tracks.length; i += 1) {
         const t = pl.tracks[i];
         if (t.id !== oldTrackId) continue;
-        const preserveMeta =
-          !!t.title?.trim() &&
-          !/^song unavailable$/i.test(t.title.trim()) &&
-          !/^\[?(deleted|private|unavailable)/i.test(t.title.trim());
-        pl.tracks[i] = {
-          ...replacement,
-          title: preserveMeta ? t.title : replacement.title,
-          artist:
-            preserveMeta && t.artist && !/^(unknown artist|unavailable on youtube)$/i.test(t.artist.trim())
-              ? t.artist
-              : replacement.artist,
-          album: preserveMeta && t.album ? t.album : replacement.album,
+        const usableTitle = (v?: string) => {
+          const s = (v || '').trim();
+          return !!s && !/^song unavailable$/i.test(s) && !/^unknown title$/i.test(s) && !/^\[?(deleted|private|unavailable)\b/i.test(s);
+        };
+        const usableArtist = (v?: string) => {
+          const s = (v || '').trim();
+          return !!s && !/^(unknown artist|unavailable on youtube|soundcloud)$/i.test(s);
+        };
+        const next: MediaTrack = {
+          ...t,
+          title: usableTitle(t.title) ? t.title : replacement.title,
+          artist: usableArtist(t.artist) ? t.artist : replacement.artist,
+          album: t.album && t.album.trim() ? t.album : replacement.album,
+          artworkUrl: t.artworkUrl && t.artworkUrl.trim() ? t.artworkUrl : replacement.artworkUrl,
+          durationSeconds: t.durationSeconds && t.durationSeconds > 0 ? t.durationSeconds : replacement.durationSeconds,
+          audioFallbackId: replacement.id,
           unavailable: undefined,
           unavailableReason: undefined,
         };
+        pl.tracks[i] = next;
         changed = true;
       }
     }

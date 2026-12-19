@@ -7,6 +7,8 @@ export interface PartyMember {
   isHost: boolean;
   joinedAt: number;
   avatarColor: string;
+  /** Speaker-group channel assigned by the host. Missing = full stereo. */
+  speakerChannel?: SpeakerChannel;
 }
 
 export interface RecentParty {
@@ -30,6 +32,16 @@ export type PartyStatus = 'idle' | 'connecting' | 'connected' | 'error';
 // parties omit the secret — the 4-digit code is the only way in.
 export type PartyPrivacy = 'public' | 'private';
 
+export type SpeakerChannel = 'left' | 'right' | 'full';
+
+export interface SpeakerSyncPayload {
+  /** Epoch-ms instant (host clock) at which position=startPositionSec. */
+  startAtMs: number;
+  startPositionSec: number;
+  isPlaying: boolean;
+  speakerMode: boolean;
+}
+
 export interface PartySyncEvent {
   type:
     | 'track'
@@ -41,7 +53,9 @@ export interface PartySyncEvent {
     | 'memberLeft'
     | 'kicked'
     | 'hostEnded'
-    | 'hostChanged';
+    | 'hostChanged'
+    | 'speakerSync'
+    | 'speakerChannel';
   track?: MediaTrack;
   /** Host's upcoming track, sent ahead in the last 30s so guests can pre-resolve its stream. */
   nextTrack?: MediaTrack | null;
@@ -51,6 +65,9 @@ export interface PartySyncEvent {
   reaction?: PartyReaction;
   member?: PartyMember;
   previousHostId?: string;
+  speakerSync?: SpeakerSyncPayload;
+  speakerChannel?: SpeakerChannel;
+  speakerMode?: boolean;
   reason?: string;
 }
 
@@ -559,6 +576,8 @@ export class PartyService {
       hostEpoch: this.hostEpoch,
       members: this.members,
       privacy: this.privacy,
+          speakerMode: this.speakerMode,
+          speakerMode: this.speakerMode,
       currentTrack: this.currentTrack,
       isPlaying: this.isPlaying,
       position: livePos,
@@ -643,6 +662,77 @@ export class PartyService {
       senderId: this.myMemberId,
     });
     this.notifySync({ type: 'reaction', reaction });
+  }
+
+
+  // --- Speaker group (stereo speakers from party devices) ---
+  private speakerMode: boolean = false;
+
+  public isSpeakerMode(): boolean {
+    return this.speakerMode;
+  }
+
+  public getMySpeakerChannel(): SpeakerChannel {
+    const me = this.members.find(m => m.id === this.myMemberId);
+    return me?.speakerChannel || 'full';
+  }
+
+  /** Host-only: toggle speaker group mode for the whole room. */
+  public setSpeakerMode(on: boolean) {
+    if (!this.isHost || !this.partyCode || this.status !== 'connected') return;
+    this.speakerMode = !!on;
+    this.publish({
+      type: 'SPEAKER_MODE',
+      speakerMode: this.speakerMode,
+      hostEpoch: this.hostEpoch,
+      timestamp: Date.now(),
+      senderId: this.myMemberId,
+    });
+    this.notifyState();
+    if (this.speakerMode) this.broadcastSpeakerSync();
+  }
+
+  /** Host-only: assign a member's speaker channel (left/right/full). */
+  public setMemberSpeakerChannel(memberId: string, channel: SpeakerChannel) {
+    if (!this.isHost || !this.partyCode || this.status !== 'connected') return;
+    this.members = this.members.map(m => (m.id === memberId ? { ...m, speakerChannel: channel } : m));
+    this.publish({
+      type: 'SPEAKER_CHANNEL',
+      targetMemberId: memberId,
+      speakerChannel: channel,
+      hostEpoch: this.hostEpoch,
+      timestamp: Date.now(),
+      senderId: this.myMemberId,
+    });
+    this.broadcastStateSync();
+    this.notifyState();
+  }
+
+  /**
+   * Host-only: broadcast a scheduled-start sync. Everyone pre-resolves the
+   * track, then starts at startAtMs, so playback lines up sample-cleanly
+   * instead of stacking network delays on top of each other.
+   */
+  public broadcastSpeakerSync() {
+    if (!this.isHost || !this.partyCode || this.status !== 'connected') return;
+    const now = Date.now();
+    const payload: SpeakerSyncPayload = {
+      startAtMs: now + 2500,
+      startPositionSec: this.getCurrentPosition(),
+      isPlaying: this.isPlaying,
+      speakerMode: this.speakerMode,
+    };
+    if (!this.isPlaying) {
+      payload.startAtMs = now;
+    }
+    this.publish({
+      type: 'SPEAKER_SYNC',
+      speakerSync: payload,
+      hostEpoch: this.hostEpoch,
+      timestamp: now,
+      senderId: this.myMemberId,
+    });
+    this.notifySync({ type: 'speakerSync', speakerSync: payload });
   }
 
   // --- Host Heartbeat & Periodic Sync ---
@@ -1353,6 +1443,38 @@ export class PartyService {
         if (now - this.lastTrackSyncReplyAt < 1000) return;
         this.lastTrackSyncReplyAt = now;
         this.broadcastTrackChange(this.currentTrack, this.getCurrentPosition(), this.isPlaying);
+        break;
+      }
+
+      case 'SPEAKER_MODE': {
+        if (this.isHost) return;
+        if (typeof payload.hostEpoch === 'number' && payload.hostEpoch < this.hostEpoch) return;
+        this.speakerMode = !!payload.speakerMode;
+        this.notifyState();
+        this.notifySync({ type: 'speakerSync', speakerSync: { startAtMs: Date.now(), startPositionSec: this.position, isPlaying: this.isPlaying, speakerMode: this.speakerMode } });
+        break;
+      }
+
+      case 'SPEAKER_CHANNEL': {
+        if (typeof payload.hostEpoch === 'number' && payload.hostEpoch < this.hostEpoch) return;
+        const channel = payload.speakerChannel === 'left' || payload.speakerChannel === 'right' ? payload.speakerChannel : 'full';
+        this.members = this.members.map(m => (m.id === payload.targetMemberId ? { ...m, speakerChannel: channel as SpeakerChannel } : m));
+        this.notifyState();
+        if (payload.targetMemberId === this.myMemberId) {
+          this.notifySync({ type: 'speakerChannel', speakerChannel: channel as SpeakerChannel });
+        }
+        break;
+      }
+
+      case 'SPEAKER_SYNC': {
+        if (this.isHost) return;
+        if (typeof payload.hostEpoch === 'number' && payload.hostEpoch < this.hostEpoch) return;
+        const sync = payload.speakerSync as SpeakerSyncPayload | undefined;
+        if (!sync || typeof sync.startAtMs !== 'number') return;
+        this.position = Math.max(0, sync.startPositionSec || 0);
+        this.isPlaying = !!sync.isPlaying;
+        this.speakerMode = !!sync.speakerMode;
+        this.notifySync({ type: 'speakerSync', speakerSync: sync });
         break;
       }
 

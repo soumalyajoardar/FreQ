@@ -55,6 +55,24 @@ class PlaybackManager {
     }
   }
 
+  /**
+   * Resolves a track for AUDIO ONLY. If the track carries a hidden
+   * audioFallbackId (a verified working alternate upload), resolution uses
+   * that id while the caller keeps displaying the original track. Local
+   * files (mediaUri) always win over the fallback.
+   */
+  async resolveAudioSource(track: MediaTrack, opts?: { background?: boolean }): Promise<PlaybackSource> {
+    if (!track?.id) return { kind: 'unavailable' };
+    if (track.mediaUri && track.mediaUri.trim()) {
+      return { kind: 'local', url: track.mediaUri };
+    }
+    const fbId = track.audioFallbackId?.trim();
+    if (fbId && fbId !== track.id) {
+      return this.resolveSource({ ...track, id: fbId, mediaUri: undefined }, opts);
+    }
+    return this.resolveSource(track, opts);
+  }
+
   /** Cached source when fresh, else resolved + cached when playable. */
   async resolveSource(track: MediaTrack, opts?: { background?: boolean }): Promise<PlaybackSource> {
     const hit = this.sourceCache.get(track.id);

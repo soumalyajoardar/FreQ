@@ -59,6 +59,7 @@ import { audioEngine } from './services/audioEngine';
 import { playbackPosition } from './services/playbackPosition';
 import { initPowerMode, triggerHyperMode, useHyperMode } from './services/powerMode';
 import { HyperModeOverlay } from './components/HyperModeOverlay';
+import { SplashIntro } from './components/SplashIntro';
 import { partyService, PartyMember, PartyPrivacy } from './services/partyService';
 import { DownloadedTrack, FollowedArtist, libraryStore, LibraryStore, PlayStatEntry } from './services/libraryStore';
 import { formatBytes, probeAudioDurationSeconds, toFileUrl, withLocalFile } from './services/downloads';
@@ -1187,7 +1188,7 @@ export const App: React.FC = () => {
       const attemptDirectStart = async (): Promise<boolean> => {
         for (let attempt = 0; attempt < 2; attempt += 1) {
           if (token !== loadTokenRef.current) return false;
-          const resolved = await playbackManager.resolveSource(track);
+          const resolved = await playbackManager.resolveAudioSource(track);
           const resolvedUrl = isPlayableSource(resolved) ? sourceUrlOf(resolved) : null;
           if (!resolvedUrl) {
             lastError = new Error(`No playable source for ${track.id}`);
@@ -1223,14 +1224,17 @@ export const App: React.FC = () => {
             const alt = await resolveAlternateUpload(track, token);
             if (!alt || token !== loadTokenRef.current) break;
             try {
-              await audioEngine.loadAndPlay(alt.url, alt.track, startAtSec);
-              activeTrack = alt.track;
-              setQueue(prev => prev.map(t => (t.id === track.id ? alt.track : t)));
-              setCurrentTrack(alt.track);
+              // Display identity stays the searched track; the alternate
+              // upload contributes audio only (and a hidden fallback id).
+              const displayTrack: MediaTrack = { ...track, audioFallbackId: alt.track.id, unavailable: undefined, unavailableReason: undefined };
+              await audioEngine.loadAndPlay(alt.url, displayTrack, startAtSec);
+              activeTrack = displayTrack;
+              setQueue(prev => prev.map(t => (t.id === track.id ? displayTrack : t)));
+              setCurrentTrack(displayTrack);
+              libraryStore.healPlaylistTrack(track.id, alt.track);
               if (track.unavailable) {
-                libraryStore.healPlaylistTrack(track.id, alt.track);
+                libraryStore.markTrackUnavailable(track.id, false);
               }
-              libraryStore.recordPlayed(alt.track);
               pushToast(
                 track.unavailable ? `Fetched “${track.title}” from YouTube` : `Playing alternate upload of “${track.title}”`,
                 'info',
@@ -2120,6 +2124,51 @@ export const App: React.FC = () => {
         return;
       }
 
+
+      if (ev.type === 'speakerChannel') {
+        audioEngine.setSpeakerChannel(ev.speakerChannel === 'left' || ev.speakerChannel === 'right' ? ev.speakerChannel : null);
+        return;
+      }
+
+      if (ev.type === 'speakerSync' && ev.speakerSync) {
+        const sync = ev.speakerSync;
+        partyPlaybackDesiredRef.current = sync.isPlaying;
+        if (!sync.isPlaying) {
+          audioEngine.pause();
+          audioEngine.setSyncRateMultiplier(1.0);
+          setIsPlaying(false);
+          audioEngine.seek(sync.startPositionSec);
+          setLivePosition(sync.startPositionSec);
+          return;
+        }
+        // Scheduled start: pre-resolve, park paused at the start position,
+        // then press play exactly at startAtMs so every device lands together.
+        const trackNow = currentTrackRef.current;
+        const start = async () => {
+          if (!trackNow || trackNow.id !== currentTrackRef.current?.id) {
+            const t = currentTrackRef.current;
+            if (t) {
+              try {
+                await playbackManager.resolveSource(t);
+              } catch {}
+              audioEngine.seek(sync.startPositionSec);
+            }
+          }
+          const waitMs = sync.startAtMs - Date.now();
+          if (waitMs > 30) {
+            audioEngine.pause();
+            setIsPlaying(false);
+            await new Promise(r => setTimeout(r, waitMs));
+          }
+          if (!partyService.isInParty()) return;
+          audioEngine.seek(sync.startPositionSec + Math.max(0, Math.min(1, (Date.now() - sync.startAtMs) / 1000)));
+          audioEngine.setSyncRateMultiplier(1.0);
+          audioEngine.play().catch(() => {});
+        };
+        void start();
+        return;
+      }
+
       // Host broadcasts, so ignore playback sync events aimed at guests
       if (partyService.getIsHost()) return;
 
@@ -2276,6 +2325,7 @@ export const App: React.FC = () => {
       setPartyMembers(nextMembers);
       setPartyMembersCount(nextMembers.length);
       setPartyPrivacy(partyService.getPrivacy());
+      audioEngine.setSpeakerChannel(partyService.getMySpeakerChannel());
     });
 
     return () => {
@@ -3061,6 +3111,7 @@ export const App: React.FC = () => {
         </Suspense>
       )}
       <HyperModeOverlay />
+      <SplashIntro />
       {!isOnline && (
         <div className="fq-offline-banner" role="status" aria-live="polite">
           <WifiOff size={15} className="fq-offline-banner-icon" />

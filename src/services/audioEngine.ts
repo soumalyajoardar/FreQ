@@ -110,6 +110,10 @@ class AudioEngine {
   private eqGains: number[] = [0, 0, 0, 0, 0];
   // Stereo balance (-1 left … +1 right). Center-forced in Normal.
   private balance: number = 0;
+  // Speaker group channel (party devices acting as stereo speakers).
+  // Overrides balance entirely: 'left'/'right' hard-pan via the panner,
+  // 'full' leaves the normal balance behavior untouched.
+  private speakerChannelOverride: 'left' | 'right' | 'full' | null = null;
   // Auto volume leveling on/off. Bypassed in Normal.
   private autoLevel: boolean = false;
   // Per-track volume trim in dB (normalization). Ignored in Normal.
@@ -1067,6 +1071,14 @@ class AudioEngine {
     return this.balance;
   }
 
+  /** Party speaker assignment: hard L/R pan (overrides balance) or null to clear. */
+  public setSpeakerChannel(channel: 'left' | 'right' | 'full' | null) {
+    const next = channel === 'left' || channel === 'right' ? channel : null;
+    if (this.speakerChannelOverride === next) return;
+    this.speakerChannelOverride = next;
+    this.applyBalance();
+  }
+
   // Auto volume leveling. Bypassed in Normal.
   public setAutoLevel(on: boolean) {
     const next = !!on;
@@ -1185,7 +1197,7 @@ class AudioEngine {
   // Stereo balance. Normal forces center (pure).
   private applyBalance() {
     if (!this.audioCtx || !this.panNode) return;
-    const pan = (this.hyperBypass || this.audioMode === 'NORMAL') ? 0 : Math.min(1, Math.max(-1, this.balance));
+    const pan = this.speakerChannelOverride === 'left' ? -1 : this.speakerChannelOverride === 'right' ? 1 : (this.hyperBypass || this.audioMode === 'NORMAL') ? 0 : Math.min(1, Math.max(-1, this.balance));
     this.panNode.pan.setTargetAtTime(pan, this.audioCtx.currentTime, 0.05);
   }
 

@@ -9,6 +9,10 @@ export interface MediaTrack {
   provider?: string;
   unavailable?: boolean;
   unavailableReason?: string;
+  /** Hidden audio fallback: an alternate upload that actually plays when the
+   *  primary upload is dead. Display identity never changes; only stream
+   *  resolution uses this id. Persisted with saved playlists. */
+  audioFallbackId?: string | null;
 }
 
 export type AudioMode = 'NORMAL' | 'SNR' | 'NIGHTCORE';
