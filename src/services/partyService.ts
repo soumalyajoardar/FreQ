@@ -718,7 +718,7 @@ export class PartyService {
     const now = Date.now();
     const payload: SpeakerSyncPayload = {
       startAtMs: now + 2500,
-      startPositionSec: this.getCurrentPosition(),
+      startPositionSec: this.isPlaying ? this.getCurrentPosition() + 2.5 : this.getCurrentPosition(),
       isPlaying: this.isPlaying,
       speakerMode: this.speakerMode,
     };
@@ -732,7 +732,8 @@ export class PartyService {
       timestamp: now,
       senderId: this.myMemberId,
     });
-    this.notifySync({ type: 'speakerSync', speakerSync: payload });
+    // Intentionally NOT notifySync locally: the host keeps playing
+    // uninterrupted; only guests react to the scheduled start.
   }
 
   // --- Host Heartbeat & Periodic Sync ---
@@ -1451,7 +1452,6 @@ export class PartyService {
         if (typeof payload.hostEpoch === 'number' && payload.hostEpoch < this.hostEpoch) return;
         this.speakerMode = !!payload.speakerMode;
         this.notifyState();
-        this.notifySync({ type: 'speakerSync', speakerSync: { startAtMs: Date.now(), startPositionSec: this.position, isPlaying: this.isPlaying, speakerMode: this.speakerMode } });
         break;
       }
 

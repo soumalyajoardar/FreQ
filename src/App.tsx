@@ -2131,28 +2131,38 @@ export const App: React.FC = () => {
       }
 
       if (ev.type === 'speakerSync' && ev.speakerSync) {
+        // The host must never react to its own scheduled sync.
+        if (partyService.getIsHost()) return;
         const sync = ev.speakerSync;
         partyPlaybackDesiredRef.current = sync.isPlaying;
+        const nowMs = Date.now();
+        // Projected host position right now (scheduled starts are in the future).
+        const projectedPos = sync.startPositionSec + (sync.isPlaying ? Math.max(0, (nowMs - sync.startAtMs) / 1000) : 0);
         if (!sync.isPlaying) {
           audioEngine.pause();
           audioEngine.setSyncRateMultiplier(1.0);
           setIsPlaying(false);
-          audioEngine.seek(sync.startPositionSec);
-          setLivePosition(sync.startPositionSec);
+          audioEngine.seek(projectedPos);
+          setLivePosition(projectedPos);
           return;
         }
-        // Scheduled start: pre-resolve, park paused at the start position,
-        // then press play exactly at startAtMs so every device lands together.
         const trackNow = currentTrackRef.current;
         const start = async () => {
-          if (!trackNow || trackNow.id !== currentTrackRef.current?.id) {
-            const t = currentTrackRef.current;
-            if (t) {
-              try {
-                await playbackManager.resolveSource(t);
-              } catch {}
-              audioEngine.seek(sync.startPositionSec);
+          // Pre-resolve only when the loaded track differs; never pause a
+          // device that is already on the right track and playing.
+          if (trackNow && trackNow.id === currentTrackRef.current?.id && isPlayingRef.current) {
+            const drift = projectedPos - audioEngine.getCurrentTime();
+            if (Math.abs(drift) <= 0.35) {
+              audioEngine.syncDrift(projectedPos);
+              setLivePosition(audioEngine.getCurrentTime());
+              return;
             }
+          }
+          const t = currentTrackRef.current;
+          if (t) {
+            try {
+              await playbackManager.resolveAudioSource(t);
+            } catch {}
           }
           const waitMs = sync.startAtMs - Date.now();
           if (waitMs > 30) {
@@ -2161,7 +2171,8 @@ export const App: React.FC = () => {
             await new Promise(r => setTimeout(r, waitMs));
           }
           if (!partyService.isInParty()) return;
-          audioEngine.seek(sync.startPositionSec + Math.max(0, Math.min(1, (Date.now() - sync.startAtMs) / 1000)));
+          const aheadSec = Math.max(0, Math.min(1, (Date.now() - sync.startAtMs) / 1000));
+          audioEngine.seek(sync.startPositionSec + aheadSec);
           audioEngine.setSyncRateMultiplier(1.0);
           audioEngine.play().catch(() => {});
         };

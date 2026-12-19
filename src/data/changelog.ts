@@ -13,6 +13,14 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '4.1.9',
+    date: '2026-12-20',
+    title: 'Listen Together sync lag fixed',
+    items: [
+      'Fixed Listen Together devices lagging behind after Speaker Group arrived: scheduled syncs no longer pause the host or seek guests to stale positions, and already-synced devices keep playing with only gentle drift corrections.',
+    ],
+  },
+  {
     version: '4.1.8',
     date: '2026-12-19',
     title: 'Branded startup splash, Listen Together speaker groups & searched-song fallbacks',
