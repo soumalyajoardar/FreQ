@@ -64,6 +64,9 @@ interface PlayerBarProps {
   onToggleMute: () => void;
   onToggleShuffle: () => void;
   onToggleRepeat: () => void;
+  loopRange?: { start: number; end: number } | null;
+  loopPendingStart?: number | null;
+  onToggleLoopSection?: () => void;
   onToggleLike: () => void;
   onOpenNowPlaying: () => void;
   onToggleLyrics?: () => void;
@@ -89,7 +92,9 @@ const PlayerTimeline: React.FC<{
   duration: number;
   lock: boolean;
   onSeek: (seconds: number) => void;
-}> = ({ duration, lock, onSeek }) => {
+  loopRange?: { start: number; end: number } | null;
+  loopPendingStart?: number | null;
+}> = ({ duration, lock, onSeek, loopRange = null, loopPendingStart = null }) => {
   const position = usePlaybackPosition();
   const [isSeeking, setIsSeeking] = useState(false);
   const [seekVal, setSeekVal] = useState(0);
@@ -107,6 +112,8 @@ const PlayerTimeline: React.FC<{
         value={displayPosition}
         max={duration}
         disabled={lock}
+        loopRange={loopRange}
+        loopPendingStart={loopPendingStart}
         ariaLabel="Seek track position"
         onSeek={lock ? () => {} : onSeek}
         onScrub={lock ? undefined : v => setSeekVal(v)}
@@ -142,6 +149,9 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(({
   onToggleMute,
   onToggleShuffle,
   onToggleRepeat,
+  loopRange = null,
+  loopPendingStart = null,
+  onToggleLoopSection,
   onToggleLike,
   onOpenNowPlaying,
   onToggleLyrics,
@@ -184,6 +194,18 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(({
   };
 
   const lock = isPartyGuest;
+  const loopDisabled = lock || !!isInParty || !currentTrack || !onToggleLoopSection;
+  const loopActive = !!loopRange;
+  const loopArmed = !loopActive && loopPendingStart !== null && loopPendingStart !== undefined;
+  const loopTitle = loopDisabled
+    ? isInParty
+      ? 'Loop section is unavailable in Listen Together'
+      : 'Loop section'
+    : loopActive
+      ? `Looping ${formatTime(loopRange!.start)} to ${formatTime(loopRange!.end)}. Click to clear`
+      : loopArmed
+        ? `Loop start set at ${formatTime(loopPendingStart!)}. Click to set the end`
+        : 'Loop a section: click to set the start, click again to set the end';
 
   const art = currentTrack?.artworkUrl;
 
@@ -340,6 +362,23 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(({
               </button>
 
               <button
+                onClick={loopDisabled ? undefined : onToggleLoopSection}
+                disabled={loopDisabled}
+                title={loopTitle}
+                aria-pressed={loopActive}
+                aria-label={loopTitle}
+                className={`fq-ctrl${loopActive ? ' is-on' : ''}`}
+                style={{
+                  opacity: loopDisabled ? 0.35 : 1,
+                  cursor: loopDisabled ? 'not-allowed' : 'pointer',
+                  color: loopArmed && !loopDisabled ? '#f59e0b' : undefined,
+                  padding: '2px 3px',
+                }}
+              >
+                <span style={{ fontSize: '10px', fontWeight: 800, letterSpacing: '0.04em', fontVariantNumeric: 'tabular-nums' }}>A-B</span>
+              </button>
+
+              <button
                 onClick={lock ? undefined : onStop}
                 disabled={lock}
                 title={lock ? 'Controlled by the party host' : 'Stop'}
@@ -351,7 +390,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(({
             </div>
           </div>
 
-          <PlayerTimeline duration={duration} lock={lock} onSeek={onSeek} />
+          <PlayerTimeline duration={duration} lock={lock} onSeek={onSeek} loopRange={loopRange} loopPendingStart={loopPendingStart} />
         </div>
 
         {/* Utilities */}

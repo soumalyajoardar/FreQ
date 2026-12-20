@@ -40,6 +40,8 @@ export interface SpeakerSyncPayload {
   startPositionSec: number;
   isPlaying: boolean;
   speakerMode: boolean;
+  /** Host audio output latency (seconds) so guests can align audible sound. */
+  hostLatencySec?: number;
 }
 
 export interface PartySyncEvent {
@@ -62,6 +64,7 @@ export interface PartySyncEvent {
   isPlaying?: boolean;
   position?: number;
   timestamp?: number;
+  hostLatencySec?: number;
   reaction?: PartyReaction;
   member?: PartyMember;
   previousHostId?: string;
@@ -135,6 +138,32 @@ export class PartyService {
   private activeBroker: string = PRIMARY_BROKER;
   private positionGetter: (() => number) | null = null;
   private nextTrackGetter: (() => MediaTrack | null) | null = null;
+  private outputLatencyGetter: (() => number) | null = null;
+  private msgSeq: number = 0;
+  private seenMsgIds: string[] = [];
+  private seenMsgIdSet: Set<string> = new Set();
+  // Host-clock sync (NTP-style pings over MQTT and the LAN link):
+  // clockOffsetMs = hostClock - localClock.
+  private clockOffsetMs: number = 0;
+  private clockRttMs: number = 9999;
+  private clockSynced: boolean = false;
+  private clockSamples: Array<{ offset: number; rtt: number }> = [];
+  private clockPingTimer: ReturnType<typeof setInterval> | null = null;
+  private clockPingSeq: number = 0;
+  private pendingClockPings: Map<string, number> = new Map();
+  // Local Wi-Fi direct sync channel. Host (PC): embedded WebSocket server via
+  // Electron main. Guest: browser WebSocket to the host's LAN address.
+  private lanInfo: { port: number; addresses: string[] } | null = null;
+  private lanHostActive: boolean = false;
+  private lanHostUnsubs: Array<() => void> = [];
+  private lanClientCount: number = 0;
+  private lanLastClientSyncAt: number = 0;
+  private lanFastTimer: ReturnType<typeof setInterval> | null = null;
+  private lanGuestSocket: WebSocket | null = null;
+  private lanGuestConnecting: boolean = false;
+  private lanProbeTimer: ReturnType<typeof setInterval> | null = null;
+  private lanProbeSeq: number = 0;
+  private lanLastProbeReplyAt: number = 0;
   private lastTrackSyncAskAt: number = 0;
   private lastTrackSyncReplyAt: number = 0;
 
@@ -300,6 +329,60 @@ export class PartyService {
     this.nextTrackGetter = getter;
   }
 
+  public setOutputLatencyGetter(getter: () => number) {
+    this.outputLatencyGetter = getter;
+  }
+
+  public getHostAudioLatencySec(): number {
+    if (this.outputLatencyGetter) {
+      try {
+        const v = this.outputLatencyGetter();
+        if (typeof v === 'number' && Number.isFinite(v)) return Math.max(0, Math.min(0.3, v));
+      } catch {}
+    }
+    return 0;
+  }
+
+  /** hostClock - localClock in ms, measured with NTP-style pings. */
+  public getClockOffsetMs(): number {
+    return this.clockOffsetMs;
+  }
+
+  public isClockSynced(): boolean {
+    return this.clockSynced;
+  }
+
+  public getClockRttMs(): number {
+    return this.clockRttMs;
+  }
+
+  public hostTimeToLocalMs(hostMs: number): number {
+    return hostMs - this.clockOffsetMs;
+  }
+
+  /** Project the host's playback position to "right now" on this device. */
+  public projectHostPosition(hostPos: number, hostTimestampMs: number, isPlaying: boolean): number {
+    if (!isPlaying) return hostPos;
+    const hostNow = Date.now() + this.clockOffsetMs;
+    const elapsedSec = Math.max(0, Math.min(6, (hostNow - hostTimestampMs) / 1000));
+    return hostPos + elapsedSec;
+  }
+
+  /** True when this device is on the low-latency local Wi-Fi sync link. */
+  public isLanDirect(): boolean {
+    return this.isHost
+      ? this.lanHostActive && this.lanClientCount > 0
+      : !!this.lanGuestSocket && this.lanGuestSocket.readyState === 1;
+  }
+
+  private getElectronApi(): any {
+    try {
+      return typeof window !== 'undefined' ? (window as any).electronAPI : null;
+    } catch {
+      return null;
+    }
+  }
+
   /**
    * The upcoming track to announce to guests, but only inside the last 30s
    * of the current track (the same window the host uses to warm its own next
@@ -390,6 +473,7 @@ export class PartyService {
       await this.connectMqtt(code);
       this.status = 'connected';
       this.startHostHeartbeat();
+      void this.startLanHost();
       this.saveRecentParty({ code, hostName: this.myName, isHost: true, timestamp: Date.now() });
       this.notifyState();
       return code;
@@ -487,6 +571,8 @@ export class PartyService {
 
   // --- Leave / End Party ---
   public leaveParty() {
+    this.stopClockSync();
+    this.resetLanChannel();
     if (this.heartbeatTimer) {
       globalThis.clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
@@ -576,8 +662,7 @@ export class PartyService {
       hostEpoch: this.hostEpoch,
       members: this.members,
       privacy: this.privacy,
-          speakerMode: this.speakerMode,
-          speakerMode: this.speakerMode,
+      speakerMode: this.speakerMode,
       currentTrack: this.currentTrack,
       isPlaying: this.isPlaying,
       position: livePos,
@@ -734,6 +819,337 @@ export class PartyService {
     });
     // Intentionally NOT notifySync locally: the host keeps playing
     // uninterrupted; only guests react to the scheduled start.
+  }
+
+  // --- Clock sync + local Wi-Fi direct channel ---
+  private startClockSync() {
+    this.stopClockSync();
+    if (this.isHost) return;
+    this.clockSamples = [];
+    this.clockPingTimer = setInterval(() => this.sendClockPing(), 4000);
+    this.pingClockBurst();
+  }
+
+  private pingClockBurst() {
+    if (this.isHost) return;
+    this.sendClockPing();
+    globalThis.setTimeout(() => this.sendClockPing(), 160);
+    globalThis.setTimeout(() => this.sendClockPing(), 380);
+  }
+
+  private stopClockSync() {
+    if (this.clockPingTimer) {
+      globalThis.clearInterval(this.clockPingTimer);
+      this.clockPingTimer = null;
+    }
+    this.pendingClockPings.clear();
+    this.clockSamples = [];
+    this.clockSynced = false;
+    this.clockOffsetMs = 0;
+    this.clockRttMs = 9999;
+  }
+
+  private sendClockPing() {
+    if (this.isHost || !this.partyCode || this.status !== 'connected') return;
+    const pingId = `${this.myMemberId}-${++this.clockPingSeq}`;
+    const t0 = Date.now();
+    this.pendingClockPings.set(pingId, t0);
+    if (this.pendingClockPings.size > 16) {
+      const first = this.pendingClockPings.keys().next().value;
+      if (first) this.pendingClockPings.delete(first);
+    }
+    this.publish({
+      type: 'TIME_PING',
+      pingId,
+      t0,
+      hostEpoch: this.hostEpoch,
+      timestamp: t0,
+      senderId: this.myMemberId,
+    });
+  }
+
+  private sendOverLan(json: string) {
+    try {
+      if (this.isHost) {
+        const api = this.getElectronApi();
+        if (this.lanHostActive && api?.lanHostSend) void api.lanHostSend(json);
+      } else if (this.lanGuestSocket && this.lanGuestSocket.readyState === 1) {
+        this.lanGuestSocket.send(json);
+      }
+    } catch {}
+  }
+
+  private async startLanHost() {
+    const api = this.getElectronApi();
+    // Android hosts have no embedded listener yet; MQTT + clock sync still apply.
+    if (!api?.lanHostStart) return;
+    try {
+      const res = await api.lanHostStart();
+      if (!res?.ok || !this.isHost || !this.partyCode || this.status !== 'connected') {
+        if (res?.ok) {
+          try { api.lanHostStop?.(); } catch {}
+        }
+        return;
+      }
+      this.lanHostActive = true;
+      this.lanInfo = {
+        port: res.port,
+        addresses: Array.isArray(res.addresses) ? res.addresses.filter((a: any) => typeof a === 'string' && a.length > 0) : [],
+      };
+      this.bindLanHostEvents(api);
+      this.startLanFastSync();
+      this.publish({
+        type: 'LAN_INFO',
+        lan: { ...this.lanInfo },
+        hostEpoch: this.hostEpoch,
+        timestamp: Date.now(),
+        senderId: this.myMemberId,
+      });
+      this.notifyState();
+    } catch {}
+  }
+
+  private bindLanHostEvents(api: any) {
+    if (this.lanHostUnsubs.length) return;
+    try {
+      if (api.onLanHostMessage) {
+        this.lanHostUnsubs.push(api.onLanHostMessage((json: string) => {
+          if (!this.isHost || !this.partyCode) return;
+          try {
+            const payload = JSON.parse(json);
+            this.handleIncomingMessage(payload);
+          } catch {}
+        }));
+      }
+      if (api.onLanHostClients) {
+        this.lanHostUnsubs.push(api.onLanHostClients((count: number) => {
+          if (!this.isHost) return;
+          const prev = this.lanClientCount;
+          this.lanClientCount = Math.max(0, Number(count) || 0);
+          if (this.lanClientCount > prev) {
+            this.pushImmediateSync();
+          }
+          this.notifyState();
+        }));
+      }
+    } catch {}
+  }
+
+  private stopLanHost() {
+    if (this.lanFastTimer) {
+      globalThis.clearInterval(this.lanFastTimer);
+      this.lanFastTimer = null;
+    }
+    if (this.lanHostActive) {
+      this.lanHostActive = false;
+      try { this.getElectronApi()?.lanHostStop?.(); } catch {}
+    }
+    this.lanInfo = null;
+    this.lanClientCount = 0;
+  }
+
+  private startLanFastSync() {
+    if (this.lanFastTimer) globalThis.clearInterval(this.lanFastTimer);
+    // 500 ms timeline ticks over local Wi-Fi; MQTT keeps its 2 s cadence.
+    this.lanFastTimer = setInterval(() => {
+      if (!this.isHost || !this.lanHostActive || !this.partyCode || this.status !== 'connected') return;
+      if (!this.isPlaying || this.lanClientCount <= 0) return;
+      const now = Date.now();
+      const pos = this.getCurrentPosition();
+      const json = JSON.stringify({
+        type: 'TIMELINE_SYNC',
+        position: pos,
+        isPlaying: true,
+        currentTrackId: this.currentTrack?.id || null,
+        hostLatencySec: this.getHostAudioLatencySec(),
+        hostEpoch: this.hostEpoch,
+        timestamp: now,
+        senderId: this.myMemberId,
+        msgId: `lan-${this.myMemberId}-${now.toString(36)}-${(++this.msgSeq).toString(36)}`,
+      });
+      try { this.getElectronApi()?.lanHostSend?.(json); } catch {}
+    }, 500);
+  }
+
+  private pushImmediateSync() {
+    if (!this.isHost || !this.partyCode || this.status !== 'connected') return;
+    const now = Date.now();
+    if (now - this.lanLastClientSyncAt < 250) return;
+    this.lanLastClientSyncAt = now;
+    const pos = this.getCurrentPosition();
+    if (this.isPlaying) {
+      this.publish({
+        type: 'TIMELINE_SYNC',
+        position: pos,
+        isPlaying: true,
+        currentTrackId: this.currentTrack?.id || null,
+        nextTrack: this.getNextTrackHint(pos),
+        hostEpoch: this.hostEpoch,
+        timestamp: now,
+        senderId: this.myMemberId,
+      });
+    }
+    this.publish({
+      type: 'HEARTBEAT',
+      position: pos,
+      isPlaying: this.isPlaying,
+      currentTrackId: this.currentTrack?.id || null,
+      currentTrack: this.currentTrack,
+      nextTrack: this.getNextTrackHint(pos),
+      membersCount: this.members.length,
+      members: this.members,
+      privacy: this.privacy,
+      speakerMode: this.speakerMode,
+      hostEpoch: this.hostEpoch,
+      timestamp: now,
+      senderId: this.myMemberId,
+    });
+  }
+
+  private handleLanInfo(lan: any) {
+    if (this.isHost) return;
+    if (!lan || typeof lan.port !== 'number' || !Array.isArray(lan.addresses)) return;
+    const addresses = lan.addresses.filter((a: any) => typeof a === 'string' && a.length > 0).slice(0, 8);
+    if (!addresses.length) return;
+    this.lanInfo = { port: lan.port, addresses };
+    this.connectLanGuest();
+  }
+
+  private startLanProbing() {
+    if (this.isHost || this.lanProbeTimer) return;
+    const probe = () => {
+      if (this.isHost || !this.partyCode || this.status !== 'connected') return;
+      if (this.lanGuestSocket && this.lanGuestSocket.readyState === 1) return;
+      this.publish({
+        type: 'LAN_PROBE',
+        partyCode: this.partyCode,
+        probeSeq: ++this.lanProbeSeq,
+        timestamp: Date.now(),
+        senderId: this.myMemberId,
+      });
+    };
+    this.lanProbeTimer = setInterval(probe, 3000);
+    probe();
+  }
+
+  private connectLanGuest() {
+    if (this.isHost || !this.lanInfo || !this.partyCode || this.status !== 'connected') return;
+    if (this.lanGuestSocket && this.lanGuestSocket.readyState <= 1) return;
+    if (this.lanGuestConnecting) return;
+    if (typeof WebSocket === 'undefined') return;
+    const { port, addresses } = this.lanInfo;
+    const urls = addresses.map(ip => `ws://${ip}:${port}`);
+    if (!urls.length) return;
+    this.lanGuestConnecting = true;
+    let settled = false;
+    const sockets: WebSocket[] = [];
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const cleanupLosers = (winner: WebSocket | null) => {
+      sockets.forEach(ws => {
+        if (ws === winner) return;
+        try {
+          ws.onopen = null;
+          ws.onmessage = null;
+          ws.onerror = null;
+          ws.onclose = null;
+          ws.close();
+        } catch {}
+      });
+    };
+    const fail = () => {
+      if (settled) return;
+      settled = true;
+      if (timer) globalThis.clearTimeout(timer);
+      cleanupLosers(null);
+      this.lanGuestConnecting = false;
+      this.notifyState();
+    };
+    const accept = (ws: WebSocket) => {
+      if (settled || this.isHost || !this.partyCode) {
+        try { ws.close(); } catch {}
+        return;
+      }
+      settled = true;
+      if (timer) globalThis.clearTimeout(timer);
+      this.lanGuestConnecting = false;
+      cleanupLosers(ws);
+      this.lanGuestSocket = ws;
+      // New direct transport: discard old offset samples and re-measure.
+      this.clockSamples = [];
+      try {
+        ws.send(JSON.stringify({ type: 'LAN_HELLO', senderId: this.myMemberId, partyCode: this.partyCode }));
+      } catch {}
+      ws.onmessage = (e: MessageEvent) => {
+        try {
+          const payload = JSON.parse(String((e as any).data));
+          if (payload?.partyCode && payload.partyCode !== this.partyCode) return;
+          this.handleIncomingMessage(payload);
+        } catch {}
+      };
+      ws.onclose = () => {
+        if (this.lanGuestSocket !== ws) return;
+        this.lanGuestSocket = null;
+        this.clockSamples = [];
+        this.notifyState();
+        if (!this.isHost && this.partyCode && this.status === 'connected') {
+          globalThis.setTimeout(() => { this.connectLanGuest(); }, 900);
+        }
+      };
+      ws.onerror = () => {};
+      this.pingClockBurst();
+      this.notifyState();
+    };
+    timer = globalThis.setTimeout(fail, 1500);
+    for (const url of urls) {
+      let ws: WebSocket;
+      try {
+        ws = new WebSocket(url);
+      } catch {
+        continue;
+      }
+      sockets.push(ws);
+      ws.onopen = () => {
+        if (settled) {
+          try { ws.close(); } catch {}
+          return;
+        }
+        accept(ws);
+      };
+      ws.onerror = () => {
+        try { ws.close(); } catch {}
+      };
+      ws.onclose = () => {
+        if (!settled && sockets.length > 0 && sockets.every(s => s.readyState === 3)) fail();
+      };
+    }
+    if (!sockets.length) fail();
+  }
+
+  private disconnectGuestLan() {
+    if (this.lanProbeTimer) {
+      globalThis.clearInterval(this.lanProbeTimer);
+      this.lanProbeTimer = null;
+    }
+    const ws = this.lanGuestSocket;
+    if (ws) {
+      this.lanGuestSocket = null;
+      try {
+        ws.onclose = null;
+        ws.onmessage = null;
+        ws.onerror = null;
+        ws.close();
+      } catch {}
+    }
+    this.lanGuestConnecting = false;
+  }
+
+  private resetLanChannel() {
+    this.stopLanHost();
+    this.disconnectGuestLan();
+    this.lanHostUnsubs.forEach(off => { try { off(); } catch {} });
+    this.lanHostUnsubs = [];
+    this.seenMsgIds = [];
+    this.seenMsgIdSet.clear();
   }
 
   // --- Host Heartbeat & Periodic Sync ---
@@ -1002,11 +1418,26 @@ export class PartyService {
     });
   }
 
-  private publish(payload: any) {
-    if (!this.client || !this.partyCode) return;
-    const topic = this.getTopic(this.partyCode);
-    const msg = JSON.stringify(payload);
-    this.client.publish(topic, msg, { qos: 0 });
+  private publish(payload: any, opts?: { noLan?: boolean; lanOnly?: boolean }) {
+    if (!this.partyCode) return;
+    if (!this.client && !this.lanGuestSocket && !this.lanHostActive) return;
+    const enriched: any = { ...payload };
+    if (
+      this.isHost &&
+      enriched.hostLatencySec === undefined &&
+      typeof enriched.type === 'string' &&
+      ['TRACK_CHANGE', 'PLAY_STATE', 'SEEK', 'TIMELINE_SYNC', 'HEARTBEAT', 'JOIN_ACCEPTED', 'SPEAKER_SYNC'].includes(enriched.type)
+    ) {
+      enriched.hostLatencySec = this.getHostAudioLatencySec();
+    }
+    if (!enriched.msgId) {
+      enriched.msgId = `${this.myMemberId}-${Date.now().toString(36)}-${(++this.msgSeq).toString(36)}`;
+    }
+    const msg = JSON.stringify(enriched);
+    if (!opts?.lanOnly && this.client && this.partyCode) {
+      this.client.publish(this.getTopic(this.partyCode), msg, { qos: 0 });
+    }
+    if (!opts?.noLan) this.sendOverLan(msg);
   }
 
   // --- Inbound Message Handler ---
@@ -1015,6 +1446,18 @@ export class PartyService {
 
     // Ignore packets from self
     if (payload.senderId === this.myMemberId) return;
+
+    // A message can arrive twice (MQTT + local Wi-Fi link); act on it once.
+    // TIME_PONG is exempt so the guest can keep the lowest-RTT (LAN) sample.
+    if (payload.msgId && payload.type !== 'TIME_PONG') {
+      if (this.seenMsgIdSet.has(payload.msgId)) return;
+      this.seenMsgIdSet.add(payload.msgId);
+      this.seenMsgIds.push(payload.msgId);
+      if (this.seenMsgIds.length > 500) {
+        const old = this.seenMsgIds.shift();
+        if (old) this.seenMsgIdSet.delete(old);
+      }
+    }
 
     // Any traffic from a known member counts as liveness for pruning.
     if (payload.senderId && this.members.some(m => m.id === payload.senderId)) {
@@ -1057,6 +1500,7 @@ export class PartyService {
           isPlaying: this.isPlaying,
           position: livePos,
           nextTrack: this.getNextTrackHint(livePos),
+          lan: this.lanInfo ? { ...this.lanInfo } : null,
           privacy: this.privacy,
           hostEpoch: this.hostEpoch,
           timestamp: Date.now(),
@@ -1085,6 +1529,9 @@ export class PartyService {
         if (typeof payload.hostEpoch === 'number') {
           this.hostEpoch = payload.hostEpoch;
         }
+        this.startClockSync();
+        if (payload.lan) this.handleLanInfo(payload.lan);
+        this.startLanProbing();
         this.privacy = payload.privacy === 'public' ? 'public' : 'private';
         this.members = Array.isArray(payload.members) ? payload.members : [];
         // Ensure my record is in the members list
@@ -1133,7 +1580,7 @@ export class PartyService {
         this.status = 'error';
         this.errorMessage = payload.reason || 'Party is full or cannot be joined.';
         this.notifyState();
-        this.joinReject?.(new Error(this.errorMessage));
+        this.joinReject?.(new Error(this.errorMessage || 'Party is full or cannot be joined.'));
         this.leaveParty();
         break;
       }
@@ -1202,6 +1649,8 @@ export class PartyService {
         this.isHost = amINewHost;
 
         if (amINewHost) {
+          this.stopClockSync();
+          this.disconnectGuestLan();
           if (payload.currentTrack && !this.currentTrack) {
             this.currentTrack = payload.currentTrack;
           }
@@ -1213,6 +1662,7 @@ export class PartyService {
           }
           this.startHostHeartbeat();
           this.stopGuestPresence();
+          void this.startLanHost();
           this.saveRecentParty({
             code: this.partyCode!,
             hostName: this.myName,
@@ -1224,7 +1674,10 @@ export class PartyService {
             globalThis.clearInterval(this.heartbeatTimer);
             this.heartbeatTimer = null;
           }
+          this.stopLanHost();
           this.startGuestPresence();
+          this.startClockSync();
+          this.startLanProbing();
           this.saveRecentParty({
             code: this.partyCode!,
             hostName: newHost?.name || 'Party Host',
@@ -1313,6 +1766,7 @@ export class PartyService {
             position: directPos,
             isPlaying: !!payload.isPlaying,
             timestamp: payload.timestamp || Date.now(),
+            hostLatencySec: typeof payload.hostLatencySec === 'number' ? payload.hostLatencySec : undefined,
           });
         }
         break;
@@ -1329,6 +1783,7 @@ export class PartyService {
           isPlaying: !!payload.isPlaying,
           position: directPos,
           timestamp: payload.timestamp || Date.now(),
+          hostLatencySec: typeof payload.hostLatencySec === 'number' ? payload.hostLatencySec : undefined,
         });
         break;
       }
@@ -1343,6 +1798,7 @@ export class PartyService {
           position: directPos,
           isPlaying: !!payload.isPlaying,
           timestamp: payload.timestamp || Date.now(),
+          hostLatencySec: typeof payload.hostLatencySec === 'number' ? payload.hostLatencySec : undefined,
         });
         break;
       }
@@ -1434,6 +1890,7 @@ export class PartyService {
           position: directPos,
           isPlaying: !!payload.isPlaying,
           timestamp: payload.timestamp || Date.now(),
+          hostLatencySec: typeof payload.hostLatencySec === 'number' ? payload.hostLatencySec : undefined,
         });
         break;
       }
@@ -1444,6 +1901,76 @@ export class PartyService {
         if (now - this.lastTrackSyncReplyAt < 1000) return;
         this.lastTrackSyncReplyAt = now;
         this.broadcastTrackChange(this.currentTrack, this.getCurrentPosition(), this.isPlaying);
+        break;
+      }
+
+      case 'LAN_HELLO': {
+        if (!this.isHost) return;
+        if (payload.partyCode && payload.partyCode !== this.partyCode) return;
+        this.pushImmediateSync();
+        if (this.speakerMode) this.broadcastSpeakerSync();
+        break;
+      }
+
+      case 'LAN_PROBE': {
+        if (!this.isHost || !this.lanInfo) return;
+        if (payload.partyCode && payload.partyCode !== this.partyCode) return;
+        const now = Date.now();
+        if (now - this.lanLastProbeReplyAt < 350) return;
+        this.lanLastProbeReplyAt = now;
+        this.publish({
+          type: 'LAN_INFO',
+          lan: { ...this.lanInfo },
+          hostEpoch: this.hostEpoch,
+          timestamp: now,
+          senderId: this.myMemberId,
+        });
+        break;
+      }
+
+      case 'LAN_INFO': {
+        if (this.isHost) return;
+        if (payload.lan) this.handleLanInfo(payload.lan);
+        break;
+      }
+
+      case 'TIME_PING': {
+        if (!this.isHost) return;
+        if (typeof payload.t0 !== 'number' || typeof payload.pingId !== 'string') return;
+        const t1 = Date.now();
+        const t2 = Date.now();
+        this.publish({
+          type: 'TIME_PONG',
+          pingId: payload.pingId,
+          t0: payload.t0,
+          t1,
+          t2,
+          timestamp: t2,
+          senderId: this.myMemberId,
+        });
+        break;
+      }
+
+      case 'TIME_PONG': {
+        if (this.isHost) return;
+        const pingId = typeof payload.pingId === 'string' ? payload.pingId : '';
+        if (!pingId || !this.pendingClockPings.has(pingId)) return;
+        if (typeof payload.t0 !== 'number' || typeof payload.t1 !== 'number' || typeof payload.t2 !== 'number') return;
+        const t3 = Date.now();
+        // Keep the ping open briefly: a second TIME_PONG may arrive over the
+        // lower-latency transport (LAN vs MQTT) and win the min-RTT sample.
+        const rtt = Math.max(0, (t3 - payload.t0) - (payload.t2 - payload.t1));
+        const offset = ((payload.t1 - payload.t0) + (payload.t2 - t3)) / 2;
+        if (!Number.isFinite(offset) || rtt > 4000) return;
+        this.clockSamples.push({ offset, rtt });
+        if (this.clockSamples.length > 8) this.clockSamples.shift();
+        let best = this.clockSamples[0];
+        for (const s of this.clockSamples) {
+          if (s.rtt < best.rtt) best = s;
+        }
+        this.clockOffsetMs = best.offset;
+        this.clockRttMs = best.rtt;
+        this.clockSynced = true;
         break;
       }
 
@@ -1474,6 +2001,7 @@ export class PartyService {
         this.position = Math.max(0, sync.startPositionSec || 0);
         this.isPlaying = !!sync.isPlaying;
         this.speakerMode = !!sync.speakerMode;
+        if (typeof payload.hostLatencySec === 'number') sync.hostLatencySec = payload.hostLatencySec;
         this.notifySync({ type: 'speakerSync', speakerSync: sync });
         break;
       }

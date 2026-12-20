@@ -16,7 +16,7 @@
 // existing "unavailable" behaviour.
 
 import { MediaTrack } from '../types';
-import { isAlternateUploadMatch } from './vibeMatch';
+import { isAlternateUploadMatch, isDurationCompatible, isUnrequestedVariation } from './vibeMatch';
 import { isSourceSimulatedDown, waitIfSourceDegraded } from './sourceHealth';
 
 /** Public deployments of sumitkolhe/jiosaavn-api, tried in order. */
@@ -221,7 +221,7 @@ class JioSaavnService {
   }
 
   /** Last-resort stream lookup by title/artist (used when yt-dlp fails). */
-  async resolveStreamByTitle(title: string, artist?: string): Promise<string | null> {
+  async resolveStreamByTitle(title: string, artist?: string, durationSeconds?: number): Promise<string | null> {
     if (isSourceSimulatedDown('saavn')) return null;
     const rawTitle = (title || '').trim();
     const cleanTitle = rawTitle.split('(')[0].split('[')[0].trim();
@@ -234,12 +234,13 @@ class JioSaavnService {
     const songs = await this.search(query, 6);
     if (songs.length === 0) return null;
 
+    const seedDur = Number(durationSeconds) || 0;
     const seed: MediaTrack = {
       id: '__saavn_seed__',
       title: rawTitle,
       artist: artist || '',
       album: '',
-      durationSeconds: 0,
+      durationSeconds: seedDur,
       artworkUrl: null,
     };
 
@@ -251,6 +252,8 @@ class JioSaavnService {
     const variantKeywords = ['karaoke', 'instrumental', 'cover', 'remix', 'lofi', 'lo-fi', 'slowed', 'reverb', 'reprise', 'acoustic'];
 
     const verified = songs.filter(song => {
+      if (isUnrequestedVariation(seed, song)) return false;
+      if (!isDurationCompatible(seedDur, song.durationSeconds)) return false;
       if (isAlternateUploadMatch(seed, song)) return true;
       const candLower = (song.title || '').toLowerCase();
       for (const kw of variantKeywords) {

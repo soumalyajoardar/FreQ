@@ -22,6 +22,8 @@ import { execFile, spawn } from 'child_process';
 import { pathToFileURL } from 'url';
 import { promisify } from 'util';
 import { discordRpcManager, DiscordActivityPayload } from './discordRpc';
+import os from 'os';
+import { WebSocketServer } from 'ws';
 
 const execFileAsync = promisify(execFile);
 
@@ -1756,6 +1758,133 @@ ipcMain.handle('open-dev-tools', (event) => {
   if (!mainWindow || mainWindow.isDestroyed()) return false;
   if (event.sender !== mainWindow.webContents) return false;
   mainWindow.webContents.toggleDevTools();
+  return true;
+});
+
+// --- Local Wi-Fi party sync bridge ---
+// Listen Together normally relays through a public MQTT broker. When this PC
+// hosts the party, the renderer starts this tiny WebSocket relay on the LAN so
+// phones on the same Wi-Fi get sub-10 ms sync ticks instead of internet RTT.
+let lanPartyServer: any = null;
+let lanPartyPort = 0;
+
+function lanPartyAddresses(): string[] {
+  const found: Array<{ ip: string; score: number }> = [];
+  try {
+    const nets = os.networkInterfaces();
+    for (const [name, addrs] of Object.entries(nets)) {
+      for (const info of addrs || []) {
+        const fam = (info as any).family;
+        if (fam !== 'IPv4' && fam !== 4) continue;
+        if ((info as any).internal) continue;
+        const ip = String((info as any).address || '');
+        if (!ip || ip.startsWith('169.254.')) continue;
+        let score = 50;
+        if (ip.startsWith('192.168.')) score = 0;
+        else if (ip.startsWith('10.')) score = 10;
+        else if (/^172\.(1[6-9]|2\d|3[01])\./.test(ip)) score = 20;
+        if (/vethernet|wsl|hyper-v|virtualbox|vmware|docker|tailscale|zerotier|loopback/i.test(name || '')) score += 40;
+        found.push({ ip, score });
+      }
+    }
+  } catch {}
+  const scores = new Map<string, number>();
+  for (const f of found) {
+    if (!scores.has(f.ip) || f.score < scores.get(f.ip)!) scores.set(f.ip, f.score);
+  }
+  return Array.from(scores.entries())
+    .sort((a, b) => a[1] - b[1])
+    .slice(0, 8)
+    .map(([ip]) => ip);
+}
+
+function lanNotifyClients() {
+  try {
+    const count = lanPartyServer
+      ? Array.from(lanPartyServer.clients as Set<any>).filter((c: any) => c.readyState === 1).length
+      : 0;
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('lan-host-clients', count);
+  } catch {}
+}
+
+ipcMain.handle('lan-host-start', async () => {
+  if (lanPartyServer) {
+    return { ok: true, port: lanPartyPort, addresses: lanPartyAddresses() };
+  }
+  const tryPort = (port: number) =>
+    new Promise<{ ok: boolean }>((resolve) => {
+      let wss: any;
+      try {
+        wss = new WebSocketServer({ port, host: '0.0.0.0', perMessageDeflate: false, maxPayload: 256 * 1024 });
+      } catch {
+        resolve({ ok: false });
+        return;
+      }
+      let done = false;
+      wss.once('listening', () => {
+        if (done) return;
+        done = true;
+        lanPartyServer = wss;
+        const addr = wss.address?.();
+        lanPartyPort = addr && typeof addr === 'object' ? addr.port : port;
+        wss.on('connection', (ws: any) => {
+          ws.isAlive = true;
+          ws.on('pong', () => { ws.isAlive = true; });
+          ws.on('message', (data: any) => {
+            try {
+              const text = typeof data === 'string' ? data : data.toString('utf8');
+              if (!text || text.length > 256 * 1024) return;
+              if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('lan-host-message', text);
+            } catch {}
+          });
+          ws.on('close', () => lanNotifyClients());
+          ws.on('error', () => {});
+          lanNotifyClients();
+        });
+        wss.on('error', () => {});
+        resolve({ ok: true });
+      });
+      wss.once('error', () => {
+        if (done) return;
+        done = true;
+        try { wss.close(); } catch {}
+        resolve({ ok: false });
+      });
+    });
+  for (const port of [38765, 38766, 38767, 38768, 0]) {
+    const res = await tryPort(port);
+    if (res.ok) return { ok: true, port: lanPartyPort, addresses: lanPartyAddresses() };
+  }
+  return { ok: false, addresses: [] };
+});
+
+ipcMain.handle('lan-host-send', (_event, json: string) => {
+  if (!lanPartyServer || typeof json !== 'string' || json.length > 256 * 1024) return false;
+  let sent = 0;
+  for (const client of Array.from(lanPartyServer.clients as Set<any>)) {
+    if (client.readyState === 1) {
+      try {
+        client.send(json);
+        sent += 1;
+      } catch {}
+    }
+  }
+  return sent > 0;
+});
+
+ipcMain.handle('lan-host-stop', () => {
+  const srv = lanPartyServer;
+  lanPartyServer = null;
+  lanPartyPort = 0;
+  if (srv) {
+    try {
+      for (const c of Array.from(srv.clients as Set<any>)) {
+        try { c.terminate(); } catch {}
+      }
+      srv.close();
+    } catch {}
+  }
+  lanNotifyClients();
   return true;
 });
 

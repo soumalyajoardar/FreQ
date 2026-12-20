@@ -172,24 +172,80 @@ function foldVowels(s: string): string {
   return (s || '').replace(/aa+/g, 'a').replace(/ee+/g, 'i').replace(/oo+/g, 'u');
 }
 
+// Tags that mark an upload as a different listening experience (loops,
+// stretched edits, nightcore and similar variants). A candidate carrying one
+// is only allowed when the seed title already asked for it.
+const VARIANT_PATTERNS: RegExp[] = [
+  /\bkaraoke\b/i,
+  /\binstrumental\b/i,
+  /\bcover(?:s|ed)?\b/i,
+  /\bremix(?:ed|es)?\b/i,
+  /\bmashup\b/i,
+  /\blo-?fi\b/i,
+  /\bslowed\b/i,
+  /\breverb\b/i,
+  /\breprise\b/i,
+  /\bacoustic\b/i,
+  /\bnightcore\b/i,
+  /\bsped[- ]?up\b/i,
+  /\bspeed[- ]?up\b/i,
+  /\b8d(?:\s+audio)?\b/i,
+  /\bbass[- ]?boost(?:ed)?\b/i,
+  /\bextended\b/i,
+  /\bloop(?:ed|ing|s)?\b/i,
+  /\b(?:one|two|three|four|five|six|seven|eight|nine|ten|\d+)\s*(?:hours?|hrs?|minutes?|mins?)\b/i,
+];
+
+/** True when the candidate carries a loop/extended/variant tag the seed did not ask for. */
+export function hasUnrequestedVariant(seedTitle: string, candTitle: string, seedArtist = '', candArtist = ''): boolean {
+  const seedText = `${seedTitle || ''} ${seedArtist || ''}`.toLowerCase();
+  const candText = `${candTitle || ''} ${candArtist || ''}`.toLowerCase();
+  if (!candText.trim()) return false;
+  return VARIANT_PATTERNS.some(re => re.test(candText) && !re.test(seedText));
+}
+
+export function isUnrequestedVariation(seed: MediaTrack, cand: MediaTrack): boolean {
+  return hasUnrequestedVariant(seed?.title || '', cand?.title || '', seed?.artist || '', cand?.artist || '');
+}
+
+/**
+ * Alternate streams must roughly match the seed's length. Unknown durations
+ * are allowed (some providers omit them), but known wildly different lengths
+ * (for example a 1-hour loop vs a 3-minute song) are rejected.
+ */
+export function isDurationCompatible(
+  seedDurationSec: number | null | undefined,
+  candDurationSec: number | null | undefined,
+): boolean {
+  const a = Number(seedDurationSec) || 0;
+  const b = Number(candDurationSec) || 0;
+  if (a <= 0 || b <= 0) return true;
+  const tolerance = Math.max(75, Math.round(a * 0.35));
+  return Math.abs(a - b) <= tolerance;
+}
+
+/** Sanity check for the actual decoded media length against the song metadata. */
+export function isPlausibleAudioDuration(
+  expectedDurationSec: number | null | undefined,
+  actualDurationSec: number | null | undefined,
+): boolean {
+  const expected = Number(expectedDurationSec) || 0;
+  const actual = Number(actualDurationSec);
+  if (!Number.isFinite(actual) || actual <= 0) return true;
+  if (!Number.isFinite(expected) || expected <= 0) return true;
+  const slack = Math.max(600, expected * 3);
+  return actual <= expected + slack;
+}
+
 /**
  * Alternate-upload matcher for dead-stream fallbacks.
  * Matches official music videos, lyrical uploads, and video variants of the same track
- * while rejecting remixes, lo-fi flips, and unrelated songs.
+ * while rejecting remixes, lo-fi flips, unrequested loops/extended cuts, and unrelated songs.
  */
 export function isAlternateUploadMatch(seed: MediaTrack, cand: MediaTrack): boolean {
   if (!cand || !cand.id || cand.id === seed.id) return false;
-
-  const rawSeed = (seed.title || '').toLowerCase();
-  const rawCand = (cand.title || '').toLowerCase();
-
-  // If seed is not a special variant, exclude variant keywords in candidate
-  const variantKeywords = ['remix', 'mashup', 'cover', 'lofi', 'lo-fi', 'slowed', 'reverb', 'reprise', 'acoustic', 'karaoke', 'instrumental'];
-  for (const kw of variantKeywords) {
-    if (!rawSeed.includes(kw) && rawCand.includes(kw)) {
-      return false;
-    }
-  }
+  if (isUnrequestedVariation(seed, cand)) return false;
+  if (!isDurationCompatible(seed.durationSeconds, cand.durationSeconds)) return false;
 
   const cleanSeed = cleanTitleForAlternateMatch(seed.title);
   const cleanCand = cleanTitleForAlternateMatch(cand.title);
@@ -214,11 +270,7 @@ export function isAlternateUploadMatch(seed: MediaTrack, cand: MediaTrack): bool
   const candFullText = foldVowels((cand.title + ' ' + (cand.artist || '')).toLowerCase());
   const artistMatches = seedArtists.length === 0 || seedArtists.some(a => candFullText.includes(foldVowels(a)));
 
-  const durMatches = seed.durationSeconds && cand.durationSeconds
-    ? Math.abs(seed.durationSeconds - cand.durationSeconds) <= 60
-    : true;
-
-  return (artistMatches && tokenMatchRatio >= 0.6) || (durMatches && tokenMatchRatio >= 0.75) || tokenMatchRatio === 1.0;
+  return (artistMatches && tokenMatchRatio >= 0.6) || tokenMatchRatio >= 0.75;
 }
 
 function titleTokens(title: string): Set<string> {

@@ -51,6 +51,9 @@ interface NowPlayingModalProps {
   onSeek: (seconds: number) => void;
   onToggleShuffle: () => void;
   onToggleRepeat: () => void;
+  loopRange?: { start: number; end: number } | null;
+  loopPendingStart?: number | null;
+  onToggleLoopSection?: () => void;
   onToggleLike: () => void;
   onAudioModeChange: (mode: AudioMode) => void;
   onOpenAddToPlaylist: (track: MediaTrack) => void;
@@ -69,7 +72,7 @@ interface NowPlayingModalProps {
   onOpenArtist?: (artistName: string) => void;
 }
 
-const ModalTimeline: React.FC<{ duration: number; onSeek: (seconds: number) => void }> = ({ duration, onSeek }) => {
+const ModalTimeline: React.FC<{ duration: number; onSeek: (seconds: number) => void; loopRange?: { start: number; end: number } | null; loopPendingStart?: number | null }> = ({ duration, onSeek, loopRange = null, loopPendingStart = null }) => {
   const position = usePlaybackPosition();
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', width: '100%' }}>
@@ -77,6 +80,8 @@ const ModalTimeline: React.FC<{ duration: number; onSeek: (seconds: number) => v
         value={position}
         max={duration}
         height={6}
+        loopRange={loopRange}
+        loopPendingStart={loopPendingStart}
         ariaLabel="Seek track position"
         onSeek={v => onSeek(v)}
       />
@@ -105,6 +110,9 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
   onSeek,
   onToggleShuffle,
   onToggleRepeat,
+  loopRange = null,
+  loopPendingStart = null,
+  onToggleLoopSection,
   onToggleLike,
   onAudioModeChange,
   onOpenAddToPlaylist,
@@ -431,7 +439,7 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
             </div>
 
             {/* Timeline */}
-            <ModalTimeline duration={duration} onSeek={onSeek} />
+            <ModalTimeline duration={duration} onSeek={onSeek} loopRange={loopRange} loopPendingStart={loopPendingStart} />
 
             {/* Primary controls — 1fr | auto | 1fr so the play button sits on
                 the exact horizontal centre of the panel regardless of how many
@@ -500,6 +508,30 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
                   onMouseLeave={e => { e.currentTarget.style.transform = 'scale(1)'; }}
                 >
                   {repeatMode === 'ONE' ? <Repeat1 size={20} /> : <Repeat size={20} />}
+                </button>
+
+                <button
+                  onClick={() => onToggleLoopSection?.()}
+                  title={
+                    loopRange
+                      ? `Looping ${formatTime(loopRange.start)} to ${formatTime(loopRange.end)}. Click to clear`
+                      : loopPendingStart !== null && loopPendingStart !== undefined
+                        ? `Loop start set at ${formatTime(loopPendingStart)}. Click to set the end`
+                        : 'Loop a section: click to set the start, click again to set the end'
+                  }
+                  aria-pressed={!!loopRange}
+                  aria-label="Loop section"
+                  style={{
+                    color: loopRange ? 'var(--accent-cyan)' : loopPendingStart !== null && loopPendingStart !== undefined ? '#f59e0b' : 'var(--text-muted)',
+                    transition: 'color 0.15s, transform 0.15s',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                  onMouseEnter={e => { e.currentTarget.style.transform = 'scale(1.12)'; }}
+                  onMouseLeave={e => { e.currentTarget.style.transform = 'scale(1)'; }}
+                >
+                  <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', minWidth: '28px', height: '20px', padding: '0 5px', border: '1.5px solid currentColor', borderRadius: '999px', fontSize: '9.5px', fontWeight: 800, letterSpacing: '0.04em', fontVariantNumeric: 'tabular-nums' }}>A-B</span>
                 </button>
 
                 <div style={{ position: 'relative' }}>

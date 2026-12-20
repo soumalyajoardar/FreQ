@@ -131,6 +131,11 @@ export interface ElectronAPI {
   setColorMode: (mode: 'dark' | 'light' | 'auto') => Promise<'dark' | 'light'>;
   onSystemThemeChange: (callback: (resolved: 'dark' | 'light') => void) => () => void;
   openDevTools: () => Promise<boolean>;
+  lanHostStart: () => Promise<{ ok: boolean; port: number; addresses: string[] }>;
+  lanHostSend: (json: string) => Promise<void>;
+  lanHostStop: () => Promise<void>;
+  onLanHostMessage: (callback: (json: string) => void) => () => void;
+  onLanHostClients: (callback: (count: number) => void) => () => void;
 }
 
 const api: ElectronAPI = {
@@ -270,6 +275,23 @@ const api: ElectronAPI = {
     };
   },
   openDevTools: () => ipcRenderer.invoke('open-dev-tools'),
+  lanHostStart: () => ipcRenderer.invoke('lan-host-start'),
+  lanHostSend: (json: string) => ipcRenderer.invoke('lan-host-send', json),
+  lanHostStop: () => ipcRenderer.invoke('lan-host-stop'),
+  onLanHostMessage: (callback: (json: string) => void) => {
+    const subscription = (_event: any, json: string) => callback(json);
+    ipcRenderer.on('lan-host-message', subscription);
+    return () => {
+      ipcRenderer.removeListener('lan-host-message', subscription);
+    };
+  },
+  onLanHostClients: (callback: (count: number) => void) => {
+    const subscription = (_event: any, count: number) => callback(count);
+    ipcRenderer.on('lan-host-clients', subscription);
+    return () => {
+      ipcRenderer.removeListener('lan-host-clients', subscription);
+    };
+  },
 };
 
 contextBridge.exposeInMainWorld('electronAPI', api);

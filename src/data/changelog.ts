@@ -13,6 +13,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '4.2.0',
+    date: '2026-12-20',
+    title: 'Listen Together Wi-Fi sync, instant restored playback & smarter fallbacks',
+    items: [
+      'PC-hosted Listen Together rooms now sync directly over local Wi-Fi with 500 ms timeline updates instead of relaying through an internet broker. A subtle Wi-Fi direct chip appears when the low-latency link is active, and MQTT remains as a fallback.',
+      'PC and Android speakers now sound together: clock sync keeps device clocks aligned, and audio output latency compensation shifts each device so both play at the same tempo.',
+      'Gentler drift correction holds natural 1.0x speed within 15 ms, trims small offsets smoothly at up to 3.5% with pitch preserved, and snaps only for offsets above 0.2 seconds.',
+      'Reopening FreQ with a song already queued now starts loading and buffering it in the background, including when the primary upload needs an alternate fallback, so the first Play tap starts instantly at the saved position.',
+      'Fallback playback now checks the actual audio length and upload title against the song, rejecting wrong uploads like 1-hour loops, extended cuts, nightcore, sped up edits, remixes and covers. A saved fallback that fails the check is discarded and a matching upload is found instead.',
+      'New A-B section looper in the player: tap the A-B button to mark a start point, tap again to mark the end, and that part of the song repeats seamlessly. Tap again, seek outside the section, or change track to stop looping. Pressing L does the same.',
+    ],
+  },
+  {
     version: '4.1.9',
     date: '2026-12-20',
     title: 'Listen Together sync lag fixed',

@@ -9,6 +9,8 @@ interface FlatScrubberProps {
   fillColor?: string;
   ariaLabel?: string;
   disabled?: boolean;
+  loopRange?: { start: number; end: number } | null;
+  loopPendingStart?: number | null;
   onSeek: (v: number) => void;
   onScrub?: (v: number) => void;
   onScrubStart?: () => void;
@@ -24,6 +26,8 @@ export const FlatScrubber: React.FC<FlatScrubberProps> = ({
   fillColor = 'var(--accent-cyan, #a855f7)',
   ariaLabel = 'Seek',
   disabled = false,
+  loopRange = null,
+  loopPendingStart = null,
   onSeek,
   onScrub,
   onScrubStart,
@@ -34,6 +38,11 @@ export const FlatScrubber: React.FC<FlatScrubberProps> = ({
   const safeMax = max > min ? max : min + 1;
   const clamped = Math.min(Math.max(value, min), safeMax);
   const pct = safeMax > min ? ((clamped - min) / (safeMax - min)) * 100 : 0;
+  const toPct = (v: number) =>
+    safeMax > min ? Math.min(100, Math.max(0, ((Math.min(Math.max(v, min), safeMax) - min) / (safeMax - min)) * 100)) : 0;
+  const loopStartPct = loopRange ? toPct(loopRange.start) : null;
+  const loopEndPct = loopRange ? toPct(loopRange.end) : null;
+  const pendingPct = loopPendingStart !== null && loopPendingStart !== undefined ? toPct(loopPendingStart) : null;
   const barRef = useRef<HTMLDivElement>(null);
 
   const seekFromPointer = (clientX: number) => {
@@ -85,6 +94,21 @@ export const FlatScrubber: React.FC<FlatScrubberProps> = ({
           borderRadius: 999,
         }}
       />
+      {/* AB loop section highlight */}
+      {loopRange && loopStartPct !== null && loopEndPct !== null && loopEndPct > loopStartPct && (
+        <div
+          style={{
+            position: 'absolute',
+            left: `${loopStartPct}%`,
+            width: `${loopEndPct - loopStartPct}%`,
+            height: activeHeight + 2,
+            borderRadius: 999,
+            background: 'var(--accent-cyan, #a855f7)',
+            opacity: 0.38,
+            pointerEvents: 'none',
+          }}
+        />
+      )}
       {/* Liquid Glass Filled Track */}
       <div
         className="fq-scrubber-fill"
@@ -97,6 +121,16 @@ export const FlatScrubber: React.FC<FlatScrubberProps> = ({
           ...(customFill ? { background: fillColor } : {}),
         }}
       />
+      {/* AB loop markers */}
+      {loopStartPct !== null && (
+        <div style={{ position: 'absolute', top: '50%', transform: 'translateY(-50%)', left: `calc(${loopStartPct}% - 1px)`, width: 2, height: 12, borderRadius: 2, background: '#ffffff', boxShadow: '0 0 6px rgba(0,0,0,0.55)', pointerEvents: 'none' }} />
+      )}
+      {loopEndPct !== null && (
+        <div style={{ position: 'absolute', top: '50%', transform: 'translateY(-50%)', left: `calc(${loopEndPct}% - 1px)`, width: 2, height: 12, borderRadius: 2, background: '#ffffff', boxShadow: '0 0 6px rgba(0,0,0,0.55)', pointerEvents: 'none' }} />
+      )}
+      {pendingPct !== null && !loopRange && (
+        <div style={{ position: 'absolute', top: '50%', transform: 'translateY(-50%)', left: `calc(${pendingPct}% - 1px)`, width: 2, height: 12, borderRadius: 2, background: '#f59e0b', boxShadow: '0 0 6px rgba(245,158,11,0.8)', pointerEvents: 'none' }} />
+      )}
       {/* Specular Glass Thumb handle */}
       <div
         className="fq-scrubber-thumb"

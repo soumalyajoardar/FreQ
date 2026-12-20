@@ -1,12 +1,12 @@
 {
   "name": "freq-desktop",
-  "version": "4.1.9",
+  "version": "4.2.0",
   "description": "FreQ - Windows Desktop Music Player with Liquid Glass UI and Audio Flavors",
   "main": "dist-electron/main.js",
   "scripts": {
     "dev": "vite",
     "build:ui": "vite build",
-    "build:electron": "npx esbuild electron/main.ts --bundle --platform=node --target=node20 --outfile=dist-electron/main.js --external:electron && npx esbuild electron/preload.ts --bundle --platform=node --target=node20 --outfile=dist-electron/preload.js --external:electron",
+    "build:electron": "npx esbuild electron/main.ts --bundle --platform=node --target=node20 --outfile=dist-electron/main.js --external:electron --external:ws && npx esbuild electron/preload.ts --bundle --platform=node --target=node20 --outfile=dist-electron/preload.js --external:electron",
     "build": "npm run build:ui && npm run build:electron",
     "start": "electron .",
     "electron": "electron .",

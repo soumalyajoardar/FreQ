@@ -1,4 +1,5 @@
 import { AudioMode, MediaTrack } from '../types';
+import { isPlausibleAudioDuration } from './vibeMatch';
 
 type PlaybackCallback = () => void;
 type TimeUpdateCallback = (position: number, duration: number) => void;
@@ -125,13 +126,30 @@ class AudioEngine {
   private onTrackEndListeners: TrackEndCallback[] = [];
   private onErrorListeners: ErrorCallback[] = [];
 
+  // Restored-session preload: buffers a track without initializing the
+  // AudioContext or starting playback, so the first Play tap starts instantly.
+  private activePreload: { cancel: () => void } | null = null;
+  private preloadSeq: number = 0;
+  private loadEpoch: number = 0;
+  private preloadHoldingSource: boolean = false;
+  private timeSuppressedEpoch: number | null = null;
+  private loopRange: { start: number; end: number } | null = null;
+  private loopTimer: ReturnType<typeof setInterval> | null = null;
+  private loopLastSeekAt: number = 0;
+
   // Smooth timeline clock (~4-5 Hz) — smooth enough for scrubber and timers
   // while cutting React reconciliation passes and main thread work by 60%.
   private clockId: number | null = null;
   private syncRateMultiplier: number = 1.0;
+  private syncRateTarget: number = 1.0;
+  private outputLatencySmoothed: number = 0;
   private targetSyncTime: { hostSec: number; timestamp: number } | null = null;
 
   private emitTime() {
+    // Never publish time/duration while a stream is still being preloaded or
+    // validated: wrong uploads (e.g. a 1-hour loop) must not rewrite the
+    // expected track duration or reach App listeners before the length check.
+    if (this.activePreload || this.preloadHoldingSource || this.timeSuppressedEpoch === this.loadEpoch) return;
     const pos = this.audio.currentTime || 0;
     const rawDur = this.audio.duration;
     const isFiniteDur = typeof rawDur === 'number' && Number.isFinite(rawDur) && rawDur > 0;
@@ -146,7 +164,7 @@ class AudioEngine {
       const elapsed = (Date.now() - this.targetSyncTime.timestamp) / 1000;
       const expectedHostPos = this.targetSyncTime.hostSec + elapsed;
       const curDiff = expectedHostPos - pos;
-      if (Math.abs(curDiff) <= 0.045) {
+      if (Math.abs(curDiff) <= 0.02) {
         this.setSyncRateMultiplier(1.0);
         this.targetSyncTime = null;
       }
@@ -472,6 +490,7 @@ class AudioEngine {
     });
 
     this.audio.addEventListener('timeupdate', () => {
+      this.checkLoopRange();
       if (this.backgroundIdle) {
         const now = performance.now();
         if (now - this.lastBgTimeEmitAt < 1500) return;
@@ -498,41 +517,339 @@ class AudioEngine {
     });
 
     this.audio.addEventListener('ended', () => {
+      if (this.wrapLoopAtEnd()) return;
       this.stopSmoothClock();
       this.onTrackEndListeners.forEach(cb => cb());
     });
 
     this.audio.addEventListener('error', () => {
+      // Preload listeners reject their own promise; let whichever flow owns
+      // the preload (session restore or handlePlayTrack) decide what next.
+      if (this.activePreload || this.preloadHoldingSource) return;
       const err = this.audio.error?.message || 'Playback stream error';
       this.onErrorListeners.forEach(cb => cb(err));
     });
   }
 
+  /**
+   * Abort any in-flight preload, release a preloaded-but-unplayed source, and
+   * invalidate any in-flight loadAndPlay() so stale starts cannot win.
+   */
+  public cancelPreload() {
+    const active = this.activePreload;
+    if (active) {
+      this.activePreload = null;
+      try {
+        active.cancel();
+      } catch {}
+    }
+    if (this.preloadHoldingSource) {
+      this.preloadHoldingSource = false;
+      try {
+        this.audio.pause();
+        this.audio.removeAttribute('src');
+        this.audio.load();
+      } catch {}
+    }
+    this.preloadSeq += 1;
+    this.loadEpoch += 1;
+  }
+
+  /** Loop the section between start and end (seconds) seamlessly-ish on the
+   *  shared media element. Wrapping preserves overshoot past the end point so
+   *  the repeated section stays in musical time. Cleared on new loads. */
+  public setLoopRange(range: { start: number; end: number } | null) {
+    if (!range) {
+      this.clearLoopRange();
+      return;
+    }
+    const start = Number(range.start);
+    const end = Number(range.end);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start + 0.05) {
+      this.clearLoopRange();
+      return;
+    }
+    this.loopRange = { start: Math.max(0, start), end };
+    this.startLoopWatcher();
+  }
+
+  public getLoopRange(): { start: number; end: number } | null {
+    return this.loopRange ? { ...this.loopRange } : null;
+  }
+
+  public clearLoopRange() {
+    this.loopRange = null;
+    this.stopLoopWatcher();
+  }
+
+  private startLoopWatcher() {
+    if (this.loopTimer !== null) return;
+    this.loopTimer = setInterval(() => this.checkLoopRange(), 30);
+  }
+
+  private stopLoopWatcher() {
+    if (this.loopTimer !== null) {
+      clearInterval(this.loopTimer);
+      this.loopTimer = null;
+    }
+  }
+
+  private checkLoopRange() {
+    const range = this.loopRange;
+    if (!range) return;
+    const audio = this.audio;
+    if (audio.paused || audio.ended || audio.seeking || this.activePreload || this.preloadHoldingSource) return;
+    const t = audio.currentTime;
+    if (!Number.isFinite(t) || t < range.end) return;
+    const len = range.end - range.start;
+    if (len <= 0) {
+      this.clearLoopRange();
+      return;
+    }
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (now - this.loopLastSeekAt < 60) return;
+    this.loopLastSeekAt = now;
+    try {
+      audio.currentTime = range.start + ((t - range.start) % len);
+    } catch {
+      return;
+    }
+    this.emitTime();
+  }
+
+  private wrapLoopAtEnd(): boolean {
+    const range = this.loopRange;
+    if (!range) return false;
+    const dur = this.audio.duration;
+    if (Number.isFinite(dur) && dur > 0 && range.end > dur + 0.05) {
+      this.clearLoopRange();
+      return false;
+    }
+    try {
+      this.audio.currentTime = range.start;
+    } catch {
+      return false;
+    }
+    this.audio.play().catch(() => {});
+    this.startSmoothClock();
+    this.emitTime();
+    return true;
+  }
+
+  private waitForLoadedMetadata(timeoutMs: number = 15000): Promise<void> {
+    const audio = this.audio;
+    if (audio.error) {
+      return Promise.reject(new Error(audio.error.message || 'Playback stream error'));
+    }
+    if (audio.readyState >= 1) return Promise.resolve();
+    return new Promise<void>((resolve, reject) => {
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const cleanup = () => {
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        audio.removeEventListener('loadedmetadata', onLoaded);
+        audio.removeEventListener('error', onError);
+        audio.removeEventListener('abort', onError);
+      };
+      const finish = (err?: Error) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        if (err) reject(err);
+        else resolve();
+      };
+      const onLoaded = () => finish();
+      const onError = () => finish(new Error(audio.error?.message || 'Playback stream error'));
+      timer = setTimeout(() => finish(new Error('Timed out waiting for audio metadata')), timeoutMs);
+      audio.addEventListener('loadedmetadata', onLoaded);
+      audio.addEventListener('error', onError);
+      audio.addEventListener('abort', onError);
+    });
+  }
+
+  /**
+   * Load metadata and buffer media for a restored-session track without
+   * creating/resuming the AudioContext or starting playback. Resolves once the
+   * saved position is seeked and readyState >= 3 (enough data for instant play).
+   * Keeps the loaded source paused for play().
+   */
+  public preload(streamUrl: string, track: MediaTrack, startAtSec: number = 0): Promise<void> {
+    this.cancelPreload();
+    this.clearLoopRange();
+    const seq = ++this.preloadSeq;
+    const expectedDurationSec = track?.durationSeconds;
+    const audio = this.audio;
+    this.currentTrack = track;
+    this.targetSyncTime = null;
+    this.syncRateMultiplier = 1.0;
+    this.syncRateTarget = 1.0;
+    this.preloadHoldingSource = true;
+
+    return new Promise<void>((resolve, reject) => {
+      let settled = false;
+      let metadataLoaded = false;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      let entry: { cancel: () => void } | null = null;
+
+      const abortSource = () => {
+        if (!this.preloadHoldingSource) return;
+        this.preloadHoldingSource = false;
+        try {
+          audio.pause();
+          audio.removeAttribute('src');
+          audio.load();
+        } catch {}
+      };
+
+      const cleanup = () => {
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        audio.removeEventListener('loadedmetadata', onMetadata);
+        audio.removeEventListener('loadeddata', onProgress);
+        audio.removeEventListener('canplay', onProgress);
+        audio.removeEventListener('canplaythrough', onProgress);
+        audio.removeEventListener('seeked', onSeeked);
+        audio.removeEventListener('error', onError);
+        audio.removeEventListener('abort', onError);
+        if (entry && this.activePreload === entry) this.activePreload = null;
+      };
+
+      const fail = (message: string) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        abortSource();
+        reject(new Error(message));
+      };
+
+      const succeed = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve();
+      };
+
+      const maybeSucceed = () => {
+        if (settled || seq !== this.preloadSeq) return;
+        if (!metadataLoaded || audio.seeking) return;
+        if (audio.readyState >= 3) succeed();
+      };
+
+      const onMetadata = () => {
+        if (settled || seq !== this.preloadSeq) return;
+        metadataLoaded = true;
+        if (!isPlausibleAudioDuration(expectedDurationSec, audio.duration)) {
+          const actual = audio.duration;
+          fail(
+            `Audio length ${Math.round(Number(actual) || 0)}s does not match expected ${Math.round(Number(expectedDurationSec) || 0)}s`,
+          );
+          return;
+        }
+        try {
+          if (startAtSec > 0) {
+            const dur = audio.duration;
+            const target = Number.isFinite(dur) && dur > 0
+              ? Math.min(startAtSec, Math.max(0, dur - 0.1))
+              : startAtSec;
+            audio.currentTime = target;
+          } else {
+            audio.currentTime = 0;
+          }
+        } catch {}
+        if (audio.seeking) return;
+        maybeSucceed();
+      };
+
+      const onProgress = () => maybeSucceed();
+      const onSeeked = () => maybeSucceed();
+      const onError = () => {
+        if (settled || seq !== this.preloadSeq) return;
+        fail(audio.error?.message || 'Playback stream error');
+      };
+
+      entry = { cancel: () => fail('Preload cancelled') };
+      this.activePreload = entry;
+      timer = setTimeout(() => fail('Timed out while preloading track'), 15000);
+      audio.addEventListener('loadedmetadata', onMetadata);
+      audio.addEventListener('loadeddata', onProgress);
+      audio.addEventListener('canplay', onProgress);
+      audio.addEventListener('canplaythrough', onProgress);
+      audio.addEventListener('seeked', onSeeked);
+      audio.addEventListener('error', onError);
+      audio.addEventListener('abort', onError);
+
+      try {
+        audio.preload = 'auto';
+        audio.src = streamUrl;
+        audio.load();
+      } catch (e: any) {
+        fail(e?.message || 'Failed to preload track');
+      }
+    });
+  }
+
   public async loadAndPlay(streamUrl: string, track: MediaTrack, startAtSec: number = 0) {
+    this.cancelPreload();
+    this.clearLoopRange();
+    const epoch = this.loadEpoch;
+    const expectedDurationSec = track?.durationSeconds;
     this.initAudioGraph();
     if (this.audioCtx && this.audioCtx.state === 'suspended') {
       await this.audioCtx.resume();
     }
-
-    this.currentTrack = track;
-    this.targetSyncTime = null;
-    this.syncRateMultiplier = 1.0;
-    this.audio.src = streamUrl;
-    if (startAtSec > 0) {
-      try {
-        this.audio.currentTime = startAtSec;
-      } catch {}
+    if (epoch !== this.loadEpoch) {
+      throw new Error('Playback superseded');
     }
-    this.applyAudioFlavor(this.audioMode);
-
-    this.updateMediaSessionMetadata(track);
+    this.timeSuppressedEpoch = epoch;
 
     try {
+      this.currentTrack = track;
+      this.targetSyncTime = null;
+      this.syncRateMultiplier = 1.0;
+      this.syncRateTarget = 1.0;
+      this.preloadHoldingSource = false;
+      this.audio.preload = 'auto';
+      this.audio.src = streamUrl;
+      this.audio.load();
+      this.applyAudioFlavor(this.audioMode);
+
+      this.updateMediaSessionMetadata(track);
+
+      await this.waitForLoadedMetadata();
+      if (epoch !== this.loadEpoch) throw new Error('Playback superseded');
+      // Reject wrong uploads (for example a 1-hour loop) based on the real
+      // decoded length, even when search metadata claimed a plausible duration.
+      const actualDur = this.audio.duration;
+      if (!isPlausibleAudioDuration(expectedDurationSec, actualDur)) {
+        throw new Error(
+          `Audio length ${Math.round(Number(actualDur) || 0)}s does not match expected ${Math.round(Number(expectedDurationSec) || 0)}s`,
+        );
+      }
+      if (epoch !== this.loadEpoch) throw new Error('Playback superseded');
+      this.timeSuppressedEpoch = null;
+      try {
+        this.audio.currentTime = startAtSec > 0 ? startAtSec : 0;
+      } catch {}
       await this.audio.play();
+      if (epoch !== this.loadEpoch) throw new Error('Playback superseded');
       if (startAtSec > 0 && Math.abs((this.audio.currentTime || 0) - startAtSec) > 0.6) {
-        this.audio.currentTime = startAtSec;
+        try {
+          this.audio.currentTime = startAtSec;
+        } catch {}
       }
     } catch (e: any) {
+      if (epoch !== this.loadEpoch) {
+        throw new Error('Playback superseded');
+      }
+      if (this.timeSuppressedEpoch === epoch) this.timeSuppressedEpoch = null;
+      try {
+        this.audio.pause();
+      } catch {}
       console.error('Failed to start audio playback:', e);
       throw e;
     }
@@ -540,6 +857,7 @@ class AudioEngine {
 
   public setSyncRateMultiplier(multiplier: number) {
     this.syncRateMultiplier = Math.max(0.85, Math.min(1.15, multiplier));
+    this.syncRateTarget = this.syncRateMultiplier;
     if (Math.abs(this.syncRateMultiplier - 1.0) < 0.001) {
       this.targetSyncTime = null;
     }
@@ -548,6 +866,27 @@ class AudioEngine {
 
   public getSyncRateMultiplier(): number {
     return this.syncRateMultiplier;
+  }
+
+  /** Estimated audio output latency (seconds) for aligning audible sound. */
+  public getOutputLatencySec(): number {
+    try {
+      const ctx: any = this.audioCtx;
+      if (ctx) {
+        const out =
+          typeof ctx.outputLatency === 'number' && Number.isFinite(ctx.outputLatency) && ctx.outputLatency > 0
+            ? ctx.outputLatency
+            : typeof ctx.baseLatency === 'number' && Number.isFinite(ctx.baseLatency)
+              ? ctx.baseLatency
+              : 0;
+        const clamped = Math.max(0, Math.min(0.25, out));
+        this.outputLatencySmoothed = this.outputLatencySmoothed > 0
+          ? this.outputLatencySmoothed * 0.8 + clamped * 0.2
+          : clamped;
+        return this.outputLatencySmoothed;
+      }
+    } catch {}
+    return 0;
   }
 
   public updateEffectivePlaybackRate() {
@@ -563,52 +902,51 @@ class AudioEngine {
     }
   }
 
-  // Smooth, glitch-free drift correction for Listen Together parties (Spotify-grade clock sync).
-  // Instead of dumping audio buffers with hard currentTime seeks (which causes music stuttering and pops),
-  // small drifts (0.045s - 2.0s) are smoothly caught up via gentle pitch-preserving playbackRate adjustments (±3% to ±6%).
+  // Smooth, glitch-free drift correction for Listen Together parties (clock-synced).
+  // Large offsets snap once; small offsets are trimmed with a gentle, pitch-preserving
+  // playbackRate nudge (max ±3.5%) so both devices hold the same tempo.
   public syncDrift(targetSec: number, isExplicitSeek: boolean = false) {
     if (isNaN(targetSec) || !this.audio.src) return;
     const current = this.audio.currentTime || 0;
-    const diff = targetSec - current; // positive: guest is lagging behind; negative: guest is ahead
+    const diff = targetSec - current; // positive: this device is behind the host
 
-    // Large drift (> 2.0s) or explicit user seek: instant hard seek to snap into place
-    if (isExplicitSeek || Math.abs(diff) > 2.0) {
+    // Big offset (or explicit seek): snap once, then hold natural 1.0x tempo.
+    if (isExplicitSeek || Math.abs(diff) > 0.2) {
       this.seek(targetSec);
       this.setSyncRateMultiplier(1.0);
       this.targetSyncTime = null;
       return;
     }
 
-    // Already tightly synchronized within 45ms (less than 2 audio frames, inaudible phase alignment)
-    if (Math.abs(diff) <= 0.045) {
-      if (this.syncRateMultiplier !== 1.0) {
+    // Within ~15 ms: phase-locked. Both devices play at the same tempo.
+    if (Math.abs(diff) <= 0.015) {
+      if (this.syncRateMultiplier !== 1.0 || this.syncRateTarget !== 1.0) {
         this.setSyncRateMultiplier(1.0);
       }
       this.targetSyncTime = null;
       return;
     }
 
-    // Register active target for smooth tracking in emitTime()
+    // Keep tracking the moving host clock so the correction stays accurate
+    // between sync ticks.
     this.targetSyncTime = { hostSec: targetSec, timestamp: Date.now() };
 
-    // Behind host: run faster to close gap without audio interruptions or pitch artifacts
-    if (diff > 0.045) {
-      // If gap is noticeable (> 0.4s), run 6% faster; otherwise 3% micro-catchup
-      const boost = diff > 0.4 ? 1.06 : 1.03;
-      this.setSyncRateMultiplier(boost);
-    }
-    // Ahead of host: run slower to let host catch up
-    else {
-      const slow = diff < -0.4 ? 0.94 : 0.97;
-      this.setSyncRateMultiplier(slow);
-    }
+    // Gentle proportional trim capped at ±3.5%: enough to erase a 0.2 s
+    // offset in a few seconds without an audible tempo change.
+    const trim = Math.max(-0.035, Math.min(0.035, diff * 0.4));
+    this.setSyncRateMultiplier(1.0 + trim);
   }
 
   public async play() {
     this.initAudioGraph();
+    const epoch = this.loadEpoch;
     if (this.audioCtx && this.audioCtx.state === 'suspended') {
       await this.audioCtx.resume();
     }
+    // A stop or newer selection while resuming must not start stale audio.
+    if (epoch !== this.loadEpoch) throw new Error('Playback superseded');
+    if (this.currentTrack) this.updateMediaSessionMetadata(this.currentTrack);
+    this.preloadHoldingSource = false;
     return this.audio.play();
   }
 
@@ -619,7 +957,9 @@ class AudioEngine {
 
   public seek(seconds: number) {
     if (!isNaN(seconds)) {
-      this.audio.currentTime = Math.max(0, Math.min(seconds, this.audio.duration || seconds));
+      try {
+        this.audio.currentTime = Math.max(0, Math.min(seconds, this.audio.duration || seconds));
+      } catch {}
     }
   }
 

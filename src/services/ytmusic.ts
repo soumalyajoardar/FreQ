@@ -1,7 +1,7 @@
 import { AlbumDetails, ArtistDetails, CatalogItem, CatalogSection, MediaTrack } from '../types';
 import { regionDef } from './regions';
 import { jioSaavnService } from './jiosaavn';
-import { isSameSong, normTitle } from './vibeMatch';
+import { hasUnrequestedVariant, isDurationCompatible, isSameSong, normTitle } from './vibeMatch';
 import { isSourceSimulatedDown, waitIfSourceDegraded } from './sourceHealth';
 
 const BASE_URL = 'https://freq-api.vercel.app';
@@ -677,7 +677,9 @@ class YtMusicService {
       let best: MediaTrack | null = null;
       let bestScore = -Infinity;
       for (const c of candidates.slice(0, 5)) {
-        if (!c.id) continue;
+        if (!c.id || c.unavailable) continue;
+        if (hasUnrequestedVariant(String(raw.title || ''), c.title || '', String(raw.artist || ''), c.artist || '')) continue;
+        if (!isDurationCompatible(targetDur, c.durationSeconds)) continue;
         const candTitleWords = normWords(stripDecor(c.title));
         const titleOverlap = targetTitleWords.filter(w => candTitleWords.includes(w)).length;
         const titleContains =

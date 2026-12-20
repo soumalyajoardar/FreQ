@@ -68,7 +68,7 @@ import { ytMusicService } from './services/ytmusic';
 import { jioSaavnService } from './services/jiosaavn';
 import { buildArtistCatalog, getGlobalArtist, rememberGlobalArtist, searchGlobalArtists } from './services/artists';
 import { buildContinuationQueue, CONTINUATION_LIMIT } from './services/continuationQueue';
-import { isAlternateUploadMatch, isSameSong, shouldUseContinuation } from './services/vibeMatch';
+import { isAlternateUploadMatch, isDurationCompatible, isSameSong, isUnrequestedVariation, shouldUseContinuation } from './services/vibeMatch';
 import { regionFromLocale } from './services/regions';
 import { playbackManager } from './services/playbackManager';
 import { fetchLyrics } from './services/lyrics';
@@ -263,6 +263,8 @@ export const App: React.FC = () => {
   const [spatialIntensity, setSpatialIntensity] = useState<number>(() => libraryStore.getSpatialIntensity());
   const [isShuffle, setIsShuffle] = useState<boolean>(false);
   const [repeatMode, setRepeatMode] = useState<RepeatMode>('OFF');
+  const [loopRange, setLoopRange] = useState<{ start: number; end: number } | null>(null);
+  const [loopPendingStart, setLoopPendingStart] = useState<number | null>(null);
   const [queue, setQueue] = useState<MediaTrack[]>([]);
   const [queueIndex, setQueueIndex] = useState<number>(0);
   const [isTrackLoading, setIsTrackLoading] = useState<boolean>(false);
@@ -572,6 +574,23 @@ export const App: React.FC = () => {
   useEffect(() => { queueRef.current = queue; }, [queue]);
   useEffect(() => { queueIndexRef.current = queueIndex; }, [queueIndex]);
   useEffect(() => { repeatModeRef.current = repeatMode; }, [repeatMode]);
+  const loopRangeRef = useRef<{ start: number; end: number } | null>(null);
+  const loopPendingStartRef = useRef<number | null>(null);
+  useEffect(() => { loopRangeRef.current = loopRange; }, [loopRange]);
+  useEffect(() => { loopPendingStartRef.current = loopPendingStart; }, [loopPendingStart]);
+  const clearLoopSection = () => {
+    loopRangeRef.current = null;
+    loopPendingStartRef.current = null;
+    setLoopRange(null);
+    setLoopPendingStart(null);
+    audioEngine.clearLoopRange();
+  };
+  // A section loop seeks locally on a timer, which would fight Listen
+  // Together sync, so joining a party always clears any loop first.
+  useEffect(() => {
+    if (isInParty) clearLoopSection();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isInParty]);
   // Live position mirror for session persistence & child sync without root React re-renders.
   const positionRef = useRef<number>(0);
   const durationRef = useRef<number>(0);
@@ -588,6 +607,24 @@ export const App: React.FC = () => {
   const sourceLoadedRef = useRef<boolean>(false);
   // Saved position of a restored session, consumed by the first play.
   const pendingPositionRef = useRef<number>(0);
+  // Background preload for a restored session: starts buffering the track
+  // before Play is pressed so first playback is instant (primary or fallback).
+  type RestoredPreloadOutcome = {
+    ok: boolean;
+    activeTrack: MediaTrack | null;
+    fallbackKind: 'unavailable' | 'alternate' | null;
+    startAtSec: number;
+  };
+  type RestoredPreloadEntry = {
+    token: number;
+    trackId: string;
+    startAtSec: number;
+    settled: boolean;
+    result: RestoredPreloadOutcome | null;
+    waitingForPlay: boolean;
+    promise: Promise<RestoredPreloadOutcome>;
+  };
+  const restoredPreloadRef = useRef<RestoredPreloadEntry | null>(null);
   const lastPersistAtRef = useRef<number>(0);
   useEffect(() => { shuffleRef.current = isShuffle; }, [isShuffle]);
   useEffect(() => { currentTrackRef.current = currentTrack; }, [currentTrack]);
@@ -597,10 +634,18 @@ export const App: React.FC = () => {
     hostPos: number;
     hostTimestamp: number;
     isPlaying: boolean;
+    hostLatencySec?: number;
   } | null>(null);
   // Last "current -> next" boundary this guest already pre-resolved from a
   // host hint, so repeated timeline ticks don't re-resolve the same stream.
   const partyNextPreloadKeyRef = useRef<string | null>(null);
+  // Audible alignment: shift this device's target by the difference between
+  // its own output latency and the host's (so both speakers sound together).
+  const partyLatencyComp = (hostLatencySec?: number) => {
+    const guest = audioEngine.getOutputLatencySec();
+    const host = typeof hostLatencySec === 'number' && Number.isFinite(hostLatencySec) ? hostLatencySec : 0;
+    return Math.max(-0.15, Math.min(0.3, guest - host));
+  };
 
   // Tracks confirmed dead in this session (5 min TTL) so fallback search
   // never re-attempts the same dead upload across candidates.
@@ -654,6 +699,7 @@ export const App: React.FC = () => {
   useEffect(() => {
     initPowerMode();
     partyService.setPositionGetter(() => audioEngine.getCurrentTime());
+    partyService.setOutputLatencyGetter(() => audioEngine.getOutputLatencySec());
     // Host announces its queue-next to guests in the last 30s (see
     // PartyService.getNextTrackHint) so they can warm the stream URL in
     // parallel instead of resolving it after the track change lands.
@@ -724,7 +770,10 @@ export const App: React.FC = () => {
       // owns retries, cache invalidation, and alternate fallback so timers never race.
       if (loadingRef.current) return;
 
-      const badId = currentTrackRef.current?.id || null;
+      const curTrack = currentTrackRef.current;
+      const badId = curTrack?.id || null;
+      const fallbackBadId =
+        curTrack?.audioFallbackId && curTrack.audioFallbackId !== badId ? curTrack.audioFallbackId : null;
       if (badId && failRef.current.id === badId) {
         failRef.current.count += 1;
       } else {
@@ -732,9 +781,12 @@ export const App: React.FC = () => {
       }
       if (badId) {
         // Evict cached URL on every failure so retries fetch a fresh stream.
-        playbackManager.invalidateCachedSource(badId);
-        if (window.electronAPI?.invalidateStreamUrl) {
-          window.electronAPI.invalidateStreamUrl(badId).catch(() => {});
+        const badIds = fallbackBadId ? [badId, fallbackBadId] : [badId];
+        for (const id of badIds) {
+          playbackManager.invalidateCachedSource(id);
+          if (window.electronAPI?.invalidateStreamUrl) {
+            window.electronAPI.invalidateStreamUrl(id).catch(() => {});
+          }
         }
       }
       clearErrorRetryTimer();
@@ -742,6 +794,7 @@ export const App: React.FC = () => {
         if (failRef.current.count === 2) {
           // Second direct stream failure on this ID: fall back to an alternate upload.
           markDeadInSession(badId);
+          if (fallbackBadId) markDeadInSession(fallbackBadId);
         }
         pushToast(
           failRef.current.count === 2
@@ -793,7 +846,8 @@ export const App: React.FC = () => {
   }, []);
 
   // Session restore (Android PlaybackPersistence parity): one-shot on
-  // mount, restored paused — the first play resumes at the saved position.
+  // mount, restored paused. The restored track starts loading/buffering in
+  // the background immediately so the first Play tap starts instantly.
   useEffect(() => {
     const snap = playbackManager.loadSession();
     if (!snap || snap.queue.length === 0) return;
@@ -809,6 +863,55 @@ export const App: React.FC = () => {
     setIsShuffle(snap.shuffle);
     setRepeatMode(snap.repeatMode);
     sourceLoadedRef.current = false;
+
+    if (!track?.id || (track.unavailable && !hasSearchableTrackMeta(track))) return;
+
+    // Start loading/buffering without starting playback or touching history.
+    const token = ++loadTokenRef.current;
+    const entry: RestoredPreloadEntry = {
+      token,
+      trackId: track.id,
+      startAtSec: posSec,
+      settled: false,
+      result: null,
+      waitingForPlay: false,
+      promise: Promise.resolve({ ok: false, activeTrack: track, fallbackKind: null, startAtSec: posSec }),
+    };
+    restoredPreloadRef.current = entry;
+    entry.promise = preloadRestoredTrack(track, posSec, token)
+      .then(result => {
+        if (restoredPreloadRef.current !== entry) return result;
+        entry.settled = true;
+        entry.result = result;
+        if (result.ok && result.activeTrack) {
+          entry.trackId = result.activeTrack.id;
+          sourceLoadedRef.current = true;
+          pendingPositionRef.current = 0;
+        }
+        return result;
+      })
+      .catch(() => {
+        const result: RestoredPreloadOutcome = {
+          ok: false,
+          activeTrack: track,
+          fallbackKind: null,
+          startAtSec: entry.startAtSec,
+        };
+        if (restoredPreloadRef.current === entry) {
+          entry.settled = true;
+          entry.result = result;
+        }
+        return result;
+      });
+
+    return () => {
+      if (restoredPreloadRef.current === entry) {
+        restoredPreloadRef.current = null;
+        entry.token = -1;
+        ++loadTokenRef.current;
+        audioEngine.cancelPreload();
+      }
+    };
   }, []);
 
   // Immediate session persist when queue/track/playback mode changes.
@@ -852,6 +955,8 @@ export const App: React.FC = () => {
       } else if (match(bindings.seekBack.code, bindings.seekBack.ctrl)) {
         e.preventDefault();
         handleSeek(positionRef.current - 5);
+      } else if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && e.code === 'KeyL') {
+        handleToggleLoopSection();
       } else if (match(bindings.mute.code, bindings.mute.ctrl)) {
         handleToggleMute();
       } else if (e.code === 'Escape') {
@@ -1025,25 +1130,22 @@ export const App: React.FC = () => {
           .split(/\s+/)
           .filter(w => w.length >= 3);
 
-        const seedLower = (seed.title || '').toLowerCase();
-        const variantKeywords = ['karaoke', 'instrumental', 'cover', 'remix', 'mashup', 'lofi', 'lo-fi', 'slowed', 'reverb', 'reprise', 'acoustic'];
-
         for (const cand of all) {
           if (seenIds.has(cand.id)) continue;
           seenIds.add(cand.id);
+          // Never fall back to unrequested loops/extended cuts/variants or a
+          // wildly different length, even in the relaxed pass.
+          if (isUnrequestedVariation(seed, cand)) continue;
+          if (!isDurationCompatible(seed.durationSeconds, cand.durationSeconds)) continue;
           if (isAlternateUploadMatch(seed, cand) || isSameSong(seed, cand)) {
             strict.push(cand);
           } else {
             const candTitleLower = (cand.title || '').toLowerCase();
-            if (variantKeywords.some(kw => !seedLower.includes(kw) && candTitleLower.includes(kw))) {
-              continue;
-            }
             const candHay = `${candTitleLower} ${(cand.artist || '').toLowerCase()}`;
             const wordMatch = seedWords.length <= 1
               ? candTitleLower.includes(cleanSeedTitle.toLowerCase())
               : seedWords.every(w => candHay.includes(w));
-            const durOk = !seed.durationSeconds || !cand.durationSeconds || Math.abs(seed.durationSeconds - cand.durationSeconds) <= 95;
-            if (wordMatch && durOk) {
+            if (wordMatch) {
               relaxed.push(cand);
             }
           }
@@ -1083,6 +1185,128 @@ export const App: React.FC = () => {
     return null;
   };
 
+  // Restored-session background preload: resolve and buffer the restored
+  // track (primary source first, then alternate uploads) without starting
+  // playback. Mirrors handlePlayTrack's fallback order so the first Play tap
+  // starts the right song immediately, including the duration/variation checks.
+  const preloadRestoredTrack = async (
+    seedTrack: MediaTrack,
+    requestedStartAtSec: number,
+    token: number,
+  ): Promise<RestoredPreloadOutcome> => {
+    const startAtSec = requestedStartAtSec;
+    let track = seedTrack;
+    const failOutcome = (): RestoredPreloadOutcome => ({
+      ok: false,
+      activeTrack: track,
+      fallbackKind: null,
+      startAtSec,
+    });
+
+    try {
+      track = await withLocalFile(track);
+    } catch {}
+    if (token !== loadTokenRef.current) return failOutcome();
+
+    const hasResolvableId =
+      /^[A-Za-z0-9_-]{11}$/.test(track.id) ||
+      track.id.startsWith('saavn:') ||
+      !!track.mediaUri;
+    const storedFallbackId =
+      track.audioFallbackId && track.audioFallbackId !== track.id ? track.audioFallbackId : null;
+    const skipDirect =
+      !hasResolvableId ||
+      isTrackMarkedDead(track.id) ||
+      (!!storedFallbackId && isTrackMarkedDead(storedFallbackId));
+
+    const invalidateIds = async (ids: string[]) => {
+      for (const id of ids) {
+        if (!id) continue;
+        playbackManager.invalidateCachedSource(id);
+        if (window.electronAPI?.invalidateStreamUrl) {
+          await window.electronAPI.invalidateStreamUrl(id).catch(() => {});
+        }
+      }
+    };
+
+    if (!skipDirect) {
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        if (token !== loadTokenRef.current) return failOutcome();
+        try {
+          const resolved = await playbackManager.resolveAudioSource(track);
+          const url = isPlayableSource(resolved) ? sourceUrlOf(resolved) : null;
+          if (!url) throw new Error(`No playable source for ${track.id}`);
+          if (token !== loadTokenRef.current) return failOutcome();
+          await audioEngine.preload(url, track, startAtSec);
+          if (token !== loadTokenRef.current) return failOutcome();
+          if (track.unavailable) {
+            libraryStore.markTrackUnavailable(track.id, false);
+          }
+          setQueue(prev => prev.map(t => (t.id === seedTrack.id ? track : t)));
+          setCurrentTrack(prev => (prev && prev.id === seedTrack.id ? track : prev));
+          return { ok: true, activeTrack: track, fallbackKind: null, startAtSec };
+        } catch {
+          if (token !== loadTokenRef.current) return failOutcome();
+          const ids = [track.id];
+          const curFallbackId =
+            track.audioFallbackId && track.audioFallbackId !== track.id ? track.audioFallbackId : null;
+          if (curFallbackId) ids.push(curFallbackId);
+          await invalidateIds(ids);
+          // A persisted hidden alternate id may itself be the wrong upload
+          // (for example a loop). Drop it after the first failure so the retry
+          // and alternate search find a fresh, duration-matched upload.
+          if (curFallbackId && attempt === 0 && !track.mediaUri) {
+            markDeadInSession(curFallbackId);
+            track = { ...track, audioFallbackId: undefined };
+          }
+        }
+      }
+    }
+    if (token !== loadTokenRef.current) return failOutcome();
+    if (hasResolvableId && navigator.onLine !== false) {
+      markDeadInSession(track.id);
+      if (track.audioFallbackId && track.audioFallbackId !== track.id) {
+        markDeadInSession(track.audioFallbackId);
+      }
+    }
+
+    if (hasSearchableTrackMeta(track)) {
+      for (let altAttempt = 0; altAttempt < 2; altAttempt += 1) {
+        if (token !== loadTokenRef.current) return failOutcome();
+        const alt = await resolveAlternateUpload(track, token);
+        if (!alt || token !== loadTokenRef.current) break;
+        const displayTrack: MediaTrack = {
+          ...track,
+          id: seedTrack.id,
+          audioFallbackId: alt.track.id,
+          unavailable: undefined,
+          unavailableReason: undefined,
+        };
+        try {
+          await audioEngine.preload(alt.url, displayTrack, startAtSec);
+          if (token !== loadTokenRef.current) return failOutcome();
+          setQueue(prev => prev.map(t => (t.id === seedTrack.id ? displayTrack : t)));
+          setCurrentTrack(prev => (prev && prev.id === seedTrack.id ? displayTrack : prev));
+          libraryStore.healPlaylistTrack(seedTrack.id, alt.track);
+          if (track.unavailable) {
+            libraryStore.markTrackUnavailable(seedTrack.id, false);
+          }
+          return {
+            ok: true,
+            activeTrack: displayTrack,
+            fallbackKind: track.unavailable ? 'unavailable' : 'alternate',
+            startAtSec,
+          };
+        } catch {
+          if (token !== loadTokenRef.current) return failOutcome();
+          await invalidateIds([alt.track.id]);
+          markDeadInSession(alt.track.id);
+        }
+      }
+    }
+    return failOutcome();
+  };
+
   const pickRandomIndex = (q: MediaTrack[], exclude: number): number => {
     if (q.length <= 1) return 0;
     let idx = Math.floor(Math.random() * q.length);
@@ -1119,9 +1343,15 @@ export const App: React.FC = () => {
     loadingRef.current = true;
     setIsTrackLoading(true);
     isTransitioningRef.current = true;
+    // A restored-session preload belongs to the previous selection: cancel
+    // and invalidate it before awaiting anything else.
+    restoredPreloadRef.current = null;
+    const token = ++loadTokenRef.current;
+    audioEngine.cancelPreload();
+    clearLoopSection();
     // Offline first: attach the downloaded file when present and intact.
     track = await withLocalFile(track);
-    const token = ++loadTokenRef.current;
+    if (token !== loadTokenRef.current) return;
     // New selection: the next-track prefetch belongs to the old boundary.
     playbackManager.resetPrefetch();
     // Stop current audio immediately and reset the timeline; the new
@@ -1131,9 +1361,11 @@ export const App: React.FC = () => {
     loadingRef.current = true;
     setIsTrackLoading(true);
     lastPrefetchSecRef.current = -1;
+    sourceLoadedRef.current = false;
     setLivePosition(0);
     setDuration(0);
     setCurrentTrack(track);
+    const originalTrackId = track.id;
     if (!track.unavailable) libraryStore.recordPlayed(track);
     // Session list: only free listening (no playlist queue, not party sync),
     // so "save session as playlist" captures exactly what was played freely.
@@ -1176,12 +1408,22 @@ export const App: React.FC = () => {
         /^[A-Za-z0-9_-]{11}$/.test(track.id) ||
         track.id.startsWith('saavn:') ||
         !!track.mediaUri;
-      const skipDirect = !hasResolvableId || isTrackMarkedDead(track.id);
+      const fallbackId =
+        track.audioFallbackId && track.audioFallbackId !== track.id ? track.audioFallbackId : null;
+      const skipDirect =
+        !hasResolvableId ||
+        isTrackMarkedDead(track.id) ||
+        (!!fallbackId && isTrackMarkedDead(fallbackId));
 
       const invalidateCandidate = async (candidateId: string) => {
-        playbackManager.invalidateCachedSource(candidateId);
-        if (window.electronAPI?.invalidateStreamUrl) {
-          await window.electronAPI.invalidateStreamUrl(candidateId).catch(() => {});
+        const ids = new Set<string>([candidateId]);
+        if (candidateId === track.id && fallbackId) ids.add(fallbackId);
+        for (const id of ids) {
+          if (!id) continue;
+          playbackManager.invalidateCachedSource(id);
+          if (window.electronAPI?.invalidateStreamUrl) {
+            await window.electronAPI.invalidateStreamUrl(id).catch(() => {});
+          }
         }
       };
 
@@ -1190,13 +1432,14 @@ export const App: React.FC = () => {
           if (token !== loadTokenRef.current) return false;
           const resolved = await playbackManager.resolveAudioSource(track);
           const resolvedUrl = isPlayableSource(resolved) ? sourceUrlOf(resolved) : null;
+          if (token !== loadTokenRef.current) return false;
           if (!resolvedUrl) {
             lastError = new Error(`No playable source for ${track.id}`);
-            return false;
+            continue;
           }
-          if (token !== loadTokenRef.current) return false;
           try {
             await audioEngine.loadAndPlay(resolvedUrl, track, startAtSec);
+            if (token !== loadTokenRef.current) return false;
             if (track.unavailable) {
               libraryStore.markTrackUnavailable(track.id, false);
             }
@@ -1206,6 +1449,15 @@ export const App: React.FC = () => {
             lastError = err;
             if (token !== loadTokenRef.current) return false;
             await invalidateCandidate(track.id);
+            // A persisted hidden alternate id may itself be the wrong upload
+            // (for example a loop). Drop it after the first failure so the
+            // retry and alternate search find a fresh, duration-matched upload.
+            if (fallbackId && attempt === 0 && !track.mediaUri && track.audioFallbackId) {
+              markDeadInSession(fallbackId);
+              track = { ...track, audioFallbackId: undefined };
+              setQueue(prev => prev.map(t => (t.id === originalTrackId ? track : t)));
+              setCurrentTrack(prev => (prev && prev.id === originalTrackId ? track : prev));
+            }
           }
         }
         return false;
@@ -1218,22 +1470,31 @@ export const App: React.FC = () => {
       if (!startedPlayback && token === loadTokenRef.current) {
         if (hasResolvableId && navigator.onLine !== false) {
           markDeadInSession(track.id);
+          if (fallbackId) markDeadInSession(fallbackId);
         }
         if (hasSearchableTrackMeta(track)) {
           for (let altAttempt = 0; altAttempt < 2; altAttempt += 1) {
+            if (token !== loadTokenRef.current) break;
             const alt = await resolveAlternateUpload(track, token);
             if (!alt || token !== loadTokenRef.current) break;
             try {
               // Display identity stays the searched track; the alternate
               // upload contributes audio only (and a hidden fallback id).
-              const displayTrack: MediaTrack = { ...track, audioFallbackId: alt.track.id, unavailable: undefined, unavailableReason: undefined };
+              const displayTrack: MediaTrack = {
+                ...track,
+                id: originalTrackId,
+                audioFallbackId: alt.track.id,
+                unavailable: undefined,
+                unavailableReason: undefined,
+              };
               await audioEngine.loadAndPlay(alt.url, displayTrack, startAtSec);
+              if (token !== loadTokenRef.current) break;
               activeTrack = displayTrack;
-              setQueue(prev => prev.map(t => (t.id === track.id ? displayTrack : t)));
-              setCurrentTrack(displayTrack);
-              libraryStore.healPlaylistTrack(track.id, alt.track);
+              setQueue(prev => prev.map(t => (t.id === originalTrackId ? displayTrack : t)));
+              setCurrentTrack(prev => (prev && prev.id === originalTrackId ? displayTrack : prev));
+              libraryStore.healPlaylistTrack(originalTrackId, alt.track);
               if (track.unavailable) {
-                libraryStore.markTrackUnavailable(track.id, false);
+                libraryStore.markTrackUnavailable(originalTrackId, false);
               }
               pushToast(
                 track.unavailable ? `Fetched “${track.title}” from YouTube` : `Playing alternate upload of “${track.title}”`,
@@ -1263,17 +1524,19 @@ export const App: React.FC = () => {
           setIsPlaying(false);
         } else if (partyTrackSyncRef.current && partyTrackSyncRef.current.trackId === activeTrack.id) {
           const sync = partyTrackSyncRef.current;
-          const now = Date.now();
-          const elapsedSec = Math.max(0, (now - sync.hostTimestamp) / 1000);
-          const expectedHostPos = sync.hostPos + (sync.isPlaying ? elapsedSec : 0);
-          const currentGuestPos = audioEngine.getCurrentTime();
-          const lag = expectedHostPos - currentGuestPos;
-          if (lag > 0.25) {
+          const expectedHostPos =
+            partyService.projectHostPosition(sync.hostPos, sync.hostTimestamp, sync.isPlaying) +
+            (sync.isPlaying ? partyLatencyComp(sync.hostLatencySec) : 0);
+          const diff = expectedHostPos - audioEngine.getCurrentTime();
+          if (Math.abs(diff) > 0.2) {
             audioEngine.seek(expectedHostPos);
             setLivePosition(expectedHostPos);
+            audioEngine.setSyncRateMultiplier(1.0);
+          } else {
+            audioEngine.syncDrift(expectedHostPos);
           }
-          audioEngine.setSyncRateMultiplier(1.0);
         }
+
       }
       sourceLoadedRef.current = true;
       libraryStore.recordTrackStart(activeTrack);
@@ -1364,12 +1627,110 @@ export const App: React.FC = () => {
     }
   };
 
+  // Consume a successfully preloaded restored-session track on the first Play
+  // tap: start playback immediately at the saved position, record history, and
+  // broadcast to a party if hosting.
+  const startRestoredPreloadPlayback = async (entry: RestoredPreloadEntry) => {
+    const result = entry.result;
+    const activeTrack = result?.activeTrack;
+    if (!result?.ok || !activeTrack) return;
+    if (restoredPreloadRef.current !== entry) return;
+    restoredPreloadRef.current = null;
+
+    const token = entry.token;
+    const startAtSec = entry.startAtSec;
+    pendingPositionRef.current = 0;
+    clearErrorRetryTimer();
+    loadingRef.current = true;
+    setIsTrackLoading(true);
+    isTransitioningRef.current = true;
+    lastPrefetchSecRef.current = -1;
+
+    sourceLoadedRef.current = true;
+    if (!activeTrack.unavailable) libraryStore.recordPlayed(activeTrack);
+    libraryStore.recordTrackStart(activeTrack);
+    listenMarkRef.current = { id: activeTrack.id, atSec: startAtSec };
+    setCurrentTrack(activeTrack);
+    if (startAtSec > 0 && !partyService.isInParty()) {
+      setLivePosition(startAtSec);
+    }
+    if (result.fallbackKind) {
+      pushToast(
+        result.fallbackKind === 'unavailable'
+          ? `Fetched “${activeTrack.title}” from YouTube`
+          : `Playing alternate upload of “${activeTrack.title}”`,
+        'info',
+      );
+    }
+    if (partyService.getIsHost() && partyService.isInParty()) {
+      partyService.broadcastTrackChange(activeTrack, startAtSec, true);
+    }
+
+    try {
+      if (startAtSec > 0 && Math.abs(audioEngine.getCurrentTime() - startAtSec) > 0.6) {
+        audioEngine.seek(startAtSec);
+      }
+      await audioEngine.play();
+      if (token !== loadTokenRef.current) return;
+      loadingRef.current = false;
+      setIsTrackLoading(false);
+      resolveFailRef.current = 0;
+    } catch (err) {
+      if (token !== loadTokenRef.current) return;
+      console.error('Restored playback failed:', err);
+      audioEngine.cancelPreload();
+      loadingRef.current = false;
+      setIsTrackLoading(false);
+      sourceLoadedRef.current = false;
+      pushToast('Playback failed. Reloading the song.', 'danger');
+      const q = queueRef.current.length ? queueRef.current : queue;
+      void handlePlayTrackRef.current(activeTrack, q, true, startAtSec);
+    }
+  };
+
   const handlePlayPause = () => {
     if (partyService.isInParty() && !partyService.getIsHost()) {
       pushToast('Playback is controlled by the party host. Leave the party to control playback.', 'info');
       return;
     }
     if (!currentTrack || loadingRef.current) return;
+
+    const restored = restoredPreloadRef.current;
+    if (restored) {
+      if (restored.settled) {
+        if (restored.result?.ok && restored.result.activeTrack) {
+          void startRestoredPreloadPlayback(restored);
+          return;
+        }
+        // Preload failed at startup: run the full resolve + alternate path.
+        restoredPreloadRef.current = null;
+        const q = queueRef.current.length ? queueRef.current : queue;
+        const seed = restored.result?.activeTrack || currentTrackRef.current || currentTrack;
+        const at = restored.startAtSec;
+        pendingPositionRef.current = 0;
+        void handlePlayTrack(seed, q, true, at);
+        return;
+      }
+      if (!restored.waitingForPlay) {
+        restored.waitingForPlay = true;
+        const entry = restored;
+        void entry.promise.then(result => {
+          if (restoredPreloadRef.current !== entry) return;
+          if (result.ok && result.activeTrack) {
+            void startRestoredPreloadPlayback(entry);
+          } else {
+            restoredPreloadRef.current = null;
+            const q = queueRef.current.length ? queueRef.current : queue;
+            const seed = result.activeTrack || currentTrackRef.current || currentTrack;
+            const at = entry.startAtSec;
+            pendingPositionRef.current = 0;
+            void handlePlayTrack(seed, q, true, at);
+          }
+        });
+      }
+      return;
+    }
+
     if (!sourceLoadedRef.current) {
       // Restored session: a track is set but no media was ever loaded —
       // load it now, resuming at the saved position.
@@ -1407,10 +1768,14 @@ export const App: React.FC = () => {
     // Cross: stop audio, cancel any pending load, reset and close the bar.
     clearErrorRetryTimer();
     ++loadTokenRef.current;
+    restoredPreloadRef.current = null;
+    pendingPositionRef.current = 0;
     loadingRef.current = false;
     isTransitioningRef.current = false;
     sourceLoadedRef.current = false;
     setIsTrackLoading(false);
+    audioEngine.cancelPreload();
+    clearLoopSection();
     audioEngine.pause();
     audioEngine.seek(0);
     setLivePosition(0);
@@ -1527,6 +1892,15 @@ export const App: React.FC = () => {
       pushToast('Only the host can seek in a party.', 'info');
       return;
     }
+    const restored = restoredPreloadRef.current;
+    if (restored) {
+      restored.startAtSec = sec;
+      pendingPositionRef.current = sec;
+    }
+    const activeLoop = loopRangeRef.current;
+    if (activeLoop && (sec < activeLoop.start || sec >= activeLoop.end)) {
+      clearLoopSection();
+    }
     audioEngine.seek(sec);
     setLivePosition(sec);
     if (partyService.getIsHost() && partyService.isInParty()) {
@@ -1591,6 +1965,57 @@ export const App: React.FC = () => {
 
   const handleToggleShuffle = () => {
     setIsShuffle(!isShuffle);
+  };
+
+  const fmtLoopTime = (sec: number) => {
+    const s = Math.max(0, Math.floor(sec || 0));
+    return `${Math.floor(s / 60)}:${`${s % 60}`.padStart(2, '0')}`;
+  };
+
+  // AB section looper: first tap marks the start at the playhead, second tap
+  // marks the end and loops between them, third tap clears it. Seeking
+  // outside the section, changing track, stopping, or joining a party
+  // clears it as well.
+  const handleToggleLoopSection = () => {
+    if (!currentTrackRef.current) {
+      pushToast('Play a song first, then set a loop section.', 'info');
+      return;
+    }
+    if (partyService.isInParty()) {
+      pushToast('Loop section is unavailable in Listen Together.', 'info');
+      return;
+    }
+    if (loopRangeRef.current) {
+      clearLoopSection();
+      pushToast('Loop off', 'info');
+      return;
+    }
+    const now = Math.max(0, Number.isFinite(positionRef.current) ? positionRef.current : audioEngine.getCurrentTime());
+    const dur = durationRef.current > 0 ? durationRef.current : (currentTrackRef.current?.durationSeconds || 0);
+    const pending = loopPendingStartRef.current;
+    if (pending === null) {
+      loopPendingStartRef.current = now;
+      setLoopPendingStart(now);
+      pushToast(`Loop start set at ${fmtLoopTime(now)}. Tap again further along to set the end`, 'info');
+      return;
+    }
+    if (now > pending + 0.25) {
+      const range = { start: pending, end: dur > 0 ? Math.min(now, dur) : now };
+      loopRangeRef.current = range;
+      loopPendingStartRef.current = null;
+      setLoopRange(range);
+      setLoopPendingStart(null);
+      audioEngine.setLoopRange(range);
+      if (Math.abs(audioEngine.getCurrentTime() - range.start) > 0.05) {
+        audioEngine.seek(range.start);
+        setLivePosition(range.start);
+      }
+      pushToast(`Looping ${fmtLoopTime(range.start)} to ${fmtLoopTime(range.end)}`, 'info');
+    } else {
+      loopPendingStartRef.current = now;
+      setLoopPendingStart(now);
+      pushToast(`Loop start moved to ${fmtLoopTime(now)}. Tap again further along to set the end`, 'info');
+    }
   };
 
   const handleToggleRepeat = () => {
@@ -2100,6 +2525,7 @@ export const App: React.FC = () => {
                   hostPos: audioEngine.getCurrentTime(),
                   hostTimestamp: Date.now(),
                   isPlaying: isPlayingRef.current,
+                  hostLatencySec: 0,
                 }
               : null;
           }
@@ -2135,10 +2561,9 @@ export const App: React.FC = () => {
         if (partyService.getIsHost()) return;
         const sync = ev.speakerSync;
         partyPlaybackDesiredRef.current = sync.isPlaying;
-        const nowMs = Date.now();
-        // Projected host position right now (scheduled starts are in the future).
-        const projectedPos = sync.startPositionSec + (sync.isPlaying ? Math.max(0, (nowMs - sync.startAtMs) / 1000) : 0);
+        const latencyComp = partyLatencyComp(sync.hostLatencySec);
         if (!sync.isPlaying) {
+          const projectedPos = sync.startPositionSec;
           audioEngine.pause();
           audioEngine.setSyncRateMultiplier(1.0);
           setIsPlaying(false);
@@ -2146,14 +2571,20 @@ export const App: React.FC = () => {
           setLivePosition(projectedPos);
           return;
         }
+        // Scheduled instant converted from the host clock to this device's clock.
+        const localStartAtMs = partyService.hostTimeToLocalMs(sync.startAtMs);
+        const projectedAt = (localNowMs: number, includeLatency: boolean) => {
+          const elapsed = Math.max(0, (localNowMs - localStartAtMs) / 1000);
+          return sync.startPositionSec + Math.min(elapsed, 6) + (includeLatency ? latencyComp : 0);
+        };
         const trackNow = currentTrackRef.current;
         const start = async () => {
-          // Pre-resolve only when the loaded track differs; never pause a
-          // device that is already on the right track and playing.
+          const targetNow = projectedAt(Date.now(), true);
+          // Already playing the right track and close: just trim gently.
           if (trackNow && trackNow.id === currentTrackRef.current?.id && isPlayingRef.current) {
-            const drift = projectedPos - audioEngine.getCurrentTime();
-            if (Math.abs(drift) <= 0.35) {
-              audioEngine.syncDrift(projectedPos);
+            const drift = targetNow - audioEngine.getCurrentTime();
+            if (Math.abs(drift) <= 0.45) {
+              audioEngine.syncDrift(targetNow);
               setLivePosition(audioEngine.getCurrentTime());
               return;
             }
@@ -2164,15 +2595,16 @@ export const App: React.FC = () => {
               await playbackManager.resolveAudioSource(t);
             } catch {}
           }
-          const waitMs = sync.startAtMs - Date.now();
-          if (waitMs > 30) {
+          if (!partyService.isInParty() || partyService.getIsHost()) return;
+          const waitMs = localStartAtMs - Date.now();
+          if (waitMs > 20) {
             audioEngine.pause();
             setIsPlaying(false);
             await new Promise(r => setTimeout(r, waitMs));
           }
-          if (!partyService.isInParty()) return;
-          const aheadSec = Math.max(0, Math.min(1, (Date.now() - sync.startAtMs) / 1000));
-          audioEngine.seek(sync.startPositionSec + aheadSec);
+          if (!partyService.isInParty() || partyService.getIsHost()) return;
+          const startPos = projectedAt(Date.now(), true);
+          audioEngine.seek(startPos);
           audioEngine.setSyncRateMultiplier(1.0);
           audioEngine.play().catch(() => {});
         };
@@ -2202,16 +2634,19 @@ export const App: React.FC = () => {
           if (!ev.track) return;
           preloadPartyNext(ev.nextTrack);
           const now = Date.now();
-          const transitSec = Math.max(0, Math.min(2.0, (now - (ev.timestamp || now)) / 1000));
+          const evTs = ev.timestamp || now;
           const isPlaying = ev.isPlaying ?? true;
           partyPlaybackDesiredRef.current = isPlaying;
-          const hostPosNow = (ev.position || 0) + (isPlaying ? transitSec : 0);
+          const hostPosNow =
+            partyService.projectHostPosition(ev.position || 0, evTs, isPlaying) +
+            (isPlaying ? partyLatencyComp(ev.hostLatencySec) : 0);
 
           partyTrackSyncRef.current = {
             trackId: ev.track.id,
             hostPos: ev.position || 0,
-            hostTimestamp: ev.timestamp || now,
+            hostTimestamp: evTs,
             isPlaying,
+            hostLatencySec: ev.hostLatencySec,
           };
 
           const current = currentTrackRef.current;
@@ -2238,7 +2673,7 @@ export const App: React.FC = () => {
           if (ev.isPlaying !== undefined) {
             partyPlaybackDesiredRef.current = ev.isPlaying;
             if (!ev.isPlaying) {
-              // Host paused: unconditionally freeze guest audio immediately
+              // Host paused: freeze guest audio immediately
               audioEngine.pause();
               audioEngine.setSyncRateMultiplier(1.0);
               setIsPlaying(false);
@@ -2247,16 +2682,20 @@ export const App: React.FC = () => {
                 setLivePosition(ev.position);
               }
             } else {
-              // Host resumed: align position with transit latency compensation
-              const now = Date.now();
-              const transitSec = Math.max(0, Math.min(2.0, (now - (ev.timestamp || now)) / 1000));
-              const targetPos = (ev.position || 0) + transitSec;
-              if (Math.abs(audioEngine.getCurrentTime() - targetPos) > 0.4) {
+              // Host resumed: aim at the host's clock-projected position plus
+              // output-latency compensation so both sound together.
+              const targetPos =
+                partyService.projectHostPosition(ev.position || 0, ev.timestamp || Date.now(), true) +
+                partyLatencyComp(ev.hostLatencySec);
+              if (Math.abs(audioEngine.getCurrentTime() - targetPos) > 0.08) {
                 audioEngine.seek(targetPos);
                 setLivePosition(targetPos);
               }
+              audioEngine.setSyncRateMultiplier(1.0);
               if (!isPlayingRef.current) {
                 audioEngine.play().catch(() => {});
+              } else {
+                audioEngine.syncDrift(targetPos);
               }
             }
           }
@@ -2265,9 +2704,9 @@ export const App: React.FC = () => {
 
         case 'seek': {
           if (ev.position !== undefined) {
-            const now = Date.now();
-            const transitSec = Math.max(0, Math.min(2.0, (now - (ev.timestamp || now)) / 1000));
-            const targetPos = ev.position + (ev.isPlaying ? transitSec : 0);
+            const targetPos =
+              partyService.projectHostPosition(ev.position, ev.timestamp || Date.now(), !!ev.isPlaying) +
+              (ev.isPlaying ? partyLatencyComp(ev.hostLatencySec) : 0);
             audioEngine.seek(targetPos);
             setLivePosition(targetPos);
             audioEngine.setSyncRateMultiplier(1.0);
@@ -2287,26 +2726,36 @@ export const App: React.FC = () => {
         case 'timelineSync': {
           preloadPartyNext(ev.nextTrack);
           const now = Date.now();
-          const transitSec = Math.max(0, Math.min(2.0, (now - (ev.timestamp || now)) / 1000));
+          const evTs = ev.timestamp || now;
           const isPlaying = ev.isPlaying ?? isPlayingRef.current;
-          const targetHostPos = (ev.position || 0) + (isPlaying ? transitSec : 0);
+          const targetHostPos =
+            partyService.projectHostPosition(ev.position || 0, evTs, isPlaying) +
+            (isPlaying ? partyLatencyComp(ev.hostLatencySec) : 0);
 
           // Update loading target ref in case guest is currently resolving or buffering
           if (partyTrackSyncRef.current) {
             partyTrackSyncRef.current.hostPos = ev.position || 0;
-            partyTrackSyncRef.current.hostTimestamp = ev.timestamp || now;
+            partyTrackSyncRef.current.hostTimestamp = evTs;
             partyTrackSyncRef.current.isPlaying = isPlaying;
+            partyTrackSyncRef.current.hostLatencySec = ev.hostLatencySec;
           }
 
-          if (isPlayingRef.current && isPlaying && !isTrackLoading) {
-            // High-precision smooth drift sync (Spotify Listen Together algorithm)
+          if (isPlayingRef.current && isPlaying && !loadingRef.current) {
+            // Clock-synced smooth drift lock (both devices at natural tempo)
             audioEngine.syncDrift(targetHostPos);
             setLivePosition(audioEngine.getCurrentTime());
           }
 
           if (ev.isPlaying !== undefined) {
             partyPlaybackDesiredRef.current = ev.isPlaying;
-            if (ev.isPlaying && !isPlayingRef.current && !isTrackLoading) {
+            if (ev.isPlaying && !isPlayingRef.current && !loadingRef.current) {
+              const diff = targetHostPos - audioEngine.getCurrentTime();
+              if (Math.abs(diff) > 0.2) {
+                audioEngine.seek(targetHostPos);
+                setLivePosition(targetHostPos);
+              } else {
+                audioEngine.syncDrift(targetHostPos);
+              }
               audioEngine.play().catch(() => {});
             } else if (!ev.isPlaying && isPlayingRef.current) {
               audioEngine.pause();
@@ -2483,6 +2932,7 @@ export const App: React.FC = () => {
         { id: 'transport-prev', label: 'Previous track', hint: 'Playback', keywords: 'skip back', icon: <SkipBack size={15} />, run: handlePrev },
         { id: 'toggle-shuffle', label: isShuffle ? 'Turn shuffle off' : 'Turn shuffle on', hint: 'Playback', keywords: 'random', icon: <Shuffle size={15} />, run: handleToggleShuffle },
         { id: 'toggle-repeat', label: `Repeat: ${repeatMode.toLowerCase()}`, hint: 'Playback', keywords: 'loop cycle', icon: <Repeat size={15} />, run: handleToggleRepeat },
+        { id: 'toggle-loop-section', label: loopRange ? `Clear loop section (${fmtLoopTime(loopRange.start)} to ${fmtLoopTime(loopRange.end)})` : loopPendingStart !== null ? `Set loop end (start ${fmtLoopTime(loopPendingStart)})` : 'Loop section: set start', hint: 'Playback', keywords: 'loop section ab repeat part practice', icon: <Repeat size={15} />, run: handleToggleLoopSection },
         ...(currentTrack
           ? [{
               id: 'like-current',
@@ -2882,6 +3332,9 @@ export const App: React.FC = () => {
         onToggleMute={handleToggleMute}
         onToggleShuffle={handleToggleShuffle}
         onToggleRepeat={handleToggleRepeat}
+        loopRange={loopRange}
+        loopPendingStart={loopPendingStart}
+        onToggleLoopSection={handleToggleLoopSection}
         onToggleLike={() => handleToggleLike()}
         onOpenNowPlaying={() => setIsNowPlayingOpen(true)}
         alwaysOnTop={pinActive}
@@ -2922,6 +3375,9 @@ export const App: React.FC = () => {
         onSeek={handleSeek}
         onToggleShuffle={handleToggleShuffle}
         onToggleRepeat={handleToggleRepeat}
+        loopRange={loopRange}
+        loopPendingStart={loopPendingStart}
+        onToggleLoopSection={handleToggleLoopSection}
         onToggleLike={() => handleToggleLike()}
         onAudioModeChange={handleAudioModeChange}
         onOpenAddToPlaylist={track => {

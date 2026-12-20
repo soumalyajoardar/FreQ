@@ -120,7 +120,7 @@ class YtMusicRemoteProvider implements RemotePlaybackProvider {
     // 3. JioSaavn by title — an independent catalog/stream when YouTube
     //    extraction is blocked, the ID is non-YouTube (Spotify/SoundCloud), or cloud is down.
     try {
-      const url = await jioSaavnService.resolveStreamByTitle(track.title, track.artist);
+      const url = await jioSaavnService.resolveStreamByTitle(track.title, track.artist, track.durationSeconds);
       if (url && isValidHttpsUrl(url)) {
         return { kind: 'remote', url, mimeType: 'audio/mpeg', expiresAtMs: null };
       }

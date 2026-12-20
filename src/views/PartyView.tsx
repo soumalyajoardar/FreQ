@@ -16,6 +16,7 @@ import {
   Pause,
   Globe,
   Lock,
+  Wifi,
 } from 'lucide-react';
 import { partyService, PartyMember, PartyPrivacy, PartyReaction, RecentParty } from '../services/partyService';
 import { MediaTrack } from '../types';
@@ -585,6 +586,16 @@ export const PartyView: React.FC<PartyViewProps> = ({
                   <Volume2 size={11} />
                   {isHost ? 'Broadcasting' : 'Synced with host'}
                 </span>
+                {partyService.isLanDirect() && (
+                  <span
+                    className="fq-chip"
+                    title="Low-latency direct sync over local Wi-Fi"
+                    style={{ borderColor: 'rgba(var(--accent-rgb), 0.35)', color: 'var(--accent-cyan)' }}
+                  >
+                    <Wifi size={11} />
+                    Wi-Fi direct
+                  </span>
+                )}
               </div>
             </div>
 
