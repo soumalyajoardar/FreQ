@@ -1528,12 +1528,15 @@ export const App: React.FC = () => {
             partyService.projectHostPosition(sync.hostPos, sync.hostTimestamp, sync.isPlaying) +
             (sync.isPlaying ? partyLatencyComp(sync.hostLatencySec) : 0);
           const diff = expectedHostPos - audioEngine.getCurrentTime();
-          if (Math.abs(diff) > 0.2) {
+          // Speaker groups align tightly; normal Listen Together allows a
+          // couple of seconds of looseness and never trims tempo.
+          const tight = partyService.isSpeakerMode();
+          if (Math.abs(diff) > (tight ? 0.4 : 2.5)) {
             audioEngine.seek(expectedHostPos);
             setLivePosition(expectedHostPos);
             audioEngine.setSyncRateMultiplier(1.0);
           } else {
-            audioEngine.syncDrift(expectedHostPos);
+            audioEngine.syncDrift(expectedHostPos, false, tight);
           }
         }
 
@@ -2584,7 +2587,7 @@ export const App: React.FC = () => {
           if (trackNow && trackNow.id === currentTrackRef.current?.id && isPlayingRef.current) {
             const drift = targetNow - audioEngine.getCurrentTime();
             if (Math.abs(drift) <= 0.45) {
-              audioEngine.syncDrift(targetNow);
+              audioEngine.syncDrift(targetNow, false, true);
               setLivePosition(audioEngine.getCurrentTime());
               return;
             }
@@ -2655,7 +2658,7 @@ export const App: React.FC = () => {
             handlePlayTrackRef.current(ev.track, [ev.track], true, hostPosNow, true);
           } else {
             if (ev.position !== undefined) {
-              audioEngine.syncDrift(hostPosNow);
+              audioEngine.syncDrift(hostPosNow, false, partyService.isSpeakerMode());
               setLivePosition(audioEngine.getCurrentTime());
             }
             if (isPlaying && !isPlayingRef.current) {
@@ -2683,11 +2686,14 @@ export const App: React.FC = () => {
               }
             } else {
               // Host resumed: aim at the host's clock-projected position plus
-              // output-latency compensation so both sound together.
+              // output-latency compensation so both sound together. Speaker
+              // groups align tightly; normal Listen Together tolerates a couple
+              // of seconds and never touches playback tempo.
+              const tight = partyService.isSpeakerMode();
               const targetPos =
                 partyService.projectHostPosition(ev.position || 0, ev.timestamp || Date.now(), true) +
                 partyLatencyComp(ev.hostLatencySec);
-              if (Math.abs(audioEngine.getCurrentTime() - targetPos) > 0.08) {
+              if (Math.abs(audioEngine.getCurrentTime() - targetPos) > (tight ? 0.08 : 2.5)) {
                 audioEngine.seek(targetPos);
                 setLivePosition(targetPos);
               }
@@ -2695,7 +2701,7 @@ export const App: React.FC = () => {
               if (!isPlayingRef.current) {
                 audioEngine.play().catch(() => {});
               } else {
-                audioEngine.syncDrift(targetPos);
+                audioEngine.syncDrift(targetPos, false, tight);
               }
             }
           }
@@ -2741,20 +2747,22 @@ export const App: React.FC = () => {
           }
 
           if (isPlayingRef.current && isPlaying && !loadingRef.current) {
-            // Clock-synced smooth drift lock (both devices at natural tempo)
-            audioEngine.syncDrift(targetHostPos);
+            // Speaker group locks tightly but artifact-free; normal Listen
+            // Together stays loose (about 2.5 s tolerance, no tempo changes).
+            audioEngine.syncDrift(targetHostPos, false, partyService.isSpeakerMode());
             setLivePosition(audioEngine.getCurrentTime());
           }
 
           if (ev.isPlaying !== undefined) {
             partyPlaybackDesiredRef.current = ev.isPlaying;
             if (ev.isPlaying && !isPlayingRef.current && !loadingRef.current) {
+              const tight = partyService.isSpeakerMode();
               const diff = targetHostPos - audioEngine.getCurrentTime();
-              if (Math.abs(diff) > 0.2) {
+              if (Math.abs(diff) > (tight ? 0.2 : 2.5)) {
                 audioEngine.seek(targetHostPos);
                 setLivePosition(targetHostPos);
-              } else {
-                audioEngine.syncDrift(targetHostPos);
+              } else if (tight) {
+                audioEngine.syncDrift(targetHostPos, false, true);
               }
               audioEngine.play().catch(() => {});
             } else if (!ev.isPlaying && isPlayingRef.current) {
@@ -2786,6 +2794,9 @@ export const App: React.FC = () => {
       setPartyMembersCount(nextMembers.length);
       setPartyPrivacy(partyService.getPrivacy());
       audioEngine.setSpeakerChannel(partyService.getMySpeakerChannel());
+      if (!partyService.isSpeakerMode() && audioEngine.getSyncRateMultiplier() !== 1.0) {
+        audioEngine.setSyncRateMultiplier(1.0);
+      }
     });
 
     return () => {
