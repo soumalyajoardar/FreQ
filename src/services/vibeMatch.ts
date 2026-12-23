@@ -120,10 +120,31 @@ export function resolveSeedScript(seed: MediaTrack, libraryTracks: MediaTrack[] 
   return own;
 }
 
+/** Split an artist credit ("A, B feat. C", "A x B") into individual names. */
+export function artistKeysFromName(name: string): string[] {
+  return (name || '')
+    .split(/\s*(?:,|&|;|\/|\bfeat\.?(?=\s|$)|\bft\.?(?=\s|$)|\bfeaturing\b|\bwith\b|\bx\b)\s*/i)
+    .map(part => part.trim().toLowerCase())
+    .filter(part => part.length > 0 && part !== 'unknown artist');
+}
+
+export function artistKeysOf(track: MediaTrack): string[] {
+  return artistKeysFromName(track?.artist || '');
+}
+
+/** The first credited artist, used as the diversity bucket key. */
+export function primaryArtistKey(trackOrName: MediaTrack | string): string {
+  const name = typeof trackOrName === 'string' ? trackOrName : trackOrName?.artist || '';
+  const keys = artistKeysFromName(name);
+  return keys[0] || (name || '').trim().toLowerCase();
+}
+
 export function isSameArtist(a: MediaTrack, b: MediaTrack): boolean {
-  const ka = (a.artist || '').trim().toLowerCase();
-  const kb = (b.artist || '').trim().toLowerCase();
-  return ka !== '' && ka === kb;
+  const ka = artistKeysOf(a);
+  if (ka.length === 0) return false;
+  const kb = new Set(artistKeysOf(b));
+  if (kb.size === 0) return false;
+  return ka.some(k => kb.has(k));
 }
 
 export function isSameAlbum(a: MediaTrack, b: MediaTrack): boolean {

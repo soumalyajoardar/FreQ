@@ -1,8 +1,9 @@
 import { AlbumDetails, ArtistDetails, CatalogItem, CatalogSection, MediaTrack } from '../types';
 import { regionDef } from './regions';
 import { jioSaavnService } from './jiosaavn';
-import { hasUnrequestedVariant, isDurationCompatible, isSameSong, normTitle } from './vibeMatch';
+import { hasUnrequestedVariant, isDurationCompatible, isSameSong } from './vibeMatch';
 import { isSourceSimulatedDown, waitIfSourceDegraded } from './sourceHealth';
+import { aiAssist } from './aiAssist';
 
 const BASE_URL = 'https://freq-api.vercel.app';
 
@@ -138,23 +139,104 @@ export function normalizeTrack(raw: any): MediaTrack {
   };
 }
 
-function queryWordsOf(q: string): string[] {
-  return (q || '')
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
-    .split(/\s+/)
-    .filter(w => w.length >= 2);
+export interface AutoplaySources {
+  watchTracks: MediaTrack[];
+  artistPool: MediaTrack[];
+  catalogSections: CatalogSection[];
+  extraTracks: MediaTrack[];
 }
 
-function queryMatchScore(query: string, track: MediaTrack): number {
-  const words = queryWordsOf(query);
+function searchTextOf(text: string, stripBrackets: boolean): string {
+  let s = (text || '').toLowerCase();
+  if (stripBrackets) s = s.replace(/[\[\(][^\]\)]*[\]\)]/g, ' ');
+  return s
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Relevance score for a search result.
+ * Rewards exact/phrase title matches, title-token coverage and artist matches,
+ * and demotes unrequested variants (covers, slowed, lo-fi, loops) plus long
+ * mixes so direct song queries surface the real song first.
+ */
+export function searchRelevanceScore(query: string, track: MediaTrack): number {
+  const rawQuery = (query || '').trim();
+  const nq = searchTextOf(rawQuery, false);
+  if (!nq || !track) return 0;
+  const words = nq.split(' ').filter(Boolean);
   if (words.length === 0) return 0;
-  const hay = `${track.title || ''} ${track.artist || ''}`.toLowerCase();
-  const titleNorm = normTitle(track.title || '');
+
+  const titleFull = searchTextOf(track.title || '', false);
+  const titleClean = searchTextOf(track.title || '', true);
+  const artistText = searchTextOf(track.artist || '', false);
+  const albumText = searchTextOf(track.album || '', false);
+  const hay = `${titleFull} ${artistText} ${albumText}`.trim();
+  if (!hay) return 0;
+
+  let score = 0;
   const matched = words.filter(w => hay.includes(w)).length;
-  let score = matched / words.length;
-  if (titleNorm && words.every(w => titleNorm.includes(w))) score += 0.5;
+  const titleMatched = words.filter(w => titleFull.includes(w) || titleClean.includes(w)).length;
+  const artistMatched = words.filter(w => artistText.includes(w)).length;
+  score += (matched / words.length) * 2.0;
+  score += (titleMatched / words.length) * 1.8;
+  score += (artistMatched / words.length) * 1.0;
+
+  if (titleClean === nq || titleFull === nq) score += 4.0;
+  else if (titleClean.startsWith(`${nq} `) || titleFull.startsWith(`${nq} `)) score += 1.6;
+  else if (titleFull.includes(nq)) score += 1.0;
+
+  if (artistText === nq) score += 3.0;
+  else if (artistText.includes(nq)) score += 1.0;
+  if (albumText && albumText === nq) score += 1.2;
+
+  // Every query word is in the title even if the order differs.
+  if (words.every(w => titleFull.includes(w) || titleClean.includes(w) || artistText.includes(w))) {
+    score += 0.8;
+  }
+
+  // Unrequested variants and long mixes rank lower unless the user asked.
+  if (hasUnrequestedVariant(rawQuery, track.title || '', '', track.artist || '')) score -= 4.5;
+  const asksForMix = /\b(mix|jukebox|compilation|full album|nonstop|non-stop|mashup|hours?)\b/i.test(rawQuery);
+  const titleAsksForMix = /\b(full album|jukebox|nonstop|non-stop|mashup|compilation|playlist mix)\b/i.test(track.title || '');
+  if (!asksForMix && (track.durationSeconds || 0) > 20 * 60) score -= 1.5;
+  if (!asksForMix && titleAsksForMix) score -= 1.5;
+
   return score;
+}
+
+/**
+ * Ranks a merged result list by relevance. Exact duplicate ids and the same
+ * song under a different upload collapse into the best-scoring copy; ties keep
+ * the providers' original order (catalog before YouTube).
+ */
+export function rankSearchResults(query: string, tracks: MediaTrack[]): MediaTrack[] {
+  if (!Array.isArray(tracks) || tracks.length === 0) return [];
+  const best: MediaTrack[] = [];
+  const bestScores: number[] = [];
+  const seenIds = new Set<string>();
+
+  for (const track of tracks) {
+    if (!track || !track.id || seenIds.has(track.id)) continue;
+    const score = searchRelevanceScore(query, track);
+    const duplicateIndex = best.findIndex(existing => isSameSong(existing, track));
+    if (duplicateIndex >= 0) {
+      if (score > bestScores[duplicateIndex] + 0.05) {
+        best[duplicateIndex] = track;
+        bestScores[duplicateIndex] = score;
+      }
+      continue;
+    }
+    seenIds.add(track.id);
+    best.push(track);
+    bestScores.push(score);
+  }
+
+  return best
+    .map((track, index) => ({ track, score: bestScores[index], index }))
+    .sort((a, b) => b.score - a.score || a.index - b.index)
+    .map(entry => entry.track);
 }
 
 function mergeCatalogAndYouTube(
@@ -162,26 +244,9 @@ function mergeCatalogAndYouTube(
   catalogTracks: MediaTrack[],
   youtubeTracks: MediaTrack[],
 ): MediaTrack[] {
-  if (catalogTracks.length === 0) return youtubeTracks;
-  if (youtubeTracks.length === 0) return catalogTracks;
-
-  const seenIds = new Set<string>(catalogTracks.map(t => t.id));
-  const extraFromYt: MediaTrack[] = [];
-  for (const yt of youtubeTracks) {
-    if (!yt?.id || seenIds.has(yt.id)) continue;
-    if (catalogTracks.some(c => isSameSong(c, yt))) continue;
-    seenIds.add(yt.id);
-    extraFromYt.push(yt);
-  }
-  if (extraFromYt.length === 0) return catalogTracks;
-
-  // If the app catalog missed a direct song title match that YouTube found,
-  // elevate exact/strong YouTube matches to the top so missing tracks stand out.
-  const bestCatalogScore = Math.max(0, ...catalogTracks.slice(0, 4).map(t => queryMatchScore(query, t)));
-  const prioritizedYt = extraFromYt.filter(t => queryMatchScore(query, t) >= 1.25 && bestCatalogScore < 1.25);
-  const trailingYt = extraFromYt.filter(t => !prioritizedYt.includes(t));
-
-  return [...prioritizedYt, ...catalogTracks, ...trailingYt];
+  const combined = [...(catalogTracks || []), ...(youtubeTracks || [])];
+  if (combined.length === 0) return [];
+  return rankSearchResults(query, combined);
 }
 
 class YtMusicService {
@@ -240,7 +305,7 @@ class YtMusicService {
     const trimmed = query.trim();
 
     const catalogPromise = this.searchCatalog(trimmed).then(list => {
-      if (list.length > 0) onUpdate?.(list, false);
+      if (list.length > 0) onUpdate?.(rankSearchResults(trimmed, list), false);
       return list;
     });
     const youtubePromise = this.searchYouTube(trimmed, true);
@@ -251,7 +316,7 @@ class YtMusicService {
     if (merged.length === 0) {
       try {
         const saavnResults = await jioSaavnService.search(trimmed, 24);
-        if (saavnResults.length > 0) merged = saavnResults;
+        if (saavnResults.length > 0) merged = rankSearchResults(trimmed, saavnResults);
       } catch (saavnErr) {
         console.warn('JioSaavn search fallback failed:', saavnErr);
       }
@@ -265,9 +330,9 @@ class YtMusicService {
     if (!query || query.trim().length < 2) return [];
     const trimmed = query.trim();
 
-    const catalog = await this.searchCatalog(trimmed);
-    const hasExactCatalogHit = catalog.some(t => queryMatchScore(trimmed, t) >= 1.25);
-    if (catalog.length > 0 && (hasExactCatalogHit || !window.electronAPI?.searchTracks)) {
+    const catalog = rankSearchResults(trimmed, await this.searchCatalog(trimmed));
+    const hasStrongCatalogHit = catalog.length > 0 && searchRelevanceScore(trimmed, catalog[0]) >= 5.0;
+    if (catalog.length > 0 && (hasStrongCatalogHit || !window.electronAPI?.searchTracks)) {
       return catalog;
     }
 
@@ -279,7 +344,7 @@ class YtMusicService {
     // Last fallback: JioSaavn (independent catalog + direct streams).
     try {
       const saavnResults = await jioSaavnService.search(trimmed, 24);
-      if (saavnResults.length > 0) return saavnResults;
+      if (saavnResults.length > 0) return rankSearchResults(trimmed, saavnResults);
     } catch (saavnErr) {
       console.warn('JioSaavn search fallback failed:', saavnErr);
     }
@@ -405,6 +470,56 @@ class YtMusicService {
   private regionalHomeCache: { at: number; region: string; sections: CatalogSection[] } = { at: 0, region: '', sections: [] };
   private inflightRegionalHome: Map<string, Promise<{ sections: CatalogSection[] }>> = new Map();
   private moodMemCache: Map<string, { at: number; tracks: MediaTrack[] }> = new Map();
+
+  /**
+   * Candidate sources for autoplay/radio, fetched in one parallel pass:
+   * YouTube watch queue, the seed artist's catalogue, regional discovery rails
+   * (cached) and any extra search queries (for example from AI assist).
+   */
+  async collectAutoplaySources(
+    seed: MediaTrack,
+    options: { limit?: number; region?: string; extraQueries?: string[] } = {},
+  ): Promise<AutoplaySources> {
+    const limit = Math.max(5, options.limit ?? 25);
+    const primary = (seed?.artist || '')
+      .split(/\s*(?:,|&|;|\/|\bfeat\.?\b|\bft\.?\b)\s*/i)[0]
+      .trim();
+    const artist =
+      primary && !/^(unknown artist|soundcloud|unavailable on youtube)$/i.test(primary) ? primary : '';
+    const region = options.region || 'IN';
+    const explicitQueries = (options.extraQueries || [])
+      .map(q => (q || '').trim())
+      .filter(q => q.length >= 2)
+      .slice(0, 4);
+
+    // Optional BYOK Gemini assist expands extra discovery searches; when off
+    // or failing it resolves to [] and nothing else changes.
+    const extraGroupsPromise = (async () => {
+      let aiQueries: string[] = [];
+      if (explicitQueries.length < 4) {
+        aiQueries = await aiAssist.suggestDiscoveryQueries(seed).catch(() => [] as string[]);
+      }
+      const queries = [...explicitQueries, ...aiQueries]
+        .map(q => (q || '').trim())
+        .filter((q, index, arr) => q.length >= 2 && arr.indexOf(q) === index)
+        .slice(0, 4);
+      return Promise.all(queries.map(q => this.searchDiscovery(q).catch(() => [] as MediaTrack[])));
+    })();
+
+    const [watchTracks, artistPool, regional, extraGroups] = await Promise.all([
+      seed?.id ? this.getWatch(seed.id, Math.max(limit, 40)).catch(() => [] as MediaTrack[]) : Promise.resolve([] as MediaTrack[]),
+      artist ? this.search(artist).catch(() => [] as MediaTrack[]) : Promise.resolve([] as MediaTrack[]),
+      this.getRegionalHome(region).catch(() => ({ sections: [] as CatalogSection[] })),
+      extraGroupsPromise,
+    ]);
+
+    return {
+      watchTracks,
+      artistPool,
+      catalogSections: regional.sections || [],
+      extraTracks: extraGroups.flat(),
+    };
+  }
 
   private static readonly HOME_STORAGE_KEY = 'freq_home_cache_v1';
   private static readonly HOME_FRESH_TTL_MS = 10 * 60 * 1000;

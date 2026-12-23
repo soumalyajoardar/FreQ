@@ -1,4 +1,4 @@
-import { AudioMode, MediaTrack, UserPlaylist } from '../types';
+import { AudioMode, MediaTrack, TrackFeedbackEntry, UserPlaylist } from '../types';
 
 export type ShortcutAction = 'playPause' | 'next' | 'prev' | 'seekForward' | 'seekBack' | 'mute';
 
@@ -54,6 +54,7 @@ interface StoredLibrary {
   spatialAngle?: number;
   spatialIntensity?: number;
   playStats?: PlayStatEntry[];
+  feedback?: Record<string, TrackFeedbackEntry>;
   eqGains?: number[];
   balance?: number;
   autoLevel?: boolean;
@@ -129,6 +130,7 @@ export class LibraryStore {
   private privateMode: boolean = false;
   private shortcuts: Record<ShortcutAction, ShortcutBinding> = { ...DEFAULT_SHORTCUTS };
   private followedArtists: FollowedArtist[] = [];
+  private feedback: Record<string, TrackFeedbackEntry> = {};
 
   private listeners: Set<Listener> = new Set();
   private likedIdSet: Set<string> = new Set();
@@ -202,6 +204,9 @@ export class LibraryStore {
           }
           if (Array.isArray((data as any).downloaded)) this.downloaded = (data as any).downloaded.filter((d: any) => d && d.track && d.track.id && d.path).slice(0, 1000);
           if (Array.isArray((data as any).playStats)) this.playStats = (data as any).playStats.filter((s: any) => s && s.track && s.track.id).slice(0, MAX_STAT_ENTRIES);
+          if ((data as any).feedback && typeof (data as any).feedback === 'object') {
+            this.feedback = this.sanitizeFeedback((data as any).feedback);
+          }
           if (Array.isArray((data as any).followedArtists)) {
             this.followedArtists = (data as any).followedArtists
               .filter((a: any) => a && typeof a.id === 'string' && typeof a.name === 'string' && a.name.trim())
@@ -257,6 +262,9 @@ export class LibraryStore {
           }
           if (Array.isArray((parsed as any).downloaded)) this.downloaded = (parsed as any).downloaded.filter((d: any) => d && d.track && d.track.id && d.path).slice(0, 1000);
           if (Array.isArray(parsed.playStats)) this.playStats = parsed.playStats.filter((s: any) => s && s.track && s.track.id).slice(0, MAX_STAT_ENTRIES);
+          if ((parsed as any).feedback && typeof (parsed as any).feedback === 'object') {
+            this.feedback = this.sanitizeFeedback((parsed as any).feedback);
+          }
           if (Array.isArray((parsed as any).followedArtists)) {
             this.followedArtists = (parsed as any).followedArtists
               .filter((a: any) => a && typeof a.id === 'string' && typeof a.name === 'string' && a.name.trim())
@@ -318,6 +326,7 @@ export class LibraryStore {
       spatialAngle: this.spatialAngle,
       spatialIntensity: this.spatialIntensity,
       playStats: this.playStats,
+      feedback: this.feedback,
       eqGains: this.eqGains,
       balance: this.balance,
       autoLevel: this.autoLevel,
@@ -371,6 +380,8 @@ export class LibraryStore {
       this.likedIdSet.add(track.id);
       nowLiked = true;
     }
+    // Likes are a strong taste signal; unliking softens future affinity.
+    this.bumpFeedback(track, nowLiked ? 2.0 : -0.8, 'like');
     this.persist();
     this.notify();
     return nowLiked;
@@ -591,6 +602,98 @@ export class LibraryStore {
 
   public clearPlayStats() {
     this.playStats = [];
+    this.feedback = {};
+    this.persist();
+    this.notify();
+  }
+
+  // --- Taste feedback (completions, skips, likes) for smarter autoplay ---
+  private compactFeedbackTrack(track: MediaTrack): MediaTrack {
+    return {
+      id: track.id,
+      title: track.title || '',
+      artist: track.artist || '',
+      album: track.album || '',
+      durationSeconds: track.durationSeconds || 0,
+      artworkUrl: track.artworkUrl || null,
+      provider: track.provider || 'youtube_music',
+    };
+  }
+
+  private sanitizeFeedback(raw: any): Record<string, TrackFeedbackEntry> {
+    const out: Record<string, TrackFeedbackEntry> = {};
+    if (!raw || typeof raw !== 'object') return out;
+    const keys = Object.keys(raw).slice(0, 1200);
+    for (const key of keys) {
+      const entry = raw[key];
+      if (!entry || !entry.track || typeof entry.track.id !== 'string' || !entry.track.id) continue;
+      const score = Number(entry.score);
+      out[entry.track.id] = {
+        track: this.compactFeedbackTrack(entry.track),
+        score: Number.isFinite(score) ? Math.max(-10, Math.min(12, score)) : 0,
+        completions: Math.max(0, Number(entry.completions) || 0),
+        skips: Math.max(0, Number(entry.skips) || 0),
+        lastAt: Number.isFinite(Number(entry.lastAt)) ? Number(entry.lastAt) : Date.now(),
+      };
+    }
+    return out;
+  }
+
+  private trimFeedback() {
+    const keys = Object.keys(this.feedback);
+    if (keys.length <= 600) return;
+    keys.sort((a, b) => (this.feedback[b].lastAt || 0) - (this.feedback[a].lastAt || 0));
+    const keep: Record<string, TrackFeedbackEntry> = {};
+    for (const key of keys.slice(0, 600)) keep[key] = this.feedback[key];
+    this.feedback = keep;
+  }
+
+  private bumpFeedback(track: MediaTrack, delta: number, kind?: 'complete' | 'skip' | 'like') {
+    if (!track?.id || this.privateMode) return;
+    const existing = this.feedback[track.id];
+    const entry: TrackFeedbackEntry = existing || {
+      track: this.compactFeedbackTrack(track),
+      score: 0,
+      completions: 0,
+      skips: 0,
+      lastAt: Date.now(),
+    };
+    entry.track = this.compactFeedbackTrack(track);
+    entry.score = Math.max(-10, Math.min(12, (Number(entry.score) || 0) + delta));
+    if (kind === 'complete') entry.completions = (entry.completions || 0) + 1;
+    else if (kind === 'skip') entry.skips = (entry.skips || 0) + 1;
+    entry.lastAt = Date.now();
+    this.feedback[track.id] = entry;
+    this.trimFeedback();
+  }
+
+  /** Raw taste feedback entries. Decay is applied when ranking. */
+  public getFeedback(): TrackFeedbackEntry[] {
+    return Object.values(this.feedback).map(entry => ({ ...entry, track: { ...entry.track } }));
+  }
+
+  /** Natural end of a track: a strong positive signal. */
+  public recordTrackComplete(track: MediaTrack) {
+    if (!track?.id || this.privateMode) return;
+    this.bumpFeedback(track, 1.5, 'complete');
+    this.persist();
+    this.notify();
+  }
+
+  /** Skipped before the song really got going: negative, earlier hurts more. */
+  public recordTrackSkip(track: MediaTrack, listenedRatio: number) {
+    if (!track?.id || this.privateMode) return;
+    const ratio = Number.isFinite(listenedRatio) ? listenedRatio : 0.5;
+    if (ratio >= 0.8) return;
+    const delta = ratio < 0.15 ? -2.4 : ratio < 0.5 ? -1.3 : -0.4;
+    this.bumpFeedback(track, delta, 'skip');
+    this.persist();
+    this.notify();
+  }
+
+  public clearFeedback() {
+    if (Object.keys(this.feedback).length === 0) return;
+    this.feedback = {};
     this.persist();
     this.notify();
   }

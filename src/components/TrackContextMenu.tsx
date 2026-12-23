@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { Play, Plus, ListPlus, Heart, PlaySquare, Minus, RotateCcw, Download, Trash2, Check } from 'lucide-react';
+import { Play, Plus, ListPlus, Heart, PlaySquare, Minus, RotateCcw, Download, Trash2, Check, Radio } from 'lucide-react';
 import { MediaTrack } from '../types';
 
 interface TrackContextMenuProps {
@@ -12,6 +12,7 @@ interface TrackContextMenuProps {
   downloadPct?: number | null;
   onClose: () => void;
   onPlay: () => void;
+  onStartRadio?: () => void;
   onPlayNext: () => void;
   onAddToQueue: () => void;
   onAddToPlaylist: () => void;
@@ -23,7 +24,7 @@ interface TrackContextMenuProps {
 }
 
 export const TrackContextMenu: React.FC<TrackContextMenuProps> = ({
-  x, y, track, isLiked, trimDb = 0, isDownloaded = false, downloadPct = null, onClose, onPlay, onPlayNext, onAddToQueue, onAddToPlaylist, onToggleLike, onTrimAdjust, onTrimReset, onDownload, onRemoveDownload
+  x, y, track, isLiked, trimDb = 0, isDownloaded = false, downloadPct = null, onClose, onPlay, onStartRadio, onPlayNext, onAddToQueue, onAddToPlaylist, onToggleLike, onTrimAdjust, onTrimReset, onDownload, onRemoveDownload
 }) => {
   const ref = useRef<HTMLDivElement>(null);
 
@@ -39,7 +40,7 @@ export const TrackContextMenu: React.FC<TrackContextMenuProps> = ({
 
   const style: React.CSSProperties = {
     position: 'fixed',
-    top: Math.max(12, Math.min(y, window.innerHeight - 468)),
+    top: Math.max(12, Math.min(y, window.innerHeight - 512)),
     left: Math.min(x, window.innerWidth - 236),
     width: '228px',
     backgroundColor: 'var(--menu-bg, rgba(12, 12, 17, 0.97))',
@@ -115,6 +116,12 @@ export const TrackContextMenu: React.FC<TrackContextMenuProps> = ({
         <Play size={14} />
         Play now
       </div>
+      {onStartRadio && (
+        <div style={itemStyle} onMouseEnter={enter} onMouseLeave={leave} onClick={() => { onStartRadio(); onClose(); }}>
+          <Radio size={14} />
+          Start radio
+        </div>
+      )}
       <div style={itemStyle} onMouseEnter={enter} onMouseLeave={leave} onClick={() => { onPlayNext(); onClose(); }}>
         <PlaySquare size={14} />
         Play next

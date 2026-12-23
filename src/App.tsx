@@ -67,8 +67,8 @@ import { AutoplayEngine } from './services/autoplayEngine';
 import { ytMusicService } from './services/ytmusic';
 import { jioSaavnService } from './services/jiosaavn';
 import { buildArtistCatalog, getGlobalArtist, rememberGlobalArtist, searchGlobalArtists } from './services/artists';
-import { buildContinuationQueue, CONTINUATION_LIMIT } from './services/continuationQueue';
-import { isAlternateUploadMatch, isDurationCompatible, isSameSong, isUnrequestedVariation, shouldUseContinuation } from './services/vibeMatch';
+import { CONTINUATION_LIMIT } from './services/continuationQueue';
+import { isAlternateUploadMatch, isDurationCompatible, isSameSong, isUnrequestedVariation } from './services/vibeMatch';
 import { regionFromLocale } from './services/regions';
 import { playbackManager } from './services/playbackManager';
 import { fetchLyrics } from './services/lyrics';
@@ -669,6 +669,9 @@ export const App: React.FC = () => {
   // Listened-minutes bookkeeping: mark = position at last bank. Banking
   // is idempotent (mark advances), so pause/skip/end can all bank safely.
   const listenMarkRef = useRef<{ id: string | null; atSec: number }>({ id: null, atSec: 0 });
+  // Track that just reached its natural end; prevents the follow-up play from
+  // also booking it as an early skip.
+  const lastCompletedTrackIdRef = useRef<string | null>(null);
   const bankListenedMs = () => {
     const t = currentTrackRef.current;
     const mark = listenMarkRef.current;
@@ -1339,6 +1342,23 @@ export const App: React.FC = () => {
       pushToast('Only the host can choose songs in a party. Leave the party to play your own music.', 'info');
       return;
     }
+    // Behavioral feedback: leaving a song early counts as a skip.
+    const outgoing = currentTrackRef.current;
+    if (
+      outgoing &&
+      outgoing.id !== track.id &&
+      !fromPartySync &&
+      !partyService.isInParty() &&
+      sourceLoadedRef.current &&
+      lastCompletedTrackIdRef.current !== outgoing.id
+    ) {
+      const listened = positionRef.current;
+      const total = durationRef.current > 0 ? durationRef.current : outgoing.durationSeconds || 0;
+      if (total > 0 && listened > 2) {
+        libraryStore.recordTrackSkip(outgoing, listened / total);
+      }
+    }
+    lastCompletedTrackIdRef.current = null;
     clearErrorRetryTimer();
     loadingRef.current = true;
     setIsTrackLoading(true);
@@ -1385,17 +1405,6 @@ export const App: React.FC = () => {
 
     setQueue(newQueue);
     setQueueIndex(newIndex);
-
-    if (!playlist || playlist.length === 0) {
-      ytMusicService.getWatch(track.id, 25).then(vibeQueue => {
-        if (loadTokenRef.current !== token) return;
-        if (vibeQueue && vibeQueue.length > 0) {
-          setQueue(vibeQueue);
-          const vIndex = vibeQueue.findIndex(t => t.id === track.id);
-          setQueueIndex(vIndex !== -1 ? vIndex : 0);
-        }
-      }).catch(err => console.warn('Failed vibe queue', err));
-    }
 
     // Resolve audio through the ordered source chain (local → yt-dlp
     // bridge → cloud → JioSaavn), falling back to alternate uploads if dead
@@ -1566,41 +1575,40 @@ export const App: React.FC = () => {
         setIsTrackLoading(false);
       }
       if (explicit) return;
-      // Continuation path (parity with Android): /api/watch vibe-ranked first,
-      // local AutoplayEngine as fallback. Never overwrites explicit queues.
+      // Ranked multi-source continuation: watch queue, seed artist catalogue,
+      // regional discovery rails and library candidates are merged into one
+      // scored pool with behavioural feedback and diversity limits. It only
+      // ever appends after the seed; explicit queues are left untouched.
       const myToken = token;
       const seedTrack = activeTrack;
       (async () => {
         try {
           const existingIds = new Set([...newQueue.map(t => t.id), seedTrack.id]);
-          const libraryContext = [...recentlyPlayed, ...likedTracks];
-          const [watchTracks, seedPool] = await Promise.all([
-            ytMusicService.getWatch(seedTrack.id, CONTINUATION_LIMIT),
-            ytMusicService.search(seedTrack.artist).catch(() => [] as MediaTrack[]),
-          ]);
-          let upNext: MediaTrack[] = [];
-          if (watchTracks.length > 0 && shouldUseContinuation(seedTrack, watchTracks, libraryContext)) {
-            upNext = buildContinuationQueue(seedTrack.id, watchTracks, existingIds, seedTrack, libraryContext, seedPool, CONTINUATION_LIMIT);
-          }
-          // Top up with local vibe autoplay so thin continuations still
-          // fill a full 25-track Up Next instead of stalling at a handful.
-          try {
-            const recs = await AutoplayEngine.generateAutoplayQueue(seedTrack, likedTracks, recentlyPlayed, userPlaylists, [], CONTINUATION_LIMIT);
-            const seen = new Set([...existingIds, ...upNext.map(t => t.id)]);
-            for (const r of recs) {
-              if (upNext.length >= CONTINUATION_LIMIT) break;
-              if (!r.id || seen.has(r.id)) continue;
-              seen.add(r.id);
-              upNext.push(r);
-            }
-          } catch (e) {
-            console.warn('Autoplay top-up failed:', e);
-          }
+          const sources = await ytMusicService.collectAutoplaySources(seedTrack, {
+            limit: CONTINUATION_LIMIT,
+            region: libraryStore.getRegion(),
+          });
+          const upNext = await AutoplayEngine.generateAutoplayQueue(
+            seedTrack,
+            likedTracks,
+            recentlyPlayed,
+            userPlaylists,
+            sources.catalogSections,
+            CONTINUATION_LIMIT,
+            {
+              watchTracks: sources.watchTracks,
+              artistPool: sources.artistPool,
+              extraTracks: sources.extraTracks,
+              feedback: libraryStore.getFeedback(),
+              playStats: libraryStore.getPlayStats(),
+              excludeIds: existingIds,
+            },
+          );
           if (upNext.length > 0 && myToken === loadTokenRef.current) {
             setQueue(prev => {
               const ids = new Set(prev.map(t => t.id));
               const toAdd = upNext.filter(r => r.id && !ids.has(r.id));
-              return [...prev, ...toAdd].slice(0, prev.length + 25);
+              return [...prev, ...toAdd].slice(0, prev.length + CONTINUATION_LIMIT);
             });
           }
         } catch (e) {
@@ -1844,6 +1852,11 @@ export const App: React.FC = () => {
 
   const handleTrackEnd = () => {
     bankListenedMs();
+    const endedTrack = currentTrackRef.current;
+    if (endedTrack?.id) {
+      lastCompletedTrackIdRef.current = endedTrack.id;
+      libraryStore.recordTrackComplete(endedTrack);
+    }
     if (partyService.isInParty() && !partyService.getIsHost()) {
       // In party, guest must wait for the host's TRACK_CHANGE broadcast!
       isTransitioningRef.current = false;
@@ -2103,23 +2116,30 @@ export const App: React.FC = () => {
     handlePlayTrack(mix.tracks[0], mix.tracks, true);
   };
 
-  // Discovery Mix: fresh songs from the most-played artist.
+  // Discovery Mix: fresh songs matched to taste and outside the library.
   const handlePlayDiscoveryMix = async () => {
     if (partyService.isInParty() && !partyService.getIsHost()) {
       pushToast('Only the host can choose songs in a party.', 'info');
       return;
     }
     if (discoveryLoading) return;
-    const seedArtist = playStats.length > 0
-      ? (playStats[0].track.artist || '').split(',')[0].trim()
-      : '';
-    if (!seedArtist || seedArtist === 'Unknown Artist') {
-      pushToast('Play more songs to unlock Discovery Mix', 'info');
+    const hasTasteSeed =
+      playStats.length > 0 || likedTracks.length > 0 || recentlyPlayed.length > 0;
+    if (!hasTasteSeed) {
+      pushToast('Play or like a few songs to unlock Discovery Mix', 'info');
       return;
     }
     setDiscoveryLoading(true);
     try {
-      const tracks = (await ytMusicService.search(seedArtist)).filter(t => t.id).slice(0, 25);
+      const tracks = await AutoplayEngine.buildDiscoveryMix({
+        likedTracks: libraryStore.getLikedTracks(),
+        recentlyPlayed: libraryStore.getRecentlyPlayed(),
+        userPlaylists: libraryStore.getUserPlaylists(),
+        playStats: libraryStore.getPlayStats(),
+        feedback: libraryStore.getFeedback(),
+        region: libraryStore.getRegion(),
+        limit: 25,
+      });
       if (tracks.length === 0) {
         pushToast('No discovery tracks found', 'danger');
         return;
@@ -2129,6 +2149,38 @@ export const App: React.FC = () => {
       pushToast('Discovery Mix failed', 'danger');
     } finally {
       setDiscoveryLoading(false);
+    }
+  };
+
+  // Start radio: a fresh, diverse queue in the style of any chosen song.
+  const handleStartRadio = async (seed: MediaTrack) => {
+    if (partyService.isInParty() && !partyService.getIsHost()) {
+      pushToast('Only the host can choose songs in a party.', 'info');
+      return;
+    }
+    if (!seed?.id) return;
+    try {
+      const tracks = await AutoplayEngine.buildRadioQueue(
+        seed,
+        libraryStore.getLikedTracks(),
+        libraryStore.getRecentlyPlayed(),
+        libraryStore.getUserPlaylists(),
+        {
+          region: libraryStore.getRegion(),
+          feedback: libraryStore.getFeedback(),
+          playStats: libraryStore.getPlayStats(),
+          limit: 25,
+        },
+      );
+      if (tracks.length === 0) {
+        // Could not build a radio: fall back to normal single-track autoplay.
+        await handlePlayTrack(seed);
+        return;
+      }
+      pushToast(`Radio started from “${seed.title}”`, 'info');
+      await handlePlayTrack(seed, [seed, ...tracks.filter(t => t.id && t.id !== seed.id)], true);
+    } catch {
+      pushToast('Could not start radio', 'danger');
     }
   };
 
@@ -3563,6 +3615,7 @@ export const App: React.FC = () => {
               onRemoveDownload={() => handleRemoveDownload(contextMenu.track.id)}
               onClose={() => setContextMenu(null)}
               onPlay={() => handlePlayTrack(contextMenu.track)}
+              onStartRadio={() => handleStartRadio(contextMenu.track)}
               onPlayNext={() => handlePlayNextTrack(contextMenu.track)}
               onAddToQueue={() => {
                 setQueue(prev => [...prev, contextMenu.track]);

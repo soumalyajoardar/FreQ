@@ -13,6 +13,20 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '4.2.1',
+    date: '2026-12-23',
+    title: 'Smarter autoplay, Start radio, Discovery Mix & better search',
+    items: [
+      'Autoplay now builds Up Next from every source at once: the YouTube watch queue, the seed artist catalogue, regional discovery rails and your own library, all ranked together. Tapping a single song no longer replaces the queue with raw unranked suggestions; the ranked picks append after the song you chose.',
+      'Recommendations now learn from behavior: finishing a song or liking it warms that song and artist for future picks, while skipping early cools them. Recent feedback counts more than old feedback, and same artist, same album and matching language script all score higher.',
+      'Queues stay varied: at most two songs per artist and one per album (singles excluded) in a batch, relaxing only when the candidate pool is too small. Loops, covers, slowed edits, remixes and duplicate uploads are kept out.',
+      'New Start radio in any song right-click menu: build a fresh, diverse station in the style of the song you picked.',
+      'Discovery Mix is rebuilt: fresh finds matched to your taste and kept outside your liked songs, history and playlists, with a soft fallback for tiny libraries. It now unlocks from likes or listening history too and is always visible in Smart mixes.',
+      'Search results are relevance-ranked: exact title and artist matches come first, unrequested covers, slowed or nightcore edits, loops and long mixes are pushed down, and duplicate uploads collapse into the best copy. Merged catalog and YouTube results stay in the same consistent order.',
+      'Optional AI discovery assist: add your own free Google Gemini API key in Settings to suggest similar-song searches for radio and mixes. Off by default, the key stays on your device, only the seed title and artist are sent, and requests time out, cache results and silently fall back to on-device ranking.',
+    ],
+  },
+  {
     version: '4.2.0',
     date: '2026-12-20',
     title: 'Listen Together Wi-Fi sync, instant restored playback & smarter fallbacks',

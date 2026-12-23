@@ -161,8 +161,7 @@ const LibraryViewComponent: React.FC<LibraryViewProps> = ({
       </div>
 
       {/* Smart mixes */}
-      {(smartMixes.length > 0 || discoveryLoading) && (
-        <section className="fq-section">
+      <section className="fq-section">
           <div className="fq-section-head">
             <div className="fq-section-title-wrap">
               <h2 className="fq-h2">Smart mixes</h2>
@@ -189,13 +188,12 @@ const LibraryViewComponent: React.FC<LibraryViewProps> = ({
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div className="fq-ttitle" style={{ fontSize: '13px' }}>Discovery Mix</div>
                 <div className="fq-tsub">
-                  {discoveryLoading ? 'Building your mix…' : 'Fresh songs from your top artists'}
+                  {discoveryLoading ? 'Building your mix…' : 'Fresh finds matched to your taste'}
                 </div>
               </div>
             </div>
           </div>
         </section>
-      )}
 
       {/* Smart playlists */}
       {smartPlaylists.length > 0 && (

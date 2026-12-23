@@ -1,7 +1,11 @@
 import { MediaTrack } from '../types';
-import { isSameSong, isVibeMatch } from './vibeMatch';
+import { isSameSong } from './vibeMatch';
+import { rankAutoplayTracks } from './autoplayEngine';
 
-// Port of Android ContinuationQueueLogic.kt
+// Thin wrapper kept for callers that only have a watch queue. The app's main
+// path calls AutoplayEngine.generateAutoplayQueue with every candidate source;
+// this wrapper runs the same weighted, diverse ranking over just watch +
+// artist-pool candidates.
 export const CONTINUATION_LIMIT = 25;
 export const MIN_BACKEND_MATCHES = 5;
 
@@ -18,39 +22,35 @@ export function buildContinuationQueue(
   artistPool: MediaTrack[] = [],
   limit: number = CONTINUATION_LIMIT,
 ): MediaTrack[] {
-  if (watchTracks.length === 0) return [];
   const capped = Math.max(0, limit);
   if (capped === 0) return [];
-  const seen = new Set<string>();
-  const eligible: MediaTrack[] = [];
-  for (const track of watchTracks) {
-    if (!track.id) continue;
-    if (track.id === currentTrackId) continue;
-    if (existingQueueIds.has(track.id)) continue;
-    if (seen.has(track.id)) continue;
-    if (seed && isSameSong(seed, track)) continue;
-    seen.add(track.id);
-    eligible.push(track);
+  if (!seed) {
+    if (watchTracks.length === 0) return [];
+    const seen = new Set<string>();
+    const out: MediaTrack[] = [];
+    for (const track of watchTracks) {
+      if (!track?.id || track.id === currentTrackId) continue;
+      if (existingQueueIds.has(track.id) || seen.has(track.id)) continue;
+      seen.add(track.id);
+      out.push(track);
+      if (out.length >= capped) break;
+    }
+    return out;
   }
-  if (!seed) return eligible.slice(0, capped);
-  const matches: MediaTrack[] = [];
-  const rest: MediaTrack[] = [];
-  for (const track of eligible) {
-    if (isVibeMatch(seed, track, libraryTracks)) matches.push(track);
-    else rest.push(track);
+  if (watchTracks.length === 0 && artistPool.length === 0) return [];
+  return rankAutoplayTracks(seed, [], [], libraryTracks, [], capped, {
+    watchTracks,
+    artistPool,
+    excludeIds: new Set<string>([currentTrackId, ...existingQueueIds]),
+  });
+}
+
+/** True when a queue contains no duplicate song uploads. */
+export function hasDuplicateSongs(tracks: MediaTrack[]): boolean {
+  for (let i = 0; i < tracks.length; i++) {
+    for (let j = i + 1; j < tracks.length; j++) {
+      if (isSameSong(tracks[i], tracks[j])) return true;
+    }
   }
-  if (artistPool.length === 0 || matches.length >= MIN_BACKEND_MATCHES) {
-    return [...matches, ...rest].slice(0, capped);
-  }
-  const taken = new Set<string>([currentTrackId, ...existingQueueIds, ...eligible.map(t => t.id)]);
-  const fill: MediaTrack[] = [];
-  for (const track of artistPool) {
-    if (fill.length + matches.length >= capped) break;
-    if (!track.id) continue;
-    if (taken.has(track.id)) continue;
-    if (seed && isSameSong(seed, track)) continue;
-    taken.add(track.id);
-    fill.push(track);
-  }
-  return [...matches, ...fill, ...rest].slice(0, capped);
+  return false;
 }

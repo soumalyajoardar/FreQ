@@ -5,6 +5,7 @@ import { AudioMode, UserPlaylist, DuplicateGroup } from '../types';
 import { REGIONS, regionDef } from '../services/regions';
 import { libraryStore, SHORTCUT_ACTIONS, prettyShortcut, ShortcutAction } from '../services/libraryStore';
 import { audioEngine } from '../services/audioEngine';
+import { AiAssistCard } from '../components/AiAssistCard';
 import { useHyperMode } from '../services/powerMode';
 import { THEME_PRESETS, applyTheme, getThemeId, getThemePreset, getColorMode, setColorMode, resolveColorMode, MODE_EVENT, SEASONAL_EVENT, getSeasonalEnabled, setSeasonalEnabled, type ColorMode } from '../services/theme';
 import {
@@ -844,6 +845,9 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
             </select>
           </div>
         </section>
+
+        {/* Optional BYOK AI discovery assist */}
+        <AiAssistCard />
 
         {/* Data & privacy */}
         <section className="fq-set-section">

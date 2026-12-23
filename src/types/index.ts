@@ -86,6 +86,16 @@ export interface SmartMix {
   tracks: MediaTrack[];
 }
 
+/** Local taste signal for recommendation ranking (decayed at read time). */
+export interface TrackFeedbackEntry {
+  track: MediaTrack;
+  /** Signed interest: completions and likes add, skips subtract. */
+  score: number;
+  completions: number;
+  skips: number;
+  lastAt: number;
+}
+
 export interface DuplicateGroup {
   key: string;
   title: string;
