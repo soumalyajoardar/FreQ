@@ -15,15 +15,16 @@ export const CHANGELOG: ChangelogEntry[] = [
   {
     version: '4.2.1',
     date: '2026-12-23',
-    title: 'Smarter autoplay, Start radio, Discovery Mix & better search',
+    title: 'Autoplay that stays true to your song, Start radio, Discovery Mix & better search',
     items: [
-      'Autoplay now builds Up Next from every source at once: the YouTube watch queue, the seed artist catalogue, regional discovery rails and your own library, all ranked together. Tapping a single song no longer replaces the queue with raw unranked suggestions; the ranked picks append after the song you chose.',
-      'Recommendations now learn from behavior: finishing a song or liking it warms that song and artist for future picks, while skipping early cools them. Recent feedback counts more than old feedback, and same artist, same album and matching language script all score higher.',
+      'Fixed autoplay drifting into unrelated songs: Up Next is now built from the YouTube watch radio for the song you are playing, its artist catalogue and seed-matched discovery, so a phonk track continues with phonk and a rock track continues with rock instead of the same regional hits every time.',
+      'Regional Home rails no longer leak into autoplay, radio or Discovery Mix. They stay on Home where they belong, and catalog or unrelated library tracks only fill leftover slots when seed-matched candidates run out.',
+      'Recommendations now learn from behavior: finishing a song or liking it warms that song and artist for future picks, while skipping early cools them. Recent feedback counts more than old feedback; same artist, same album, shared genre and style tags and matching language script all score higher, while personal affinity stays bounded so a large library cannot hijack every queue.',
       'Queues stay varied: at most two songs per artist and one per album (singles excluded) in a batch, relaxing only when the candidate pool is too small. Loops, covers, slowed edits, remixes and duplicate uploads are kept out.',
       'New Start radio in any song right-click menu: build a fresh, diverse station in the style of the song you picked.',
       'Discovery Mix is rebuilt: fresh finds matched to your taste and kept outside your liked songs, history and playlists, with a soft fallback for tiny libraries. It now unlocks from likes or listening history too and is always visible in Smart mixes.',
       'Search results are relevance-ranked: exact title and artist matches come first, unrequested covers, slowed or nightcore edits, loops and long mixes are pushed down, and duplicate uploads collapse into the best copy. Merged catalog and YouTube results stay in the same consistent order.',
-      'Optional AI discovery assist: add your own free Google Gemini API key in Settings to suggest similar-song searches for radio and mixes. Off by default, the key stays on your device, only the seed title and artist are sent, and requests time out, cache results and silently fall back to on-device ranking.',
+      'Removed the optional online discovery assistant from Settings and cleared any saved key from the device. Autoplay, radio and mixes now run fully on-device.',
     ],
   },
   {

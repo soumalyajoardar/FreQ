@@ -1575,10 +1575,11 @@ export const App: React.FC = () => {
         setIsTrackLoading(false);
       }
       if (explicit) return;
-      // Ranked multi-source continuation: watch queue, seed artist catalogue,
-      // regional discovery rails and library candidates are merged into one
-      // scored pool with behavioural feedback and diversity limits. It only
-      // ever appends after the seed; explicit queues are left untouched.
+      // Seed-faithful continuation: the YouTube watch radio, seed artist
+      // catalogue, explicit/style discovery and matching library songs are
+      // ranked together. Regional Home rails are never mixed in, so every
+      // song gets Up Next in its own style. It only ever appends after the
+      // seed; explicit queues are left untouched.
       const myToken = token;
       const seedTrack = activeTrack;
       (async () => {

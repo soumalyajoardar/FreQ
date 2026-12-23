@@ -140,6 +140,14 @@ export class LibraryStore {
   private isLoaded = false;
 
   constructor() {
+    // Older builds offered an optional bring-your-own-key Gemini assist.
+    // That feature has been removed; drop any stored key from this device.
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.removeItem('freq_gemini_api_key');
+        localStorage.removeItem('freq_gemini_assist_enabled');
+      }
+    } catch {}
     this.init();
     if (typeof window !== 'undefined') {
       const flush = () => this.flushPersist();

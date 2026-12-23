@@ -1,9 +1,16 @@
 import { AlbumDetails, ArtistDetails, CatalogItem, CatalogSection, MediaTrack } from '../types';
 import { regionDef } from './regions';
 import { jioSaavnService } from './jiosaavn';
-import { hasUnrequestedVariant, isDurationCompatible, isSameSong } from './vibeMatch';
+import {
+  artistKeysOf,
+  hasUnrequestedVariant,
+  isDurationCompatible,
+  isSameSong,
+  normTitle,
+  sharedTitleTokens,
+  styleSearchQueriesFor,
+} from './vibeMatch';
 import { isSourceSimulatedDown, waitIfSourceDegraded } from './sourceHealth';
-import { aiAssist } from './aiAssist';
 
 const BASE_URL = 'https://freq-api.vercel.app';
 
@@ -142,8 +149,16 @@ export function normalizeTrack(raw: any): MediaTrack {
 export interface AutoplaySources {
   watchTracks: MediaTrack[];
   artistPool: MediaTrack[];
+  /** Always empty for autoplay; kept so older callers can keep passing it through. */
   catalogSections: CatalogSection[];
   extraTracks: MediaTrack[];
+}
+
+function primaryArtistName(artist: string): string {
+  const primary = (artist || '')
+    .split(/\s*(?:,|&|;|\/|\bfeat\.?\b|\bft\.?\b)\s*/i)[0]
+    .trim();
+  return primary && !/^(unknown artist|soundcloud|unavailable on youtube)$/i.test(primary) ? primary : '';
 }
 
 function searchTextOf(text: string, stripBrackets: boolean): string {
@@ -473,52 +488,100 @@ class YtMusicService {
 
   /**
    * Candidate sources for autoplay/radio, fetched in one parallel pass:
-   * YouTube watch queue, the seed artist's catalogue, regional discovery rails
-   * (cached) and any extra search queries (for example from AI assist).
+   * the seed's YouTube watch radio (the most seed-faithful source), the seed
+   * artist's catalogue, any explicit extra search queries and, when the watch
+   * radio is unavailable, deterministic style searches inferred from the seed.
+   *
+   * Regional Home rails are deliberately NOT used here: they are curated for
+   * the listening country, not the seed song. Mixing them in made every
+   * autoplay queue drift toward the same regional hits regardless of seed.
    */
   async collectAutoplaySources(
     seed: MediaTrack,
     options: { limit?: number; region?: string; extraQueries?: string[] } = {},
   ): Promise<AutoplaySources> {
     const limit = Math.max(5, options.limit ?? 25);
-    const primary = (seed?.artist || '')
-      .split(/\s*(?:,|&|;|\/|\bfeat\.?\b|\bft\.?\b)\s*/i)[0]
-      .trim();
-    const artist =
-      primary && !/^(unknown artist|soundcloud|unavailable on youtube)$/i.test(primary) ? primary : '';
-    const region = options.region || 'IN';
+    const artist = primaryArtistName(seed?.artist || '');
     const explicitQueries = (options.extraQueries || [])
       .map(q => (q || '').trim())
-      .filter(q => q.length >= 2)
+      .filter((q, index, arr) => q.length >= 2 && arr.indexOf(q) === index)
       .slice(0, 4);
 
-    // Optional BYOK Gemini assist expands extra discovery searches; when off
-    // or failing it resolves to [] and nothing else changes.
-    const extraGroupsPromise = (async () => {
-      let aiQueries: string[] = [];
-      if (explicitQueries.length < 4) {
-        aiQueries = await aiAssist.suggestDiscoveryQueries(seed).catch(() => [] as string[]);
-      }
-      const queries = [...explicitQueries, ...aiQueries]
-        .map(q => (q || '').trim())
-        .filter((q, index, arr) => q.length >= 2 && arr.indexOf(q) === index)
-        .slice(0, 4);
-      return Promise.all(queries.map(q => this.searchDiscovery(q).catch(() => [] as MediaTrack[])));
-    })();
-
-    const [watchTracks, artistPool, regional, extraGroups] = await Promise.all([
-      seed?.id ? this.getWatch(seed.id, Math.max(limit, 40)).catch(() => [] as MediaTrack[]) : Promise.resolve([] as MediaTrack[]),
+    const [watchTracks, artistPool, explicitGroups] = await Promise.all([
+      this.getWatchForSeed(seed, Math.max(limit, 40)).catch(() => [] as MediaTrack[]),
       artist ? this.search(artist).catch(() => [] as MediaTrack[]) : Promise.resolve([] as MediaTrack[]),
-      this.getRegionalHome(region).catch(() => ({ sections: [] as CatalogSection[] })),
-      extraGroupsPromise,
+      Promise.all(explicitQueries.map(q => this.searchDiscovery(q).catch(() => [] as MediaTrack[]))),
     ]);
+
+    const extraTracks: MediaTrack[] = explicitGroups.flat();
+
+    // Thin watch queue (catalog-only seed, unavailable radio): fall back to
+    // deterministic style searches inferred from the seed itself.
+    if (watchTracks.length < 5) {
+      const styleQueries = styleSearchQueriesFor(seed)
+        .filter(q => !explicitQueries.some(existing => existing.toLowerCase() === q.toLowerCase()));
+      if (styleQueries.length > 0) {
+        const styleGroups = await Promise.all(
+          styleQueries.map(q => this.searchDiscovery(q).catch(() => [] as MediaTrack[])),
+        );
+        extraTracks.push(...styleGroups.flat());
+      }
+    }
 
     return {
       watchTracks,
       artistPool,
-      catalogSections: regional.sections || [],
-      extraTracks: extraGroups.flat(),
+      catalogSections: [],
+      extraTracks,
     };
+  }
+
+  /**
+   * Watch radio for any seed. YouTube-shaped seed ids are queried directly;
+   * catalog seeds (for example JioSaavn ids) are first matched to a YouTube
+   * upload of the same song so their radio is still seed-faithful.
+   */
+  private async getWatchForSeed(seed: MediaTrack, limit: number): Promise<MediaTrack[]> {
+    if (!seed?.id) return [];
+    const isYtId = (value: string) => /^[A-Za-z0-9_-]{11}$/.test(value || '');
+    const provider = (seed.provider || '').toLowerCase();
+    const nonYouTubeProvider = /jiosaavn|spotify|soundcloud|saavn/.test(provider);
+
+    if (!nonYouTubeProvider && isYtId(seed.id)) {
+      const direct = await this.getWatch(seed.id, limit).catch(() => [] as MediaTrack[]);
+      if (direct.length > 0) return direct;
+    }
+
+    // Resolve the seed to a YouTube upload via the fast cloud catalog, then
+    // use that upload's radio. Only same-song matches are accepted.
+    const title = (seed.title || '')
+      .replace(/[\[\(][^\]\)]*[\]\)]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const artist = primaryArtistName(seed.artist || '');
+    const query = [title, artist].filter(Boolean).join(' ').trim();
+    if (query.length < 2) return [];
+
+    let candidates: MediaTrack[] = [];
+    try {
+      candidates = await this.searchCatalog(query);
+    } catch {
+      candidates = [];
+    }
+    const seedKeys = new Set(artistKeysOf(seed));
+    const matchesSeed = (candidate: MediaTrack): boolean => {
+      if (!candidate || !isYtId(candidate.id)) return false;
+      if (isSameSong(seed, candidate)) return true;
+      const sameArtist = artistKeysOf(candidate).some(key => seedKeys.has(key));
+      if (!sameArtist) return false;
+      const a = normTitle(seed.title || '');
+      const b = normTitle(candidate.title || '');
+      if (!a || !b) return false;
+      return a === b || a.includes(b) || b.includes(a) || sharedTitleTokens(seed, candidate) >= 2;
+    };
+    const match = candidates.find(matchesSeed);
+    if (!match || match.id === seed.id) return [];
+    return this.getWatch(match.id, limit).catch(() => [] as MediaTrack[]);
   }
 
   private static readonly HOME_STORAGE_KEY = 'freq_home_cache_v1';

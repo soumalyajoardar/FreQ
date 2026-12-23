@@ -339,3 +339,87 @@ export function shouldUseContinuation(seed: MediaTrack, watchTracks: MediaTrack[
   const resolved = resolveSeedScript(seed, libraryTracks);
   return resolved === 'LATIN' || resolved === 'NONE';
 }
+
+// Genre / scene / language tags inferred from track metadata (title, album,
+// artist). Used to keep autoplay true to the seed's style, especially when the
+// YouTube watch queue is unavailable and on-device fallbacks have to fill in.
+const STYLE_TAG_PATTERNS: Array<[string, RegExp]> = [
+  ['phonk', /\bphonk\b/i],
+  ['rock', /\brock\b/i],
+  ['metal', /\bmetal(?:core)?\b/i],
+  ['punk', /\bpunk\b/i],
+  ['indie', /\bindie\b/i],
+  ['pop', /\bpop\b/i],
+  ['hip hop', /\bhip[-\s]?hop\b/i],
+  ['rap', /\brap\b/i],
+  ['trap', /\btrap\b/i],
+  ['drill', /\bdrill\b/i],
+  ['r&b', /\br\s*&\s*b\b|\brnb\b/i],
+  ['soul', /\bsoul\b/i],
+  ['funk', /\bfunk\b/i],
+  ['disco', /\bdisco\b/i],
+  ['house', /\bhouse\b/i],
+  ['techno', /\btechno\b/i],
+  ['trance', /\btrance\b/i],
+  ['dubstep', /\bdubstep\b/i],
+  ['edm', /\bedm\b/i],
+  ['electronic', /\belectronic\b/i],
+  ['dance', /\bdance\b/i],
+  ['reggae', /\breggae\b/i],
+  ['latin', /\blatin(?:o)?\b/i],
+  ['afrobeats', /\bafrobeats?\b/i],
+  ['country', /\bcountry\b/i],
+  ['folk', /\bfolk\b/i],
+  ['blues', /\bblues\b/i],
+  ['jazz', /\bjazz\b/i],
+  ['classical', /\bclassical\b/i],
+  ['ambient', /\bambient\b/i],
+  ['lofi', /\blo-?fi\b/i],
+  ['synthwave', /\bsynthwave\b/i],
+  ['hardstyle', /\bhardstyle\b/i],
+  ['gabber', /\bgabber\b/i],
+  ['bollywood', /\bbollywood\b/i],
+  ['hindi', /\bhindi\b/i],
+  ['punjabi', /\bpunjabi\b/i],
+  ['bhangra', /\bbhangra\b/i],
+  ['tamil', /\btamil\b/i],
+  ['telugu', /\btelugu\b/i],
+  ['bengali', /\bbengali\b/i],
+  ['k-pop', /\bk[-\s]?pop\b/i],
+  ['j-pop', /\bj[-\s]?pop\b/i],
+  ['anime', /\banime\b/i],
+  ['soundtrack', /\bost\b|\bsoundtrack\b/i],
+  ['party', /\bparty\b/i],
+  ['romantic', /\bromantic\b/i],
+];
+
+export function styleTagsOf(track: MediaTrack): string[] {
+  const text = [track?.title, track?.album, track?.artist].filter(Boolean).join(' ');
+  if (!text) return [];
+  const tags: string[] = [];
+  for (const [tag, re] of STYLE_TAG_PATTERNS) {
+    if (re.test(text)) tags.push(tag);
+  }
+  return tags;
+}
+
+// Tags that make sense as a standalone discovery search when the seed does
+// not carry a clean watch radio. Order is deterministic (vocabulary order).
+const STYLE_QUERY_TAGS = new Set([
+  'phonk', 'rock', 'metal', 'punk', 'indie', 'pop', 'hip hop', 'rap', 'trap',
+  'drill', 'r&b', 'house', 'techno', 'dubstep', 'edm', 'electronic', 'dance',
+  'reggae', 'latin', 'afrobeats', 'country', 'folk', 'blues', 'jazz',
+  'classical', 'ambient', 'lofi', 'synthwave', 'hardstyle', 'bollywood',
+  'hindi', 'punjabi', 'bhangra', 'tamil', 'telugu', 'bengali', 'k-pop',
+  'j-pop', 'anime',
+]);
+
+export function styleSearchQueriesFor(track: MediaTrack, max = 2): string[] {
+  const queries: string[] = [];
+  for (const tag of styleTagsOf(track)) {
+    if (!STYLE_QUERY_TAGS.has(tag)) continue;
+    queries.push(tag === 'hip hop' ? 'hip hop songs' : `${tag} songs`);
+    if (queries.length >= Math.max(0, max)) break;
+  }
+  return queries;
+}

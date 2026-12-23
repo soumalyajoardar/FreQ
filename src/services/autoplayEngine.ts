@@ -4,20 +4,23 @@ import {
   isSameAlbum,
   isSameSong,
   scriptScore,
-  sectionPopularityBonus,
   sharedTitleTokens,
   isUnrequestedVariation,
   primaryArtistKey,
   artistKeysOf,
   artistKeysFromName,
-  SAME_SCRIPT_BONUS,
+  styleTagsOf,
   MAX_TOKEN_HITS,
 } from './vibeMatch';
 
 // Weighted, feedback-aware autoplay ranking.
-// Candidates from every source (watch/radio, artist catalogue, discovery rails,
-// library) are merged and ranked by one score so backend order never wins by
-// default. Diversity limits keep one artist or album from dominating Up Next.
+// Candidates from every source (watch/radio, artist catalogue, explicit/style
+// discovery, library) are merged and ranked by one score so backend order
+// never wins by default. Seed-faithful sources are always exhausted before
+// generic fallback candidates (catalog rails, unrelated library tracks) so
+// every song gets a queue in its own style and different seeds do not collapse
+// onto the same regional hits. Diversity limits keep one artist or album from
+// dominating Up Next.
 
 export interface AutoplayOptions {
   watchTracks?: MediaTrack[];
@@ -58,23 +61,27 @@ interface CandidateSource {
   watchRank: number;
   artistRank: number;
   extraRank: number;
-  sectionBonus: number;
   inWatch: boolean;
   inArtistPool: boolean;
   inExtra: boolean;
   inCatalog: boolean;
+  inLibrary: boolean;
 }
 
 interface ScoredCandidate {
   track: MediaTrack;
   score: number;
   order: number;
+  tier: number;
   primary: string;
   albumKey: string;
 }
 
 const FEEDBACK_HALF_LIFE_DAYS = 21;
-const DISCOVERY_BONUS = 3;
+const FRESH_DISCOVERY_BONUS = 2;
+const SCRIPT_MATCH_BONUS = 4;
+const STYLE_MATCH_BONUS = 6;
+const STYLE_MISMATCH_PENALTY = 6;
 const MAX_PER_ARTIST = 2;
 const MAX_PER_ALBUM = 1;
 const MAX_FEEDBACK_ENTRIES = 800;
@@ -125,17 +132,19 @@ export function rankAutoplayTracks(
   excludeIds.add(currentTrack.id);
 
   // --- Artist affinity from likes, history, playlists and real play counts ---
+  // Kept deliberately small: personal taste warms an artist, but must never
+  // outrank the seed's own radio or let liked songs flood every queue.
   const artistAffinity = new Map<string, number>();
   const bumpArtist = (name: string, weight: number) => {
     for (const key of artistKeysFromName(name || '')) {
       artistAffinity.set(key, (artistAffinity.get(key) || 0) + weight);
     }
   };
-  likedTracks.forEach(t => bumpArtist(t.artist, 3));
-  recentlyPlayed.slice(0, 25).forEach(t => bumpArtist(t.artist, 1.2));
-  userPlaylists.forEach(p => p.tracks.forEach(t => bumpArtist(t.artist, 1.2)));
+  likedTracks.forEach(t => bumpArtist(t.artist, 1.5));
+  recentlyPlayed.slice(0, 25).forEach(t => bumpArtist(t.artist, 0.7));
+  userPlaylists.forEach(p => p.tracks.forEach(t => bumpArtist(t.artist, 0.7)));
   (options.playStats || []).slice(0, 50).forEach(stat => {
-    bumpArtist(stat.track.artist, Math.min(stat.count || 0, 10) * 0.6);
+    bumpArtist(stat.track.artist, Math.min(stat.count || 0, 10) * 0.35);
   });
 
   // --- Decayed behavioural feedback (completions, skips, likes) ---
@@ -161,7 +170,7 @@ export function rankAutoplayTracks(
   // --- Merge every candidate source into one pool ---
   const candidates = new Map<string, CandidateSource>();
   const order: string[] = [];
-  const addCandidate = (track: MediaTrack, source: SourceKind, rank: number, bonus = 0) => {
+  const addCandidate = (track: MediaTrack, source: SourceKind, rank: number) => {
     if (!track || !track.id || track.unavailable) return;
     if (excludeIds.has(track.id)) return;
     if (isSameSong(currentTrack, track)) return;
@@ -175,18 +184,17 @@ export function rankAutoplayTracks(
         watchRank: Number.MAX_SAFE_INTEGER,
         artistRank: Number.MAX_SAFE_INTEGER,
         extraRank: Number.MAX_SAFE_INTEGER,
-        sectionBonus: 0,
         inWatch: false,
         inArtistPool: false,
         inExtra: false,
         inCatalog: false,
+        inLibrary: false,
       };
       candidates.set(track.id, entry);
       order.push(track.id);
     }
     if (source === 'catalog') {
       entry.inCatalog = true;
-      entry.sectionBonus = Math.max(entry.sectionBonus, bonus);
     } else if (source === 'watch') {
       entry.inWatch = true;
       entry.watchRank = Math.min(entry.watchRank, rank);
@@ -196,13 +204,14 @@ export function rankAutoplayTracks(
     } else if (source === 'extra') {
       entry.inExtra = true;
       entry.extraRank = Math.min(entry.extraRank, rank);
+    } else if (source === 'library') {
+      entry.inLibrary = true;
     }
   };
 
   let catalogIndex = 0;
   for (const section of catalogSections || []) {
     if (!section) continue;
-    const bonus = sectionPopularityBonus(section.title || '');
     for (const item of section.items || []) {
       if (!item || item.type !== 'song' || !item.id) continue;
       addCandidate({
@@ -213,7 +222,7 @@ export function rankAutoplayTracks(
         durationSeconds: item.durationSeconds || 0,
         artworkUrl: item.artworkUrl || null,
         provider: 'youtube_music',
-      }, 'catalog', catalogIndex, bonus);
+      }, 'catalog', catalogIndex);
       catalogIndex++;
     }
   }
@@ -232,6 +241,7 @@ export function rankAutoplayTracks(
     ...userPlaylists.flatMap(p => p.tracks),
   ];
   const seedArtistKeys = new Set(artistKeysOf(currentTrack));
+  const seedStyleTags = styleTagsOf(currentTrack);
 
   // --- Score each candidate ---
   const scored: ScoredCandidate[] = [];
@@ -240,25 +250,45 @@ export function rankAutoplayTracks(
     const entry = candidates.get(id)!;
     const track = entry.track;
     const keys = artistKeysOf(track);
+    const sharedArtist = keys.some(k => seedArtistKeys.has(k));
+    const sameAlbum = isSameAlbum(currentTrack, track);
+    const sharedTokens = Math.min(sharedTitleTokens(currentTrack, track), MAX_TOKEN_HITS);
+
+    const trackStyleTags = styleTagsOf(track);
+    let sharedStyleTags = 0;
+    if (seedStyleTags.length > 0 && trackStyleTags.length > 0) {
+      sharedStyleTags = trackStyleTags.filter(tag => seedStyleTags.includes(tag)).length;
+    }
+    const libraryRelevant =
+      sharedArtist || sameAlbum || sharedTokens > 0 || sharedStyleTags > 0;
+
     let score = 0;
 
-    // Source priors (discovery rails carry a popularity bonus instead).
-    if (entry.inWatch) score += 6 + Math.max(0, 5 - entry.watchRank * 0.25);
-    if (entry.inArtistPool) score += 7 - Math.min(entry.artistRank, 12) * 0.15;
-    if (entry.inCatalog) score += 3;
-    if (entry.inExtra) score += 2;
-    score += entry.sectionBonus;
+    // Source priors: the watch radio is the seed's own station and leads.
+    // Artist/style discovery follows; catalog rails and unrelated library
+    // tracks get no prior because they only fill leftover slots.
+    if (entry.inWatch) score += 14 + Math.max(0, 8 - entry.watchRank * 0.3);
+    if (entry.inArtistPool) score += 8 - Math.min(entry.artistRank, 12) * 0.15;
+    if (entry.inExtra) score += 7 - Math.min(entry.extraRank, 12) * 0.15;
+    if (entry.inLibrary) score += libraryRelevant ? 3 : 1;
 
-    // Similarity: same artist and album stay strong, script is now weighted.
-    if (keys.some(k => seedArtistKeys.has(k))) score += 22;
-    if (isSameAlbum(currentTrack, track)) score += 16;
-    if (SAME_SCRIPT_BONUS > 0) {
-      score += (scriptScore(currentTrack, track, libraryContext) / SAME_SCRIPT_BONUS) * 8;
+    // Similarity: same artist and album stay strong, script is a gentle nudge
+    // (it cannot tell phonk from a romanized Hindi song on its own).
+    if (sharedArtist) score += 22;
+    if (sameAlbum) score += 14;
+    if (scriptScore(currentTrack, track, libraryContext) > 0) score += SCRIPT_MATCH_BONUS;
+    score += sharedTokens * 3;
+    if (sharedStyleTags > 0) {
+      score += Math.min(sharedStyleTags, 2) * STYLE_MATCH_BONUS;
+    } else if (seedStyleTags.length > 0 && trackStyleTags.length > 0) {
+      // Both tracks carry style tags but share none: different scene/genre.
+      score -= STYLE_MISMATCH_PENALTY;
     }
-    score += Math.min(sharedTitleTokens(currentTrack, track), MAX_TOKEN_HITS) * 3;
 
-    // Personal affinity.
-    for (const key of keys) score += (artistAffinity.get(key) || 0) * 4;
+    // Personal affinity (bounded so a big liked library cannot hijack queues).
+    let affinitySignal = 0;
+    for (const key of keys) affinitySignal += artistAffinity.get(key) || 0;
+    score += clamp(affinitySignal * 2, 0, 12);
     score += clamp(trackFeedback.get(track.id) || 0, -5, 6) * 8;
     if (keys.length > 0) {
       let artistSignal = 0;
@@ -266,30 +296,38 @@ export function rankAutoplayTracks(
       score += clamp(artistSignal, -8, 8) * 3;
     }
     const stat = statById.get(track.id);
-    if (stat) score += Math.min(stat.count || 0, 12) * 1.5;
+    if (stat) score += Math.min(stat.count || 0, 10) * 1.2;
 
     // Library membership: favourites can return, but very recent plays and
     // skipped songs should not echo immediately. Fresh finds get a bonus.
-    if (likedIds.has(track.id)) score += 5;
+    if (likedIds.has(track.id)) score += 4;
     if (playlistIds.has(track.id)) score += 1;
-    if (recentIds.has(track.id)) score -= 4;
+    if (recentIds.has(track.id)) score -= 8;
     if (!likedIds.has(track.id) && !recentIds.has(track.id) && !playlistIds.has(track.id)) {
-      score += DISCOVERY_BONUS;
+      score += FRESH_DISCOVERY_BONUS;
     }
+
+    // Tier 0: seed-faithful candidates (watch radio, artist pool, explicit or
+    // style discovery, library songs that actually match the seed).
+    // Tier 1: generic fallback (catalog rails, unrelated library songs), only
+    // used when tier 0 cannot fill the queue.
+    const seedFaithful =
+      entry.inWatch || entry.inArtistPool || entry.inExtra || (entry.inLibrary && libraryRelevant);
 
     scored.push({
       track,
       score,
       order: orderIndex++,
+      tier: seedFaithful ? 0 : 1,
       primary: primaryArtistKey(track) || (track.artist || '').trim().toLowerCase(),
       albumKey: (track.album || '').trim().toLowerCase(),
     });
   }
 
-  // Strongest first; earlier source order breaks ties deterministically.
-  scored.sort((a, b) => b.score - a.score || a.order - b.order);
+  // Strongest seed-faithful candidates first; earlier source order breaks ties.
+  scored.sort((a, b) => a.tier - b.tier || b.score - a.score || a.order - b.order);
 
-  // --- Greedy diverse selection ---
+  // --- Greedy diverse selection, tier by tier ---
   const artistCounts = new Map<string, number>();
   const albumCounts = new Map<string, number>();
   const selected: MediaTrack[] = [];
@@ -305,12 +343,13 @@ export function rankAutoplayTracks(
     }
   };
 
-  const pickPass = (strict: boolean) => {
+  const pickPass = (strict: boolean, tier: number) => {
     while (selected.length < capped && pool.length > 0) {
       let bestIdx = -1;
       let bestValue = -Infinity;
       for (let i = 0; i < pool.length; i++) {
         const candidate = pool[i];
+        if (candidate.tier !== tier) continue;
         const artists = artistCounts.get(candidate.primary) || 0;
         const albums =
           candidate.albumKey && candidate.albumKey !== 'single'
@@ -333,9 +372,13 @@ export function rankAutoplayTracks(
     }
   };
 
-  pickPass(true);
-  // Thin catalogue: relax the artist/album caps to still fill the queue.
-  if (selected.length < capped) pickPass(false);
+  for (const tier of [0, 1]) {
+    pickPass(true, tier);
+    // Thin seed-faithful pool: relax the artist/album caps before touching the
+    // generic fallback tier.
+    if (selected.length < capped) pickPass(false, tier);
+    if (selected.length >= capped) break;
+  }
 
   return selected;
 }
@@ -346,8 +389,9 @@ export class AutoplayEngine {
 
   /**
    * Build the Up Next queue for a seed track.
-   * Legacy callers that pass no source options still work: watch and artist
-   * candidates are fetched here. App passes them in to share one network pass.
+   * Legacy callers that pass no source options still work: watch, artist and
+   * style candidates are fetched here. App passes them in to share one
+   * network pass.
    */
   public static async generateAutoplayQueue(
     currentTrack: MediaTrack,
@@ -362,17 +406,17 @@ export class AutoplayEngine {
       options.watchTracks !== undefined ||
       options.artistPool !== undefined ||
       options.extraTracks !== undefined;
-    let watchTracks = options.watchTracks;
-    let artistPool = options.artistPool;
+    let watchTracks = options.watchTracks || [];
+    let artistPool = options.artistPool || [];
+    let extraTracks = options.extraTracks || [];
 
     if (!hasExplicitSources) {
-      const artist = cleanArtistPoolName(currentTrack.artist || '');
-      const [watch, pool] = await Promise.all([
-        ytMusicService.getWatch(currentTrack.id, Math.max(limit, 25)).catch(() => [] as MediaTrack[]),
-        artist ? ytMusicService.search(artist).catch(() => [] as MediaTrack[]) : Promise.resolve([] as MediaTrack[]),
-      ]);
-      watchTracks = watch;
-      artistPool = pool;
+      const sources = await ytMusicService
+        .collectAutoplaySources(currentTrack, { limit: Math.max(limit, 25) })
+        .catch(() => ({ watchTracks: [], artistPool: [], catalogSections: [], extraTracks: [] }));
+      watchTracks = sources.watchTracks;
+      artistPool = sources.artistPool;
+      extraTracks = sources.extraTracks;
     }
 
     return rankAutoplayTracks(
@@ -382,7 +426,7 @@ export class AutoplayEngine {
       recentlyPlayed,
       userPlaylists,
       limit,
-      { ...options, watchTracks: watchTracks || [], artistPool: artistPool || [] },
+      { ...options, watchTracks, artistPool, extraTracks },
     );
   }
 
