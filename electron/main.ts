@@ -3111,9 +3111,9 @@ ipcMain.handle('search-artists', async (_event, query: string) => {
 });
 
 // ---------------------------------------------------------------------------
-// JioSaavn fallback bridge
+// JioSaavn audio bridge (primary audio resolver; YouTube extraction is the fallback)
 //
-// The public `sumitkolhe/jiosaavn-api` deployments come and go, so the last
+// The public `sumitkolhe/jiosaavn-api` deployments come and go, so the primary
 // layer talks to JioSaavn's own endpoint (the very API that project wraps).
 // Main-process fetch avoids CORS, and Node's crypto decrypts the DES-encoded
 // media URL so the renderer receives a plain 320 kbps link.
@@ -3167,7 +3167,7 @@ function saavnUpgradeUrl(url: string | null, allow320 = true): string | null {
 
 async function saavnGet(pathAndQuery: string): Promise<any | null> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 9000);
+  const timer = setTimeout(() => controller.abort(), 5000);
   try {
     const res = await fetch(`https://www.jiosaavn.com/api.php${pathAndQuery}`, {
       signal: controller.signal,

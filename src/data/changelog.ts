@@ -14,8 +14,8 @@ export interface ChangelogEntry {
 export const CHANGELOG: ChangelogEntry[] = [
   {
     version: '4.2.1',
-    date: '2026-12-23',
-    title: 'Autoplay that stays true to your song, Start radio, Discovery Mix & better search',
+    date: '2026-12-24',
+    title: 'Autoplay that stays true to your song, Start radio, Discovery Mix, better search & clean studio audio',
     items: [
       'Fixed autoplay drifting into unrelated songs: Up Next is now built from the YouTube watch radio for the song you are playing, its artist catalogue and seed-matched discovery, so a phonk track continues with phonk and a rock track continues with rock instead of the same regional hits every time.',
       'Regional Home rails no longer leak into autoplay, radio or Discovery Mix. They stay on Home where they belong, and catalog or unrelated library tracks only fill leftover slots when seed-matched candidates run out.',
@@ -26,6 +26,8 @@ export const CHANGELOG: ChangelogEntry[] = [
       'Search results are relevance-ranked: exact title and artist matches come first, unrequested covers, slowed or nightcore edits, loops and long mixes are pushed down, and duplicate uploads collapse into the best copy. Merged catalog and YouTube results stay in the same consistent order.',
       'Removed the optional online discovery assistant from Settings and cleared any saved key from the device. Autoplay, radio and mixes now run fully on-device.',
       'Alternate playback is now audio-only: when a song\'s original upload cannot be fetched, FreQ falls back only to the same song\'s official audio or streaming catalogue, rejecting music videos, skits and clips with street or dialogue noise, remixes, covers, wrong artists and mismatched lengths. Saved libraries are cleaned automatically so older wrong fallbacks are discarded and resolved again.',
+      'Audio now comes from music APIs first: every song is matched against the JioSaavn catalogue (exact title, credited artist and matching length, rejecting covers, remixes and other artists\' tracks) and plays its clean studio audio, including songs opened from YouTube or YouTube Music IDs. YouTube extraction is used only when JioSaavn does not carry the song.',
+      'Fallback matching now handles spacing differences and suffixes (for example "Roop Kumar Rathod" vs "Roopkumar Rathod", "- Topic" artist names and "Bonus Track" titles), Android accepts JioSaavn\'s on-device cache stream URLs, and a failed stream refreshes its cached link on retry instead of getting stuck.',
     ],
   },
   {

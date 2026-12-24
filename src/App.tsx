@@ -786,6 +786,7 @@ export const App: React.FC = () => {
         const badIds = fallbackBadId ? [badId, fallbackBadId] : [badId];
         for (const id of badIds) {
           playbackManager.invalidateCachedSource(id);
+          jioSaavnService.invalidateTrackId(id);
           if (window.electronAPI?.invalidateStreamUrl) {
             window.electronAPI.invalidateStreamUrl(id).catch(() => {});
           }
@@ -1212,6 +1213,7 @@ export const App: React.FC = () => {
       for (const id of ids) {
         if (!id) continue;
         playbackManager.invalidateCachedSource(id);
+        jioSaavnService.invalidateTrackId(id);
         if (window.electronAPI?.invalidateStreamUrl) {
           await window.electronAPI.invalidateStreamUrl(id).catch(() => {});
         }
@@ -1419,6 +1421,7 @@ export const App: React.FC = () => {
         for (const id of ids) {
           if (!id) continue;
           playbackManager.invalidateCachedSource(id);
+          jioSaavnService.invalidateTrackId(id);
           if (window.electronAPI?.invalidateStreamUrl) {
             await window.electronAPI.invalidateStreamUrl(id).catch(() => {});
           }

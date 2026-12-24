@@ -183,7 +183,7 @@ function cleanTitleForAlternateMatch(str: string): string {
   return (str || '')
     .toLowerCase()
     .replace(/[\[\(][^\]\)]*[\]\)]/g, ' ')
-    .replace(/\b(official|music|video|full video|lyrical video|audio|lyric|lyrics|full|song|hd|4k|remastered|version|visualizer|feat|ft)\b/gi, ' ')
+    .replace(/\b(official|music|video|full video|lyrical video|audio|lyric|lyrics|full|song|hd|4k|remastered|version|visualizer|feat|ft|bonus track|bonus)\b/gi, ' ')
     .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -313,8 +313,10 @@ function alternateArtistKeys(artist: string): string[] {
   return (artist || '')
     .toLowerCase()
     .replace(/[\[\(][^\]\)]*[\]\)]/g, ' ')
+    .replace(/\s*[-–—]\s*(?:topic|official)\s*$/i, ' ')
     .split(/\s*(?:,|&|;|\/|\band\b|\bfeat\.?(?=\s|$)|\bft\.?(?=\s|$)|\bfeaturing\b|\bwith\b|\bx\b)\s*/i)
-    .map(part => matchTokens(part).join(' '))
+    .map(part => matchTokens(part).filter(t => t !== 'topic' && t !== 'official').join(' '))
+    .map(part => part.replace(/\b(?:topic|official)\s*$/i, '').trim())
     .filter(part => part.length >= 2 && !/^(unknown artist|youtube|topic|soundcloud|unavailable on youtube)$/.test(part));
 }
 
@@ -370,9 +372,16 @@ export function isAlternateUploadMatch(seed: MediaTrack, cand: MediaTrack): bool
   const artistKeys = alternateArtistKeys(seed.artist || '');
   if (artistKeys.length > 0) {
     const candMetaTokens = matchTokens(`${cand.title || ''} ${cand.artist || ''}`);
-    const artistMatches = artistKeys.some(key =>
-      containsTokenPhrase(candMetaTokens, key.split(' ').filter(Boolean)),
-    );
+    const candCompact = candMetaTokens.join('');
+    // Match credited names as a token phrase, allowing spacing differences in
+    // names (for example "Roop Kumar Rathod" vs "Roopkumar Rathod") and
+    // spelling-insensitive vowel folds already applied by matchTokens.
+    const artistMatches = artistKeys.some(key => {
+      const keyTokens = key.split(' ').filter(Boolean);
+      if (containsTokenPhrase(candMetaTokens, keyTokens)) return true;
+      const compactKey = keyTokens.join('');
+      return compactKey.length >= 4 && candCompact.includes(compactKey);
+    });
     if (!artistMatches) return false;
   }
 

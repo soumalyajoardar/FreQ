@@ -1,13 +1,15 @@
 // RemotePlaybackProvider: resolves a playable stream for a track.
 //
-// Mirrors Android `player/RemotePlaybackProvider.kt` +
-// `data/remote/YtMusicPlaybackProvider.kt`. Order is identical in spirit:
+// Audio resolution is music-API first:
 //
-//  1. Local yt-dlp bridge (main process) — the Windows analog of Android's
-//     on-device NewPipe extraction: resolution happens on the user's own
-//     network, dodging datacenter bot-mitigation.
-//  2. Cloud fallback `GET /api/playback/{id}` (yt-dlp on Vercel).
-//  3. Browser-preview fallback: direct `/api/stream/{id}` URL.
+//  1. JioSaavn (official API through the main-process bridge, hosted mirrors
+//     only as backup). Tried for every track, including YouTube / YouTube
+//     Music ids, so songs available there play their clean studio audio.
+//  2. Local yt-dlp bridge (main process) — fallback for YouTube ids only:
+//     resolution happens on the user's own network, dodging datacenter
+//     bot-mitigation.
+//  3. Cloud fallback `GET /api/playback/{id}` (yt-dlp on Vercel).
+//  4. Browser-preview fallback: direct `/api/stream/{id}` URL.
 //
 // Per-track in-flight dedupe (mirrors Android's per-track Mutex map) so
 // rapid taps never spawn duplicate extractions for the same track.
@@ -19,6 +21,32 @@ import { isSourceSimulatedDown, waitIfSourceDegraded } from './sourceHealth';
 
 const CLOUD_BASE = 'https://freq-api.vercel.app';
 const SAAVN_PREFIX = 'saavn:';
+const SAAVN_ID_TIMEOUT_MS = 3500;
+
+function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return new Promise<T>(resolve => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      resolve(fallback);
+    }, ms);
+    promise.then(
+      value => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(value);
+      },
+      () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(fallback);
+      },
+    );
+  });
+}
 
 export interface RemoteResolveOptions {
   background?: boolean;
@@ -42,25 +70,50 @@ class YtMusicRemoteProvider implements RemotePlaybackProvider {
     return job;
   }
 
+  /**
+   * JioSaavn first: direct id stream for Saavn tracks, otherwise a strict
+   * metadata match (exact title, credited artist, compatible duration) so a
+   * wrong song, cover or remix is never returned.
+   */
+  private async resolveFromSaavn(track: MediaTrack): Promise<PlaybackSource | null> {
+    if (isSourceSimulatedDown('saavn')) return null;
+    try {
+      let url: string | null = null;
+
+      // Tracks that came from JioSaavn already carry a song id.
+      if (track.id.startsWith(SAAVN_PREFIX)) {
+        url = await withTimeout(
+          jioSaavnService.streamForId(track.id.slice(SAAVN_PREFIX.length)).catch(() => null),
+          SAAVN_ID_TIMEOUT_MS,
+          null,
+        );
+      }
+
+      // Every track (YouTube / YouTube Music ids included): match on JioSaavn.
+      if (!url) {
+        const match = await jioSaavnService.resolveTrackStream(track);
+        url = match?.url ?? null;
+      }
+
+      if (url && isValidHttpsUrl(url)) {
+        return { kind: 'remote', url, mimeType: 'audio/mp4', expiresAtMs: null };
+      }
+    } catch {
+      // Fall back to YouTube below.
+    }
+    return null;
+  }
+
   private async resolveInternal(track: MediaTrack, opts?: RemoteResolveOptions): Promise<PlaybackSource> {
     const isYtId = /^[A-Za-z0-9_-]{11}$/.test(track.id);
     const cloudDown = isSourceSimulatedDown('cloud');
     const ytdlpDown = isSourceSimulatedDown('ytdlp');
 
-    // 0. Tracks that came from JioSaavn already carry a direct stream. Only a
-    //    missing downloadUrl needs a lookup by id.
-    if (track.id.startsWith(SAAVN_PREFIX)) {
-      try {
-        const url = await jioSaavnService.streamForId(track.id.slice(SAAVN_PREFIX.length));
-        if (url && isValidHttpsUrl(url)) {
-          return { kind: 'remote', url, mimeType: 'audio/mpeg', expiresAtMs: null };
-        }
-      } catch {
-        // Fall through to the generic chain.
-      }
-    }
+    // 1. JioSaavn music API - clean studio audio whenever the song exists.
+    const saavn = await this.resolveFromSaavn(track);
+    if (saavn) return saavn;
 
-    // 1. Local yt-dlp bridge (own network first) for valid YouTube IDs.
+    // 2. Local yt-dlp bridge (own network first) for valid YouTube IDs.
     if (isYtId && !ytdlpDown) {
       try {
         await waitIfSourceDegraded('ytdlp');
@@ -89,7 +142,7 @@ class YtMusicRemoteProvider implements RemotePlaybackProvider {
         return { kind: 'remote', url: `${CLOUD_BASE}/api/stream/${encodeURIComponent(track.id)}` };
       }
     } else if (isYtId && !cloudDown && (!window.electronAPI?.getStreamUrl || ytdlpDown)) {
-      // 2. Cloud yt-dlp fallback when main-process bridge is unavailable or yt-dlp is simulated down.
+      // 3. Cloud yt-dlp fallback when main-process bridge is unavailable or yt-dlp is simulated down.
       //    (When `getStreamUrl` runs normally, `main.ts` already races Cloud alongside local yt-dlp.)
       try {
         await waitIfSourceDegraded('cloud');
@@ -117,16 +170,6 @@ class YtMusicRemoteProvider implements RemotePlaybackProvider {
       }
     }
 
-    // 3. JioSaavn by title — an independent catalog/stream when YouTube
-    //    extraction is blocked, the ID is non-YouTube (Spotify/SoundCloud), or cloud is down.
-    try {
-      const url = await jioSaavnService.resolveStreamByTitle(track.title, track.artist, track.durationSeconds);
-      if (url && isValidHttpsUrl(url)) {
-        return { kind: 'remote', url, mimeType: 'audio/mpeg', expiresAtMs: null };
-      }
-    } catch {
-      // Unavailable below.
-    }
     return { kind: 'unavailable' };
   }
 }
