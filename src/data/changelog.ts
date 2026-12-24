@@ -13,6 +13,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '4.2.2',
+    date: '2026-12-24',
+    title: 'Clean rebuild & project cleanup',
+    items: [
+      'FreQ 4.2.2 is a clean maintenance rebuild: JioSaavn-first studio audio, audio-only fallback playback, seed-faithful autoplay, Listen Together sync and relevance-ranked search work exactly as in 4.2.1.',
+      'Removed stale build artifacts, old installers and APKs, duplicate source snapshots, debug logs and unused code from the project. App features and playback behaviour are unchanged.',
+    ],
+  },
+  {
     version: '4.2.1',
     date: '2026-12-24',
     title: 'Autoplay that stays true to your song, Start radio, Discovery Mix, better search & clean studio audio',
