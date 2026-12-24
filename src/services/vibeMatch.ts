@@ -215,13 +215,50 @@ const VARIANT_PATTERNS: RegExp[] = [
   /\bextended\b/i,
   /\bloop(?:ed|ing|s)?\b/i,
   /\b(?:one|two|three|four|five|six|seven|eight|nine|ten|\d+)\s*(?:hours?|hrs?|minutes?|mins?)\b/i,
+  // DJ / EDM / club edits are different recordings, not the same song.
+  /\b(?:edm|dj|club|dance|party|trap|hip[- ]?hop|bollywood|punjabi|bass|chill|summer|festival)\s+mix\b/i,
+  // Music videos often carry skits, dialogue or location noise; only pure
+  // audio uploads are safe fallbacks for a song.
+  /\bmusic\s+video\b/i,
+  /\bofficial\s+video\b/i,
+  /\bfull\s+video\b/i,
+  /\bvideo\s+song\b/i,
+  /\bshort\s+film\b/i,
+  /\b(?:whatsapp\s+)?status(?:\s+video)?\b/i,
+  /\bringtone\b/i,
+  /\breaction\b/i,
+  /\binterview\b/i,
+  /\bpodcast\b/i,
+  /\bvlog\b/i,
+  /\bgameplay\b/i,
+  /\bprank\b/i,
+  /\bskit\b/i,
+  /\bcomedy\b/i,
+  /\bmaking\b/i,
+  /\bteaser\b/i,
+  /\btrailer\b/i,
+  /\bnoise\b/i,
+  /\bsfx\b/i,
+  /\bdialogues?\b/i,
+  /\bmonologue\b/i,
+  /\b(?:street|traffic|road|car|cars|drive|driving)\s+(?:noise|noises|sound|sounds|ambience|ambiance)\b/i,
 ];
+
+/** True for a plain video upload that is not a lyric/visualizer/audio video. */
+export function isVideoOnlyUpload(seedTitle: string, candTitle: string): boolean {
+  const seed = (seedTitle || '').toLowerCase();
+  const cand = (candTitle || '').toLowerCase();
+  if (!/\bvideo\b/.test(cand) || /\bvideo\b/.test(seed)) return false;
+  if (/\b(?:lyric|lyrical|lyrics|visuali[sz]er|audio)\b/.test(cand)) return false;
+  return true;
+}
 
 /** True when the candidate carries a loop/extended/variant tag the seed did not ask for. */
 export function hasUnrequestedVariant(seedTitle: string, candTitle: string, seedArtist = '', candArtist = ''): boolean {
   const seedText = `${seedTitle || ''} ${seedArtist || ''}`.toLowerCase();
   const candText = `${candTitle || ''} ${candArtist || ''}`.toLowerCase();
   if (!candText.trim()) return false;
+  if (isVideoOnlyUpload(seedTitle, candTitle)) return true;
   return VARIANT_PATTERNS.some(re => re.test(candText) && !re.test(seedText));
 }
 
@@ -241,7 +278,9 @@ export function isDurationCompatible(
   const a = Number(seedDurationSec) || 0;
   const b = Number(candDurationSec) || 0;
   if (a <= 0 || b <= 0) return true;
-  const tolerance = Math.max(75, Math.round(a * 0.35));
+  // Tight enough to reject music videos carrying intros/outros (for example a
+  // 3:08 song vs a 3:47 music video) while still allowing normal metadata drift.
+  const tolerance = Math.max(15, Math.round(a * 0.10));
   return Math.abs(a - b) <= tolerance;
 }
 
@@ -258,40 +297,117 @@ export function isPlausibleAudioDuration(
   return actual <= expected + slack;
 }
 
+function matchTokens(text: string): string[] {
+  return foldVowels(
+    (text || '')
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+      .replace(/\s+/g, ' ')
+      .trim(),
+  )
+    .split(' ')
+    .filter(Boolean);
+}
+
+function alternateArtistKeys(artist: string): string[] {
+  return (artist || '')
+    .toLowerCase()
+    .replace(/[\[\(][^\]\)]*[\]\)]/g, ' ')
+    .split(/\s*(?:,|&|;|\/|\band\b|\bfeat\.?(?=\s|$)|\bft\.?(?=\s|$)|\bfeaturing\b|\bwith\b|\bx\b)\s*/i)
+    .map(part => matchTokens(part).join(' '))
+    .filter(part => part.length >= 2 && !/^(unknown artist|youtube|topic|soundcloud|unavailable on youtube)$/.test(part));
+}
+
+function containsTokenPhrase(haystack: string[], needle: string[]): boolean {
+  if (needle.length === 0 || needle.length > haystack.length) return false;
+  for (let i = 0; i <= haystack.length - needle.length; i += 1) {
+    let all = true;
+    for (let j = 0; j < needle.length; j += 1) {
+      if (haystack[i + j] !== needle[j]) {
+        all = false;
+        break;
+      }
+    }
+    if (all) return true;
+  }
+  return false;
+}
+
+// Extra words that signal a video/context clip rather than the song upload.
+const EXTRA_NOISE_TOKENS = /\b(?:street|streets|traffic|road|roads|car|cars|drive|driving|ride|vlog|noise|noises|sound|sounds|ambience|ambiance|sfx|status|ringtone|reaction|interview|podcast|gameplay|prank|skit|comedy|making|trailer|teaser|movie|film|cinema|scene|scenes|clip|clips|footage)\b/i;
+
 /**
- * Alternate-upload matcher for dead-stream fallbacks.
- * Matches official music videos, lyrical uploads, and video variants of the same track
- * while rejecting remixes, lo-fi flips, unrequested loops/extended cuts, and unrelated songs.
+ * Strict alternate-upload matcher for dead-stream fallbacks.
+ * Accepts only an audio upload of the same title (allowing artist/album names in
+ * the candidate title), same credited artist, compatible duration and a clean
+ * non-video title. Music videos, noisy/story videos, remixes, covers, loops,
+ * other artists' same-named songs and unrelated uploads are rejected.
  */
 export function isAlternateUploadMatch(seed: MediaTrack, cand: MediaTrack): boolean {
   if (!cand || !cand.id || cand.id === seed.id) return false;
   if (isUnrequestedVariation(seed, cand)) return false;
   if (!isDurationCompatible(seed.durationSeconds, cand.durationSeconds)) return false;
 
-  const cleanSeed = cleanTitleForAlternateMatch(seed.title);
-  const cleanCand = cleanTitleForAlternateMatch(cand.title);
+  const seedTokens = matchTokens(cleanTitleForAlternateMatch(seed.title)).filter(w => w.length >= 2);
+  const candTokens = matchTokens(cleanTitleForAlternateMatch(cand.title)).filter(w => w.length >= 2);
+  if (seedTokens.length === 0 || candTokens.length === 0) return false;
 
-  const foldedSeed = foldVowels(cleanSeed);
-  const foldedCand = foldVowels(cleanCand);
+  const candTokenSet = new Set(candTokens);
+  if (!seedTokens.every(t => candTokenSet.has(t))) return false;
 
-  const seedTokens = foldedSeed.split(' ').filter(w => w.length >= 3);
-  if (seedTokens.length === 0) return false;
+  // Allowed extra title words: names of the seed's credited artists and album,
+  // e.g. "Noor, Khan, Madhurxo - Aarzu (Official Audio)" for seed "Aarzu".
+  const allowed = new Set<string>(seedTokens);
+  const allowFrom = (text: string | undefined | null) => {
+    for (const token of matchTokens(text || '')) allowed.add(token);
+  };
+  allowFrom(seed.artist);
+  allowFrom(seed.album);
+  const extras = Array.from(new Set(candTokens.filter(t => !allowed.has(t))));
+  if (extras.length > 1) return false;
+  if (extras.some(t => EXTRA_NOISE_TOKENS.test(t))) return false;
 
-  const matchedTokens = seedTokens.filter(t => foldedCand.includes(t));
-  const tokenMatchRatio = matchedTokens.length / seedTokens.length;
+  const artistKeys = alternateArtistKeys(seed.artist || '');
+  if (artistKeys.length > 0) {
+    const candMetaTokens = matchTokens(`${cand.title || ''} ${cand.artist || ''}`);
+    const artistMatches = artistKeys.some(key =>
+      containsTokenPhrase(candMetaTokens, key.split(' ').filter(Boolean)),
+    );
+    if (!artistMatches) return false;
+  }
 
-  if (tokenMatchRatio < 0.6) return false;
+  return true;
+}
 
-  const seedArtists = (seed.artist || '')
-    .toLowerCase()
-    .split(/[,&]+/)
-    .map(s => s.trim())
-    .filter(s => s.length >= 3);
+/** Returns a hidden fallback id only when the current matcher verified it. */
+export function verifiedAudioFallbackId(track: MediaTrack | null | undefined): string | null {
+  if (!track?.audioFallbackId || track.audioFallbackId === track.id) return null;
+  return track.audioFallbackVerified === true ? track.audioFallbackId : null;
+}
 
-  const candFullText = foldVowels((cand.title + ' ' + (cand.artist || '')).toLowerCase());
-  const artistMatches = seedArtists.length === 0 || seedArtists.some(a => candFullText.includes(foldVowels(a)));
-
-  return (artistMatches && tokenMatchRatio >= 0.6) || tokenMatchRatio >= 0.75;
+/**
+ * Ranks already-validated alternate candidates: direct audio catalogues first,
+ * then official audio / Topic / lyric uploads, then closest duration match.
+ */
+export function alternateUploadScore(seed: MediaTrack, cand: MediaTrack): number {
+  if (!cand) return -Infinity;
+  let score = 0;
+  const id = cand.id || '';
+  const provider = (cand.provider || '').toLowerCase();
+  const title = cand.title || '';
+  const artist = cand.artist || '';
+  if (id.startsWith('saavn:') || provider === 'jiosaavn' || !!cand.mediaUri) score += 100;
+  if (provider === 'youtube_music') score += 85;
+  if (/\btopic\b/i.test(artist)) score += 30;
+  if (/\bofficial\s+audio\b/i.test(title)) score += 45;
+  else if (/\baudio\b/i.test(title)) score += 25;
+  if (/\b(?:lyric|lyrical|lyrics)\b/i.test(title)) score += 15;
+  if (/\bvisuali[sz]er\b/i.test(title)) score += 15;
+  if (/\bofficial\b/i.test(title)) score += 5;
+  const a = Number(seed.durationSeconds) || 0;
+  const b = Number(cand.durationSeconds) || 0;
+  if (a > 0 && b > 0) score += Math.max(0, 20 - Math.abs(a - b) * 0.5);
+  return score;
 }
 
 function titleTokens(title: string): Set<string> {

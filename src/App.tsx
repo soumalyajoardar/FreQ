@@ -68,7 +68,7 @@ import { ytMusicService } from './services/ytmusic';
 import { jioSaavnService } from './services/jiosaavn';
 import { buildArtistCatalog, getGlobalArtist, rememberGlobalArtist, searchGlobalArtists } from './services/artists';
 import { CONTINUATION_LIMIT } from './services/continuationQueue';
-import { isAlternateUploadMatch, isDurationCompatible, isSameSong, isUnrequestedVariation } from './services/vibeMatch';
+import { alternateUploadScore, isAlternateUploadMatch, isDurationCompatible, isUnrequestedVariation, verifiedAudioFallbackId } from './services/vibeMatch';
 import { regionFromLocale } from './services/regions';
 import { playbackManager } from './services/playbackManager';
 import { fetchLyrics } from './services/lyrics';
@@ -775,8 +775,7 @@ export const App: React.FC = () => {
 
       const curTrack = currentTrackRef.current;
       const badId = curTrack?.id || null;
-      const fallbackBadId =
-        curTrack?.audioFallbackId && curTrack.audioFallbackId !== badId ? curTrack.audioFallbackId : null;
+      const fallbackBadId = verifiedAudioFallbackId(curTrack);
       if (badId && failRef.current.id === badId) {
         failRef.current.count += 1;
       } else {
@@ -1116,55 +1115,40 @@ export const App: React.FC = () => {
       const titleOnly = cleanSeedTitle;
 
       const [ytPrimary, catalogHits, saavnHits] = await Promise.all([
-        ytMusicService.searchYouTube(query, false).catch(() => [] as MediaTrack[]),
+        ytMusicService.searchYouTube(`${query} official audio`, false).catch(() => [] as MediaTrack[]),
         ytMusicService.searchCatalog(query).catch(() => [] as MediaTrack[]),
-        jioSaavnService.search(query, 6).catch(() => [] as MediaTrack[]),
+        jioSaavnService.search(query, 10).catch(() => [] as MediaTrack[]),
       ]);
 
       const collectMatches = (batches: MediaTrack[][]) => {
         const all = batches.flat().filter(c => c && c.id && !c.unavailable && c.id !== seed.id && !isTrackMarkedDead(c.id));
         const seenIds = new Set<string>([seed.id]);
         const strict: MediaTrack[] = [];
-        const relaxed: MediaTrack[] = [];
-
-        const seedWords = cleanSeedTitle
-          .toLowerCase()
-          .replace(/[^\p{L}\p{N}\s]/gu, ' ')
-          .split(/\s+/)
-          .filter(w => w.length >= 3);
 
         for (const cand of all) {
           if (seenIds.has(cand.id)) continue;
           seenIds.add(cand.id);
-          // Never fall back to unrequested loops/extended cuts/variants or a
-          // wildly different length, even in the relaxed pass.
+          // Audio-only verification: music videos, skits/noisy clips, remixes,
+          // covers, other artists' same-named songs and mismatched lengths are
+          // all rejected before a candidate can become the hidden fallback.
           if (isUnrequestedVariation(seed, cand)) continue;
           if (!isDurationCompatible(seed.durationSeconds, cand.durationSeconds)) continue;
-          if (isAlternateUploadMatch(seed, cand) || isSameSong(seed, cand)) {
-            strict.push(cand);
-          } else {
-            const candTitleLower = (cand.title || '').toLowerCase();
-            const candHay = `${candTitleLower} ${(cand.artist || '').toLowerCase()}`;
-            const wordMatch = seedWords.length <= 1
-              ? candTitleLower.includes(cleanSeedTitle.toLowerCase())
-              : seedWords.every(w => candHay.includes(w));
-            if (wordMatch) {
-              relaxed.push(cand);
-            }
-          }
+          if (!isAlternateUploadMatch(seed, cand)) continue;
+          strict.push(cand);
         }
-        return { strict, relaxed };
+        return strict
+          .map((track, index) => ({ track, index, score: alternateUploadScore(seed, track) }))
+          .sort((a, b) => b.score - a.score || a.index - b.index)
+          .map(entry => entry.track);
       };
 
-      let { strict: strictCandidates, relaxed: relaxedCandidates } = collectMatches([ytPrimary, saavnHits, catalogHits]);
+      let strictCandidates = collectMatches([saavnHits, catalogHits, ytPrimary]);
       if (strictCandidates.length === 0 && query !== titleOnly) {
         const ytTitleOnly = await ytMusicService.searchYouTube(titleOnly, false).catch(() => [] as MediaTrack[]);
-        const extra = collectMatches([ytTitleOnly]);
-        strictCandidates = extra.strict;
-        relaxedCandidates = [...relaxedCandidates, ...extra.relaxed];
+        strictCandidates = collectMatches([saavnHits, catalogHits, ytTitleOnly]);
       }
 
-      const orderedCandidates = [...strictCandidates.slice(0, 5), ...relaxedCandidates.slice(0, 3)];
+      const orderedCandidates = strictCandidates.slice(0, 6);
       const attemptedIds = new Set<string>();
       for (const c of orderedCandidates) {
         if (token !== loadTokenRef.current) return null;
@@ -1210,13 +1194,15 @@ export const App: React.FC = () => {
       track = await withLocalFile(track);
     } catch {}
     if (token !== loadTokenRef.current) return failOutcome();
+    if (track.audioFallbackId && !track.audioFallbackVerified) {
+      track = { ...track, audioFallbackId: undefined, audioFallbackVerified: undefined };
+    }
 
     const hasResolvableId =
       /^[A-Za-z0-9_-]{11}$/.test(track.id) ||
       track.id.startsWith('saavn:') ||
       !!track.mediaUri;
-    const storedFallbackId =
-      track.audioFallbackId && track.audioFallbackId !== track.id ? track.audioFallbackId : null;
+    const storedFallbackId = verifiedAudioFallbackId(track);
     const skipDirect =
       !hasResolvableId ||
       isTrackMarkedDead(track.id) ||
@@ -1251,8 +1237,7 @@ export const App: React.FC = () => {
         } catch {
           if (token !== loadTokenRef.current) return failOutcome();
           const ids = [track.id];
-          const curFallbackId =
-            track.audioFallbackId && track.audioFallbackId !== track.id ? track.audioFallbackId : null;
+          const curFallbackId = verifiedAudioFallbackId(track);
           if (curFallbackId) ids.push(curFallbackId);
           await invalidateIds(ids);
           // A persisted hidden alternate id may itself be the wrong upload
@@ -1260,7 +1245,7 @@ export const App: React.FC = () => {
           // and alternate search find a fresh, duration-matched upload.
           if (curFallbackId && attempt === 0 && !track.mediaUri) {
             markDeadInSession(curFallbackId);
-            track = { ...track, audioFallbackId: undefined };
+            track = { ...track, audioFallbackId: undefined, audioFallbackVerified: undefined };
           }
         }
       }
@@ -1268,9 +1253,8 @@ export const App: React.FC = () => {
     if (token !== loadTokenRef.current) return failOutcome();
     if (hasResolvableId && navigator.onLine !== false) {
       markDeadInSession(track.id);
-      if (track.audioFallbackId && track.audioFallbackId !== track.id) {
-        markDeadInSession(track.audioFallbackId);
-      }
+      const deadFallbackId = verifiedAudioFallbackId(track);
+      if (deadFallbackId) markDeadInSession(deadFallbackId);
     }
 
     if (hasSearchableTrackMeta(track)) {
@@ -1282,6 +1266,7 @@ export const App: React.FC = () => {
           ...track,
           id: seedTrack.id,
           audioFallbackId: alt.track.id,
+          audioFallbackVerified: true,
           unavailable: undefined,
           unavailableReason: undefined,
         };
@@ -1372,6 +1357,11 @@ export const App: React.FC = () => {
     // Offline first: attach the downloaded file when present and intact.
     track = await withLocalFile(track);
     if (token !== loadTokenRef.current) return;
+    // Legacy saved fallbacks were not audio-verified (they could point at a
+    // music video with skits/noise). Drop them and resolve cleanly instead.
+    if (track.audioFallbackId && !track.audioFallbackVerified) {
+      track = { ...track, audioFallbackId: undefined, audioFallbackVerified: undefined };
+    }
     // New selection: the next-track prefetch belongs to the old boundary.
     playbackManager.resetPrefetch();
     // Stop current audio immediately and reset the timeline; the new
@@ -1417,8 +1407,7 @@ export const App: React.FC = () => {
         /^[A-Za-z0-9_-]{11}$/.test(track.id) ||
         track.id.startsWith('saavn:') ||
         !!track.mediaUri;
-      const fallbackId =
-        track.audioFallbackId && track.audioFallbackId !== track.id ? track.audioFallbackId : null;
+      const fallbackId = verifiedAudioFallbackId(track);
       const skipDirect =
         !hasResolvableId ||
         isTrackMarkedDead(track.id) ||
@@ -1463,7 +1452,7 @@ export const App: React.FC = () => {
             // retry and alternate search find a fresh, duration-matched upload.
             if (fallbackId && attempt === 0 && !track.mediaUri && track.audioFallbackId) {
               markDeadInSession(fallbackId);
-              track = { ...track, audioFallbackId: undefined };
+              track = { ...track, audioFallbackId: undefined, audioFallbackVerified: undefined };
               setQueue(prev => prev.map(t => (t.id === originalTrackId ? track : t)));
               setCurrentTrack(prev => (prev && prev.id === originalTrackId ? track : prev));
             }
@@ -1493,6 +1482,7 @@ export const App: React.FC = () => {
                 ...track,
                 id: originalTrackId,
                 audioFallbackId: alt.track.id,
+                audioFallbackVerified: true,
                 unavailable: undefined,
                 unavailableReason: undefined,
               };

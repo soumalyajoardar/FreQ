@@ -25,6 +25,7 @@ export const CHANGELOG: ChangelogEntry[] = [
       'Discovery Mix is rebuilt: fresh finds matched to your taste and kept outside your liked songs, history and playlists, with a soft fallback for tiny libraries. It now unlocks from likes or listening history too and is always visible in Smart mixes.',
       'Search results are relevance-ranked: exact title and artist matches come first, unrequested covers, slowed or nightcore edits, loops and long mixes are pushed down, and duplicate uploads collapse into the best copy. Merged catalog and YouTube results stay in the same consistent order.',
       'Removed the optional online discovery assistant from Settings and cleared any saved key from the device. Autoplay, radio and mixes now run fully on-device.',
+      'Alternate playback is now audio-only: when a song\'s original upload cannot be fetched, FreQ falls back only to the same song\'s official audio or streaming catalogue, rejecting music videos, skits and clips with street or dialogue noise, remixes, covers, wrong artists and mismatched lengths. Saved libraries are cleaned automatically so older wrong fallbacks are discarded and resolved again.',
     ],
   },
   {

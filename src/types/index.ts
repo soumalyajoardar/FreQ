@@ -13,6 +13,9 @@ export interface MediaTrack {
    *  primary upload is dead. Display identity never changes; only stream
    *  resolution uses this id. Persisted with saved playlists. */
   audioFallbackId?: string | null;
+  /** True only when the fallback was picked by the audio-only matcher. Older
+   *  saves lack this flag and are re-resolved instead of trusted blindly. */
+  audioFallbackVerified?: boolean;
 }
 
 export type AudioMode = 'NORMAL' | 'SNR' | 'NIGHTCORE';

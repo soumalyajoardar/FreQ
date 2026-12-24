@@ -16,7 +16,7 @@
 // existing "unavailable" behaviour.
 
 import { MediaTrack } from '../types';
-import { isAlternateUploadMatch, isDurationCompatible, isUnrequestedVariation } from './vibeMatch';
+import { isAlternateUploadMatch } from './vibeMatch';
 import { isSourceSimulatedDown, waitIfSourceDegraded } from './sourceHealth';
 
 /** Public deployments of sumitkolhe/jiosaavn-api, tried in order. */
@@ -77,6 +77,14 @@ async function fetchJson(path: string): Promise<any | null> {
 interface SaavnLink {
   quality?: string;
   link?: string;
+  /** Newer jiosaavn-api builds name the same field `url`. */
+  url?: string;
+}
+
+function saavnLinkUrl(entry: SaavnLink | null | undefined): string | null {
+  if (!entry) return null;
+  const raw = entry.link ?? entry.url;
+  return typeof raw === 'string' && raw.startsWith('https://') ? raw : null;
 }
 
 function qualityValue(quality: string | undefined): number {
@@ -88,8 +96,8 @@ function qualityValue(quality: string | undefined): number {
 function bestAudioLink(list: unknown): string | null {
   if (!Array.isArray(list)) return null;
   const usable = (list as SaavnLink[])
-    .filter(entry => entry && typeof entry.link === 'string' && entry.link.startsWith('https://'))
-    .map(entry => ({ link: entry.link as string, q: qualityValue(entry.quality) }))
+    .map(entry => ({ link: saavnLinkUrl(entry), q: qualityValue(entry?.quality) }))
+    .filter((entry): entry is { link: string; q: number } => !!entry.link)
     .sort((a, b) => b.q - a.q);
   return usable[0]?.link ?? null;
 }
@@ -97,8 +105,8 @@ function bestAudioLink(list: unknown): string | null {
 function bestImageLink(list: unknown): string | null {
   if (!Array.isArray(list)) return null;
   const usable = (list as SaavnLink[])
-    .filter(entry => entry && typeof entry.link === 'string' && entry.link.startsWith('https://'))
-    .map(entry => ({ link: entry.link as string, size: qualityValue(entry.quality) }))
+    .map(entry => ({ link: saavnLinkUrl(entry), size: qualityValue(entry?.quality) }))
+    .filter((entry): entry is { link: string; size: number } => !!entry.link)
     .sort((a, b) => b.size - a.size);
   return usable[0]?.link ?? null;
 }
@@ -244,41 +252,11 @@ class JioSaavnService {
       artworkUrl: null,
     };
 
-    const norm = (s: string) =>
-      s.toLowerCase().replace(/[\[(][^\])]*[\])]/g, ' ').replace(/[^\p{L}\p{N}\s]+/gu, ' ').replace(/\s+/g, ' ').trim();
-    const seedTitleNorm = norm(cleanTitle);
-    const seedTokens = seedTitleNorm.split(' ').filter(w => w.length >= 2);
-    const seedLower = rawTitle.toLowerCase();
-    const variantKeywords = ['karaoke', 'instrumental', 'cover', 'remix', 'lofi', 'lo-fi', 'slowed', 'reverb', 'reprise', 'acoustic'];
-
-    const verified = songs.filter(song => {
-      if (isUnrequestedVariation(seed, song)) return false;
-      if (!isDurationCompatible(seedDur, song.durationSeconds)) return false;
-      if (isAlternateUploadMatch(seed, song)) return true;
-      const candLower = (song.title || '').toLowerCase();
-      for (const kw of variantKeywords) {
-        if (!seedLower.includes(kw) && candLower.includes(kw)) return false;
-      }
-      const candNorm = norm(song.title || '');
-      if (!candNorm) return false;
-      if (seedTitleNorm && (candNorm === seedTitleNorm || (seedTitleNorm.length >= 4 && candNorm.includes(seedTitleNorm)))) {
-        if (!cleanArtist) return true;
-        const candMeta = `${song.title} ${song.artist}`.toLowerCase();
-        const artistFirst = cleanArtist.toLowerCase().split(/\s+/)[0];
-        if (!artistFirst || artistFirst.length < 2 || candMeta.includes(artistFirst)) return true;
-      }
-      if (seedTokens.length === 0) return false;
-      const candTokens = candNorm.split(' ');
-      const overlap = seedTokens.filter(t => candTokens.includes(t)).length;
-      if (overlap / seedTokens.length < 0.75) return false;
-      if (!cleanArtist) return true;
-      const candArtistLower = `${song.title} ${song.artist}`.toLowerCase();
-      return cleanArtist
-        .toLowerCase()
-        .split(/\s+/)
-        .filter(w => w.length >= 2)
-        .some(w => candArtistLower.includes(w));
-    });
+    // Use the same strict audio-only matcher as alternate uploads: exact title
+    // tokens, credited artist, compatible duration and no video/remix variants.
+    // This prevents a loosely named result (for example a remix or a music
+    // video with street noise) from being played as the song.
+    const verified = songs.filter(song => isAlternateUploadMatch(seed, song));
 
     const match = verified.find(song => song.mediaUri) ?? verified[0];
     if (!match) return null;

@@ -67,7 +67,7 @@ class PlaybackManager {
       return { kind: 'local', url: track.mediaUri };
     }
     const fbId = track.audioFallbackId?.trim();
-    if (fbId && fbId !== track.id) {
+    if (fbId && fbId !== track.id && track.audioFallbackVerified === true) {
       return this.resolveSource({ ...track, id: fbId, mediaUri: undefined }, opts);
     }
     return this.resolveSource(track, opts);

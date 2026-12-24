@@ -42,7 +42,17 @@ export function loadPlaybackSession(): PlaybackSessionSnapshot | null {
     if (!raw) return null;
     const data = JSON.parse(raw);
     const queue: MediaTrack[] = Array.isArray(data?.queue)
-      ? data.queue.filter((t: any) => t && typeof t.id === 'string' && t.id)
+      ? data.queue
+          .filter((t: any) => t && typeof t.id === 'string' && t.id)
+          .map((t: any) => {
+            // Drop legacy, unverified fallback ids (for example a saved music
+            // video). They will be resolved fresh with the audio-only matcher.
+            if (t.audioFallbackId && t.audioFallbackVerified !== true) {
+              const { audioFallbackId: _fallback, audioFallbackVerified: _verified, ...clean } = t;
+              return clean as MediaTrack;
+            }
+            return t as MediaTrack;
+          })
       : [];
     if (queue.length === 0) return null;
     const queueIndex = clampQueueIndex(

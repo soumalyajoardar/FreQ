@@ -164,6 +164,34 @@ export class LibraryStore {
     this.downloadedIdSet = new Set(this.downloaded.map(d => d.track.id));
   }
 
+  /**
+   * Older builds stored hidden audioFallbackId values without verifying that
+   * they were audio-only uploads (some pointed at official music videos with
+   * intros/skits). Clear those legacy ids so they re-resolve cleanly.
+   */
+  private dropUnverifiedAudioFallbacks(): boolean {
+    let changed = false;
+    const cleanTrack = (t: MediaTrack): MediaTrack => {
+      if (!t || !t.audioFallbackId || t.audioFallbackVerified === true) return t;
+      changed = true;
+      return { ...t, audioFallbackId: undefined, audioFallbackVerified: undefined };
+    };
+    this.likedTracks = this.likedTracks.map(cleanTrack);
+    this.recentlyPlayed = this.recentlyPlayed.map(cleanTrack);
+    for (const pl of this.userPlaylists) {
+      if (Array.isArray(pl.tracks)) pl.tracks = pl.tracks.map(cleanTrack);
+    }
+    this.downloaded = this.downloaded.map(d => {
+      const track = cleanTrack(d.track);
+      return track === d.track ? d : { ...d, track };
+    });
+    this.playStats = this.playStats.map(s => {
+      const track = cleanTrack(s.track);
+      return track === s.track ? s : { ...s, track };
+    });
+    return changed;
+  }
+
   private async init() {
     if (this.isLoaded) return;
     try {
@@ -283,8 +311,10 @@ export class LibraryStore {
     } catch (e) {
       console.error('Failed to load library:', e);
     } finally {
+      const cleanedFallbacks = this.dropUnverifiedAudioFallbacks();
       this.rebuildIndexSets();
       this.isLoaded = true;
+      if (cleanedFallbacks) this.persist();
       this.notify();
     }
   }
@@ -487,6 +517,7 @@ export class LibraryStore {
           artworkUrl: t.artworkUrl && t.artworkUrl.trim() ? t.artworkUrl : replacement.artworkUrl,
           durationSeconds: t.durationSeconds && t.durationSeconds > 0 ? t.durationSeconds : replacement.durationSeconds,
           audioFallbackId: replacement.id,
+          audioFallbackVerified: true,
           unavailable: undefined,
           unavailableReason: undefined,
         };
