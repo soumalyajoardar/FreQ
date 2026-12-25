@@ -91,6 +91,7 @@ const DEFAULT_DESKTOP_PREFS: DesktopPrefs = {
   minimizeToTray: false,
   trackNotifications: true,
   hotkeysEnabled: true,
+  discordRpcEnabled: true,
   hotkeys: {
     playPause: 'CommandOrControl+Alt+Space',
     next: 'CommandOrControl+Alt+Right',
@@ -1008,6 +1009,11 @@ export const App: React.FC = () => {
       }
     };
 
+    if (!desktopPrefs.discordRpcEnabled) {
+      clearPausedTimer();
+      return clearPausedTimer;
+    }
+
     // Fresh engine position keeps Discord's timeline aligned with the audio
     // that is actually audible (React state can lag by up to a clock tick).
     const sendPresence = (playing: boolean) => {
@@ -1069,10 +1075,10 @@ export const App: React.FC = () => {
     }, 600);
 
     return clearPausedTimer;
-  }, [currentTrack, isPlaying, duration, audioMode, privateMode, isTrackLoading, isInParty, isPartyHost, partyMembers, partyMembersCount, partyPrivacy]);
+  }, [currentTrack, isPlaying, duration, audioMode, privateMode, isTrackLoading, isInParty, isPartyHost, partyMembers, partyMembersCount, partyPrivacy, desktopPrefs.discordRpcEnabled]);
 
   useEffect(() => {
-    if (!window.electronAPI?.pokeDiscordPresence) return;
+    if (!window.electronAPI?.pokeDiscordPresence || !desktopPrefs.discordRpcEnabled) return;
     let lastPoke = 0;
     const poke = () => {
       const now = Date.now();
@@ -1086,7 +1092,7 @@ export const App: React.FC = () => {
       window.removeEventListener('pointerdown', poke);
       window.removeEventListener('keydown', poke);
     };
-  }, []);
+  }, [desktopPrefs.discordRpcEnabled]);
 
   const hasSearchableTrackMeta = (track: MediaTrack): boolean => {
     const title = (track?.title || '').trim();
@@ -3313,6 +3319,7 @@ export const App: React.FC = () => {
               minimizeToTray={desktopPrefs.minimizeToTray}
               trackNotifications={desktopPrefs.trackNotifications}
               hotkeysEnabled={desktopPrefs.hotkeysEnabled}
+              discordRpcEnabled={desktopPrefs.discordRpcEnabled}
               desktopHotkeys={desktopPrefs.hotkeys}
               onToggleDesktopPref={key => patchDesktopPrefs({ [key]: !desktopPrefs[key] } as DesktopPrefsPatch)}
               onChangeDesktopHotkey={(action, accelerator) => patchDesktopPrefs({ hotkeys: { [action]: accelerator } })}

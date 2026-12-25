@@ -43,3 +43,4 @@
 | 261225-revert-bpm-player-bg | 2026-12-25 | complete | Undo beat-reactive Now Playing background and restore blurred album-artwork backdrop |
 | 261225-cherry-blossom-theme | 2026-12-25 | complete | Cherry Blossom pink custom theme with falling petals, sakura flowers, branches, and light-theme contrast fixes |
 | 261225-sakura-dark-and-doomsday-themes | 2026-12-25 | complete | Add Cherry Blossom Night (dark) and Doomsday custom themes with JSON files, embers/petals, and WCAG contrast verification |
+| 261225-discord-rpc-toggle | 2026-12-25 | complete | Add persistent Discord Rich Presence toggle in Settings -> Desktop integration |

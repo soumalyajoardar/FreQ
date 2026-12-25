@@ -73,6 +73,7 @@ export const PartyView: React.FC<PartyViewProps> = ({
   const reactionTimersRef = useRef<number[]>([]);
   const [discord, setDiscord] = useState<{
     isConnected: boolean;
+    isEnabled?: boolean;
     joinableParty: { code: string; privacy: PartyPrivacy } | null;
   } | null>(null);
 
@@ -439,11 +440,13 @@ export const PartyView: React.FC<PartyViewProps> = ({
                   >
                     {discordInviteLive
                       ? 'Discord: Join button is live'
-                      : !discord?.isConnected
-                        ? 'Discord: not connected'
-                        : privacy === 'public'
-                          ? 'Discord: publishing invite…'
-                          : 'Discord: invite stays private'}
+                      : discord && !discord.isEnabled
+                        ? 'Discord: turned off in Settings'
+                        : !discord?.isConnected
+                          ? 'Discord: not connected'
+                          : privacy === 'public'
+                            ? 'Discord: publishing invite…'
+                            : 'Discord: invite stays private'}
                   </span>
                 </div>
 

@@ -173,6 +173,7 @@ interface DesktopPrefs {
   minimizeToTray: boolean;
   trackNotifications: boolean;
   hotkeysEnabled: boolean;
+  discordRpcEnabled: boolean;
   hotkeys: Record<DesktopHotkeyAction, string>;
 }
 
@@ -181,6 +182,7 @@ const DEFAULT_DESKTOP_PREFS: DesktopPrefs = {
   minimizeToTray: false,
   trackNotifications: true,
   hotkeysEnabled: true,
+  discordRpcEnabled: true,
   hotkeys: {
     playPause: 'CommandOrControl+Alt+Space',
     next: 'CommandOrControl+Alt+Right',
@@ -236,6 +238,7 @@ function normalizeDesktopPrefs(raw: any): DesktopPrefs {
     minimizeToTray: raw?.minimizeToTray === true,
     trackNotifications: raw?.trackNotifications !== false,
     hotkeysEnabled: raw?.hotkeysEnabled !== false,
+    discordRpcEnabled: raw?.discordRpcEnabled !== false,
     hotkeys,
   };
 }
@@ -1487,6 +1490,9 @@ app.whenReady().then(() => {
 
   desktopPrefs = loadDesktopPrefs();
   log('desktop prefs loaded:', JSON.stringify(desktopPrefs));
+  if (process.env.FREQ_DISCORD_RPC_NO_AUTOCONNECT !== '1') {
+    discordRpcManager.setEnabled(desktopPrefs.discordRpcEnabled);
+  }
 
   // The renderer only needs microphone-class permission to expose audio-output
   // device names (and speaker selection for setSinkId). Camera/video and every
@@ -1903,6 +1909,7 @@ ipcMain.handle('set-always-on-top', (_event, on: boolean) => {
 ipcMain.handle('desktop-get-prefs', () => desktopPrefs);
 
 ipcMain.handle('desktop-set-prefs', (_event, patch: any) => {
+  const prevDiscord = desktopPrefs.discordRpcEnabled;
   const merged = {
     ...desktopPrefs,
     ...(patch || {}),
@@ -1910,6 +1917,9 @@ ipcMain.handle('desktop-set-prefs', (_event, patch: any) => {
   };
   desktopPrefs = normalizeDesktopPrefs(merged);
   saveDesktopPrefs();
+  if (desktopPrefs.discordRpcEnabled !== prevDiscord) {
+    discordRpcManager.setEnabled(desktopPrefs.discordRpcEnabled);
+  }
   const conflicts = registerGlobalHotkeys();
   refreshTray();
   return { prefs: desktopPrefs, conflicts };
@@ -3255,7 +3265,10 @@ ipcMain.handle('discord-clear-activity', () => {
 });
 
 ipcMain.handle('discord-set-enabled', (_event, enabled: boolean) => {
-  discordRpcManager.setEnabled(enabled);
+  const next = !!enabled;
+  desktopPrefs = normalizeDesktopPrefs({ ...desktopPrefs, discordRpcEnabled: next });
+  saveDesktopPrefs();
+  discordRpcManager.setEnabled(next);
 });
 
 ipcMain.handle('discord-set-client-id', (_event, clientId: string) => {

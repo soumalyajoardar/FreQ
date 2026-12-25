@@ -112,7 +112,9 @@ export class DiscordRpcManager {
   }
 
   constructor(options?: { autoConnect?: boolean }) {
-    if (options?.autoConnect !== false) {
+    const autoConnect = options?.autoConnect !== false;
+    this.isEnabled = autoConnect;
+    if (autoConnect) {
       this.connect();
       this.startAfkLoop();
     }
@@ -121,6 +123,7 @@ export class DiscordRpcManager {
   // Any user interaction resets the 5-minute AFK clock. If we were
   // showing AFK, drop back to the browsing presence immediately.
   public poke() {
+    if (!this.isEnabled) return;
     this.lastActive = Date.now();
     if (this.showingAfk) {
       this.showingAfk = false;
@@ -237,11 +240,36 @@ export class DiscordRpcManager {
   }
 
   public setEnabled(enabled: boolean) {
-    this.isEnabled = enabled;
-    if (!enabled) {
+    const next = !!enabled;
+    this.isEnabled = next;
+    if (!next) {
+      if (this.reconnectTimer) {
+        clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = null;
+      }
+      if (this.afkTimer) {
+        clearInterval(this.afkTimer);
+        this.afkTimer = null;
+      }
+      if (this.pendingTimer) {
+        clearTimeout(this.pendingTimer);
+        this.pendingTimer = null;
+      }
+      this.pendingUpdate = null;
+      this.desiredPlaying = false;
+      this.desiredTrackId = null;
       this.clearActivity();
+      return;
+    }
+    this.lastActive = Date.now();
+    this.showingAfk = false;
+    this.startAfkLoop();
+    if (!this.isConnected) {
+      this.connect();
     } else if (this.lastActivity) {
       this.updateActivity(this.lastActivity);
+    } else {
+      this.showBrowsing();
     }
   }
 
@@ -675,5 +703,5 @@ export class DiscordRpcManager {
 }
 
 export const discordRpcManager = new DiscordRpcManager({
-  autoConnect: process.env.FREQ_DISCORD_RPC_NO_AUTOCONNECT !== '1',
+  autoConnect: false,
 });

@@ -202,13 +202,14 @@ interface SettingsViewProps {
   privateMode?: boolean;
   onTogglePrivate?: () => void;
   onOpenWhatsNew?: () => void;
-  // Desktop integration (tray, notifications, global hotkeys, mini player)
+  // Desktop integration (tray, notifications, global hotkeys, mini player, Discord RPC)
   closeToTray?: boolean;
   minimizeToTray?: boolean;
   trackNotifications?: boolean;
   hotkeysEnabled?: boolean;
+  discordRpcEnabled?: boolean;
   desktopHotkeys?: Record<DesktopHotkeyAction, string>;
-  onToggleDesktopPref?: (key: 'closeToTray' | 'minimizeToTray' | 'trackNotifications' | 'hotkeysEnabled') => void;
+  onToggleDesktopPref?: (key: 'closeToTray' | 'minimizeToTray' | 'trackNotifications' | 'hotkeysEnabled' | 'discordRpcEnabled') => void;
   onChangeDesktopHotkey?: (action: DesktopHotkeyAction, accelerator: string) => void;
   onResetDesktopHotkeys?: () => void;
 }
@@ -246,6 +247,7 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
   minimizeToTray = false,
   trackNotifications = true,
   hotkeysEnabled = true,
+  discordRpcEnabled = true,
   desktopHotkeys,
   onToggleDesktopPref,
   onChangeDesktopHotkey,
@@ -377,6 +379,32 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
   React.useEffect(() => {
     if (devUnlocked) void refreshSourceHealth();
   }, [devUnlocked, refreshSourceHealth]);
+
+  const [discordStatus, setDiscordStatus] = React.useState<{ isConnected: boolean; isEnabled: boolean } | null>(null);
+
+  React.useEffect(() => {
+    const api = window.electronAPI;
+    if (!api?.getDiscordStatus) {
+      setDiscordStatus(null);
+      return;
+    }
+    let alive = true;
+    const poll = () => {
+      api.getDiscordStatus()
+        .then(st => {
+          if (alive) setDiscordStatus({ isConnected: !!st.isConnected, isEnabled: !!st.isEnabled });
+        })
+        .catch(() => {
+          if (alive) setDiscordStatus(null);
+        });
+    };
+    poll();
+    const timer = discordRpcEnabled ? window.setTimeout(poll, 1200) : 0;
+    return () => {
+      alive = false;
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [discordRpcEnabled]);
 
   const handleSetSourceSim = (id: SourceId, mode: SourceSimMode) => {
     setSourceSim(setSourceSimulation(id, mode));
@@ -1246,6 +1274,40 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
               () => onToggleDesktopPref?.('hotkeysEnabled'),
             )}
           </div>
+
+          <button
+            type="button"
+            className="fq-set-row"
+            onClick={() => onToggleDesktopPref?.('discordRpcEnabled')}
+            role="switch"
+            aria-checked={discordRpcEnabled}
+            title="Show or hide FreQ activity and party invites on your Discord profile"
+            style={{ textAlign: 'left', cursor: 'pointer' }}
+          >
+            <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '3px', minWidth: 0 }}>
+              <span style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <span style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--text-primary)' }}>Discord Rich Presence</span>
+                <span
+                  className={`fq-chip${discordRpcEnabled && discordStatus?.isConnected ? ' fq-chip-accent' : ''}`}
+                  style={{ fontSize: '10px', height: '21px', padding: '0 8px' }}
+                >
+                  {!window.electronAPI?.getDiscordStatus
+                    ? 'Desktop app only'
+                    : !discordRpcEnabled
+                      ? 'Off'
+                      : discordStatus?.isConnected
+                        ? 'Connected'
+                        : 'Waiting for Discord'}
+                </span>
+              </span>
+              <span style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
+                Show the current track, playback progress, and Listen Together join invites on your Discord profile.
+              </span>
+            </span>
+            <span className="fq-switch" style={{ background: discordRpcEnabled ? 'var(--accent-cyan)' : 'rgba(var(--ink-rgb), 0.14)' }}>
+              <i style={{ left: discordRpcEnabled ? '19px' : '2px', background: discordRpcEnabled ? 'var(--accent-ink)' : '#fff' }} />
+            </span>
+          </button>
 
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
             <span style={{ fontSize: '11.5px', color: 'var(--text-muted)', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>

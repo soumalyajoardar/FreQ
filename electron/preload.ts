@@ -7,6 +7,7 @@ export interface DesktopPrefs {
   minimizeToTray: boolean;
   trackNotifications: boolean;
   hotkeysEnabled: boolean;
+  discordRpcEnabled: boolean;
   hotkeys: Record<DesktopHotkeyAction, string>;
 }
 
