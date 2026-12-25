@@ -13,6 +13,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '4.2.3',
+    date: '2026-12-25',
+    title: 'Custom theme import & beat-reactive Now Playing',
+    items: [
+      'Import your own look with custom themes: Settings → Custom themes lets you import a validated .freq-theme.json file that restyles the whole app — canvas, surfaces, text, accent colour, typography, corner radii and fine-grained theme tokens — with live preview cards and safe one-click delete. Use Copy starter JSON to get a ready-made prompt for Claude, save its reply as a .json file and import it. Importing the same id updates the existing theme, custom themes keep their own dark or light appearance, and built-in accent themes remain accent-only.',
+      'Added a custom theme guide (docs/CUSTOM-THEMES.md) and a ready-made example theme (examples/themes/ember-dusk.freq-theme.json) covering the complete file format, validation rules and Claude prompt.',
+      'New Now Playing background: the full-screen player now flashes seven colours (red, orange, yellow, green, cyan, blue and violet) in sequence with a soft white pulse, one colour per beat at a constant rate matched to the song\'s detected BPM. Tempo is measured live on-device from the audio that is actually playing, so the flashes stay in time with each track without any external metadata.',
+      'The beat background adapts to your theme: vivid colours over a dark canvas in dark mode, a brighter wash on built-in light themes and a soft pastel wash on custom light themes so titles stay readable. It stays calm and still while paused or loading, with reduced motion enabled, and in Hyper Mode.',
+    ],
+  },
+  {
     version: '4.2.2',
     date: '2026-12-24',
     title: 'Clean rebuild & project cleanup',

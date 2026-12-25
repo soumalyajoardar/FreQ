@@ -1,0 +1,47 @@
+{
+  "format": "freq-theme",
+  "version": 1,
+  "id": "ember-dusk",
+  "name": "Ember Dusk",
+  "author": "FreQ",
+  "description": "Smouldering embers over a warm midnight canvas, with serif headlines and soft rounded cards.",
+  "appearance": "dark",
+  "colors": {
+    "background": "#120d0d",
+    "backgroundDeep": "#0a0707",
+    "backgroundElevated": "#1a1211",
+    "surface": "#1b1413",
+    "surfaceElevated": "#261c1a",
+    "surfaceFloating": "rgba(31, 22, 20, 0.88)",
+    "text": "#f3e9e2",
+    "textStrong": "#fff8f2",
+    "textSecondary": "#c9b6aa",
+    "textMuted": "#937e74",
+    "accent": "#ff7a45",
+    "accentAlt": "#ffa270",
+    "accentThird": "#ffc09b",
+    "accentInk": "#210b03",
+    "line": "rgba(255, 233, 220, 0.09)",
+    "lineStrong": "rgba(255, 233, 220, 0.17)",
+    "danger": "#ff6b6b",
+    "warm": "#f6c177"
+  },
+  "fonts": {
+    "sans": "\"Inter Variable\", \"Segoe UI\", sans-serif",
+    "display": "\"Instrument Serif\", Georgia, serif",
+    "serif": "\"Instrument Serif\", Georgia, serif"
+  },
+  "radius": {
+    "sm": "8px",
+    "md": "12px",
+    "lg": "16px",
+    "xl": "22px",
+    "card": "20px",
+    "pill": "9999px"
+  },
+  "tokens": {
+    "--accent-glow": "rgba(255, 122, 69, 0.28)",
+    "--titlebar-bg": "rgba(10, 7, 7, 0.88)",
+    "--sidebar-width": "248px"
+  }
+}

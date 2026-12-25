@@ -29,6 +29,7 @@ import { SafeArtwork } from './SafeArtwork';
 import freqIcon from '../assets/freq-icon.png';
 import { useExitTransition } from './useExitTransition';
 import { useHyperMode } from '../services/powerMode';
+import { useTrackBpm } from '../services/beatTempo';
 
 const LyricalStageView = React.lazy(() =>
   import('../lyrics/LyricalStageView').then(m => ({ default: m.LyricalStageView })),
@@ -196,7 +197,22 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
 
   const { visible: modalVisible, closing: modalClosing } = useExitTransition(isOpen, 220);
   const { visible: panelVisible, closing: panelClosing } = useExitTransition(showQueue, 240);
+  // Detect the playing song's tempo while this screen is open; the background
+  // then flashes one colour per beat at a constant 60 / BPM rate. Hyper Mode
+  // bypasses audio analysis, so the backdrop stays calm and static there.
+  const beatActive = isPlaying && !isLoading && modalVisible && !hyperMode;
+  const { bpm, locked: bpmLocked } = useTrackBpm(
+    currentTrack?.id ?? null,
+    beatActive,
+    audioMode
+  );
   if (!modalVisible || !currentTrack) return null;
+
+  const beatPeriodSec = 60 / bpm;
+  const beatBgStyle = {
+    '--np-bpm': bpm,
+    '--np-beat-period': `${beatPeriodSec.toFixed(4)}s`,
+  } as React.CSSProperties;
 
   const upcoming = queue.slice(queueIndex + 1);
 
@@ -242,25 +258,23 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
         </Suspense>
       ) : (
       <>
-      {/* 1. Blurred artwork atmosphere (always underneath so seeking into the 10s slice never flashes black) */}
-      {currentTrack.artworkUrl && (
-        <div
-          className="np-atmosphere"
-          style={{
-            position: 'absolute',
-            top: '-25%',
-            left: '-20%',
-            width: '140%',
-            height: '150%',
-            backgroundImage: `url(${currentTrack.artworkUrl})`,
-            backgroundSize: 'cover',
-            backgroundPosition: 'center',
-            transform: 'scale(1.12)',
-            zIndex: 1,
-            pointerEvents: 'none',
-          }}
-        />
-      )}
+      {/* 1. Seven-colour beat background (one colour flashes per beat at the song's BPM) */}
+      <div
+        className={`np-beat-bg${beatActive ? ' is-beating' : ''}`}
+        aria-hidden="true"
+        data-bpm={bpm}
+        data-bpm-locked={bpmLocked ? 'true' : 'false'}
+        style={beatBgStyle}
+      >
+        <span className="np-beat-color np-beat-color--red" />
+        <span className="np-beat-color np-beat-color--orange" />
+        <span className="np-beat-color np-beat-color--yellow" />
+        <span className="np-beat-color np-beat-color--green" />
+        <span className="np-beat-color np-beat-color--cyan" />
+        <span className="np-beat-color np-beat-color--blue" />
+        <span className="np-beat-color np-beat-color--violet" />
+        <span className="np-beat-pulse" />
+      </div>
 
       {/* Fine grain + vignette */}
       <div

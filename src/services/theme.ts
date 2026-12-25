@@ -1,4 +1,4 @@
-// Rainbow accent themes + Dark/Light/Auto mode + seasonal-effects toggle.
+// Rainbow accent themes + Dark/Light/Auto mode + custom imported themes + seasonal-effects toggle.
 export interface ThemePreset {
   id: string;
   name: string;
@@ -10,6 +10,17 @@ export interface ThemePreset {
 }
 
 const STORAGE_KEY = 'freq_accent_theme';
+const CUSTOM_THEMES_KEY = 'freq_custom_themes';
+const CUSTOM_THEME_PREFIX = 'custom:';
+
+// Durable native prefs (SharedPreferences, synchronous commit on Android).
+// WebView localStorage can lose recent writes when the process is killed
+// before Chromium flushes, which made the accent/mode appear to reset.
+function persistNativePref(key: string, value: string) {
+  try {
+    void (window as any).electronAPI?.setNativePref?.(key, value);
+  } catch {}
+}
 
 export const DEFAULT_THEME_ID = 'violet';
 
@@ -36,9 +47,798 @@ export const THEME_PRESETS: ThemePreset[] = [
 
 export const THEME_EVENT = 'freq-accent-theme-change';
 
+// ---------------------------------------------------------------------------
+// Custom imported themes (.freq-theme.json / format "freq-theme" v1)
+// ---------------------------------------------------------------------------
+export type CustomThemeAppearance = 'dark' | 'light';
+
+export interface CustomThemeColorsInput {
+  background: string;
+  surface: string;
+  text: string;
+  accent: string;
+  backgroundDeep?: string;
+  backgroundElevated?: string;
+  surfaceElevated?: string;
+  surfaceFloating?: string;
+  textStrong?: string;
+  textSecondary?: string;
+  textMuted?: string;
+  accentInk?: string;
+  accentAlt?: string;
+  accentThird?: string;
+  line?: string;
+  lineStrong?: string;
+  danger?: string;
+  warm?: string;
+}
+
+export interface CustomThemeFontsInput {
+  sans?: string;
+  display?: string;
+  serif?: string;
+}
+
+export interface CustomThemeRadiusInput {
+  sm?: string;
+  md?: string;
+  lg?: string;
+  xl?: string;
+  card?: string;
+  pill?: string;
+}
+
+export interface CustomTheme {
+  /** Always prefixed with "custom:". */
+  id: string;
+  /** Slug part of the id, also the raw "id" field in the theme file. */
+  slug: string;
+  name: string;
+  author?: string;
+  description?: string;
+  appearance: CustomThemeAppearance;
+  colors: CustomThemeColorsInput;
+  fonts?: CustomThemeFontsInput;
+  radius?: CustomThemeRadiusInput;
+  tokens?: Record<string, string>;
+}
+
+interface RGBA {
+  r: number;
+  g: number;
+  b: number;
+  a: number;
+}
+
+const WHITE: RGBA = { r: 255, g: 255, b: 255, a: 1 };
+const BLACK: RGBA = { r: 0, g: 0, b: 0, a: 1 };
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+function fail(message: string): never {
+  throw new Error(message);
+}
+
+function cssOf(c: RGBA): string {
+  const r = Math.round(clamp(c.r, 0, 255));
+  const g = Math.round(clamp(c.g, 0, 255));
+  const b = Math.round(clamp(c.b, 0, 255));
+  const a = clamp(c.a, 0, 1);
+  if (a >= 0.999) {
+    return '#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('');
+  }
+  return `rgba(${r}, ${g}, ${b}, ${Math.round(a * 1000) / 1000})`;
+}
+
+function rgbOf(c: RGBA): string {
+  return `${Math.round(clamp(c.r, 0, 255))}, ${Math.round(clamp(c.g, 0, 255))}, ${Math.round(clamp(c.b, 0, 255))}`;
+}
+
+function rgbaOf(c: RGBA, alpha: number): string {
+  return `rgba(${Math.round(clamp(c.r, 0, 255))}, ${Math.round(clamp(c.g, 0, 255))}, ${Math.round(clamp(c.b, 0, 255))}, ${Math.round(clamp(alpha, 0, 1) * 1000) / 1000})`;
+}
+
+function mixRgba(a: RGBA, b: RGBA, t: number): RGBA {
+  const k = clamp(t, 0, 1);
+  return {
+    r: a.r + (b.r - a.r) * k,
+    g: a.g + (b.g - a.g) * k,
+    b: a.b + (b.b - a.b) * k,
+    a: 1,
+  };
+}
+
+function parseColor(value: string): RGBA | null {
+  if (typeof value !== 'string') return null;
+  const raw = value.trim();
+  if (!raw || raw.length > 80) return null;
+
+  const hex = raw.match(/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/);
+  if (hex) {
+    const h = hex[1];
+    if (h.length === 3 || h.length === 4) {
+      return {
+        r: parseInt(h[0] + h[0], 16),
+        g: parseInt(h[1] + h[1], 16),
+        b: parseInt(h[2] + h[2], 16),
+        a: h.length === 4 ? parseInt(h[3] + h[3], 16) / 255 : 1,
+      };
+    }
+    return {
+      r: parseInt(h.slice(0, 2), 16),
+      g: parseInt(h.slice(2, 4), 16),
+      b: parseInt(h.slice(4, 6), 16),
+      a: h.length === 8 ? parseInt(h.slice(6, 8), 16) / 255 : 1,
+    };
+  }
+
+  const num = '([+-]?(?:\\d+\\.?\\d*|\\.\\d+))';
+  const rgbRe = new RegExp(`^rgba?\\(\\s*${num}\\s*,\\s*${num}\\s*,\\s*${num}(?:\\s*,\\s*${num})?\\s*\\)$`, 'i');
+  const rgb = raw.match(rgbRe);
+  if (rgb) {
+    const r = Number(rgb[1]);
+    const g = Number(rgb[2]);
+    const b = Number(rgb[3]);
+    const a = rgb[4] === undefined ? 1 : Number(rgb[4]);
+    if (![r, g, b, a].every(Number.isFinite) || r < 0 || r > 255 || g < 0 || g > 255 || b < 0 || b > 255 || a < 0 || a > 1) return null;
+    return { r, g, b, a };
+  }
+
+  const hslRe = new RegExp(`^hsla?\\(\\s*${num}(?:deg)?\\s*,\\s*${num}%\\s*,\\s*${num}%(?:\\s*,\\s*${num})?\\s*\\)$`, 'i');
+  const hsl = raw.match(hslRe);
+  if (hsl) {
+    let hue = Number(hsl[1]) % 360;
+    if (hue < 0) hue += 360;
+    const sat = Number(hsl[2]) / 100;
+    const light = Number(hsl[3]) / 100;
+    const a = hsl[4] === undefined ? 1 : Number(hsl[4]);
+    if (![hue, sat, light, a].every(Number.isFinite) || sat < 0 || sat > 1 || light < 0 || light > 1 || a < 0 || a > 1) return null;
+    const [r, g, b] = hslToRgb(hue / 360, sat, light);
+    return { r, g, b, a };
+  }
+
+  return null;
+}
+
+function contrastInk(bg: RGBA): RGBA {
+  const lum = luminance([clamp(bg.r, 0, 255), clamp(bg.g, 0, 255), clamp(bg.b, 0, 255)]);
+  const darkInk: RGBA = { r: 11, g: 11, b: 14, a: 1 };
+  const darkLum = luminance([11, 11, 14]);
+  const cDark = (Math.max(lum, darkLum) + 0.05) / (Math.min(lum, darkLum) + 0.05);
+  const cLight = (Math.max(lum, 1) + 0.05) / (Math.min(lum, 1) + 0.05);
+  return cDark >= cLight ? darkInk : WHITE;
+}
+
+const REQUIRED_COLOR_KEYS = ['background', 'surface', 'text', 'accent'] as const;
+const OPTIONAL_COLOR_KEYS = [
+  'backgroundDeep',
+  'backgroundElevated',
+  'surfaceElevated',
+  'surfaceFloating',
+  'textStrong',
+  'textSecondary',
+  'textMuted',
+  'accentInk',
+  'accentAlt',
+  'accentThird',
+  'line',
+  'lineStrong',
+  'danger',
+  'warm',
+] as const;
+const ALL_COLOR_KEYS = new Set<string>([...REQUIRED_COLOR_KEYS, ...OPTIONAL_COLOR_KEYS]);
+const TOP_LEVEL_KEYS = new Set(['format', 'version', 'id', 'name', 'author', 'description', 'appearance', 'colors', 'fonts', 'radius', 'tokens']);
+const RADIUS_KEYS = ['sm', 'md', 'lg', 'xl', 'card', 'pill'] as const;
+
+type TokenKind = 'color' | 'rgb' | 'length' | 'font';
+
+// Strict allowlist of CSS custom properties a theme's optional "tokens"
+// block may override. Values are validated by kind, never injected raw.
+const TOKEN_ALLOWLIST: Record<string, TokenKind> = {
+  '--danger-text': 'color',
+  '--warm-text': 'color',
+  '--ink-rgb': 'rgb',
+  '--canvas-rgb': 'rgb',
+  '--accent-rgb': 'rgb',
+  '--accent-pop-rgb': 'rgb',
+  '--text-strong': 'color',
+  '--bg-primary': 'color',
+  '--bg-deep': 'color',
+  '--bg-elevated': 'color',
+  '--surface-primary': 'color',
+  '--surface-elevated': 'color',
+  '--surface-floating': 'color',
+  '--accent-cyan': 'color',
+  '--accent-teal': 'color',
+  '--accent-green': 'color',
+  '--accent-violet': 'color',
+  '--accent-pink': 'color',
+  '--accent-warm': 'color',
+  '--accent-glow': 'color',
+  '--accent-soft': 'color',
+  '--accent-ink': 'color',
+  '--accent-vivid': 'color',
+  '--text-primary': 'color',
+  '--text-secondary': 'color',
+  '--text-muted': 'color',
+  '--line': 'color',
+  '--line-strong': 'color',
+  '--glass-subtle': 'color',
+  '--glass-standard': 'color',
+  '--glass-strong': 'color',
+  '--glass-floating': 'color',
+  '--glass-border': 'color',
+  '--glass-border-strong': 'color',
+  '--glass-highlight': 'color',
+  '--hover-overlay': 'color',
+  '--active-overlay': 'color',
+  '--titlebar-bg': 'color',
+  '--menu-bg': 'color',
+  '--fq-material': 'color',
+  '--fq-material-thick': 'color',
+  '--fq-separator': 'color',
+  '--fq-fill': 'color',
+  '--fq-fill-strong': 'color',
+  '--font-sans': 'font',
+  '--font-display': 'font',
+  '--font-serif': 'font',
+  '--glass-blur': 'length',
+  '--sidebar-width': 'length',
+  '--playerbar-height': 'length',
+  '--titlebar-height': 'length',
+  '--radius-sm': 'length',
+  '--radius-md': 'length',
+  '--radius-lg': 'length',
+  '--radius-xl': 'length',
+  '--radius-card': 'length',
+  '--radius-pill': 'length',
+};
+
+function normalizeColorField(value: unknown, label: string, allowAlpha: boolean): string {
+  if (typeof value !== 'string' || !value.trim()) {
+    fail(`${label} is required and must be a CSS colour such as "#7c9cff".`);
+  }
+  const parsed = parseColor(value);
+  if (!parsed) {
+    fail(`${label} is not a valid colour: "${String(value).slice(0, 40)}". Use #rgb, #rrggbb, rgb() or hsl().`);
+  }
+  if (!allowAlpha && parsed.a < 0.999) {
+    fail(`${label} must be opaque (no alpha transparency).`);
+  }
+  return cssOf(parsed);
+}
+
+function validateFontStack(value: unknown, label: string): string {
+  if (typeof value !== 'string') fail(`${label} must be a font stack string.`);
+  const s = value.trim();
+  if (!s || s.length > 200) fail(`${label} must be 1-200 characters.`);
+  if (!/^[A-Za-z0-9 _.,'"+-]+$/.test(s)) {
+    fail(`${label} contains unsupported characters. Use font names, quotes, commas, spaces, hyphens and dots only.`);
+  }
+  return s;
+}
+
+function validateLength(value: unknown, label: string): string {
+  if (typeof value !== 'string') fail(`${label} must be a CSS length such as "12px".`);
+  const s = value.trim();
+  if (s.length > 12 || !/^(0|\d{1,4}(?:\.\d{1,3})?(?:px|rem|em|%))$/.test(s)) {
+    fail(`${label} must be a simple CSS length such as 0, 10px, 0.75rem or 9999px.`);
+  }
+  return s;
+}
+
+function normalizeTokenValue(kind: TokenKind, value: unknown, key: string): string {
+  if (typeof value !== 'string') fail(`tokens.${key} must be a string.`);
+  const s = value.trim();
+  if (!s) fail(`tokens.${key} must not be empty.`);
+  if (s.length > 200) fail(`tokens.${key} is too long (max 200 characters).`);
+  if (kind === 'color') {
+    if (s.toLowerCase() === 'transparent') return 'transparent';
+    const parsed = parseColor(s);
+    if (!parsed) fail(`tokens.${key} must be a valid CSS colour.`);
+    return cssOf(parsed);
+  }
+  if (kind === 'rgb') {
+    const m = s.match(/^(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})$/);
+    if (!m) fail(`tokens.${key} must be an "r, g, b" triplet such as "124, 156, 255".`);
+    const values = [Number(m[1]), Number(m[2]), Number(m[3])];
+    if (values.some(v => !Number.isFinite(v) || v < 0 || v > 255)) {
+      fail(`tokens.${key} channels must be between 0 and 255.`);
+    }
+    return values.join(', ');
+  }
+  if (kind === 'length') return validateLength(s, `tokens.${key}`);
+  return validateFontStack(s, `tokens.${key}`);
+}
+
+function slugifyName(name: string): string {
+  const slug = name
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40)
+    .replace(/-+$/g, '');
+  return slug || 'theme';
+}
+
+function normalizeThemeId(rawId: unknown, name: string): string {
+  if (rawId !== undefined && rawId !== null && rawId !== '') {
+    if (typeof rawId !== 'string') fail('id must be text.');
+    let s = rawId.trim().toLowerCase();
+    if (s.startsWith(CUSTOM_THEME_PREFIX)) s = s.slice(CUSTOM_THEME_PREFIX.length);
+    if (!/^[a-z0-9][a-z0-9_-]{0,47}$/.test(s)) {
+      fail('id must be 1-48 characters using lowercase letters, numbers, hyphens or underscores (for example "ember-dusk").');
+    }
+    return s;
+  }
+  return slugifyName(name);
+}
+
+function normalizeThemeSource(raw: unknown): CustomTheme {
+  if (!isPlainObject(raw)) fail('Theme file must contain a JSON object.');
+  const src = raw as Record<string, unknown>;
+
+  for (const key of Object.keys(src)) {
+    if (!TOP_LEVEL_KEYS.has(key)) {
+      fail(`Unknown top-level field "${key}". Allowed: format, version, id, name, author, description, appearance, colors, fonts, radius, tokens.`);
+    }
+  }
+  if (src.format !== 'freq-theme') {
+    fail('Not a FreQ theme file: "format" must be "freq-theme".');
+  }
+  if (src.version !== 1) {
+    fail(src.version === undefined ? 'Missing "version" (expected 1).' : `Unsupported theme version ${String(src.version)} (expected 1).`);
+  }
+  if (typeof src.name !== 'string' || !src.name.trim()) fail('name is required (1-60 characters).');
+  const name = src.name.trim();
+  if (name.length > 60) fail('name must be 60 characters or fewer.');
+
+  const optionalText = (value: unknown, label: string, max: number): string | undefined => {
+    if (value === undefined || value === null) return undefined;
+    if (typeof value !== 'string') fail(`${label} must be text.`);
+    const t = value.trim();
+    if (!t) return undefined;
+    if (t.length > max) fail(`${label} must be ${max} characters or fewer.`);
+    return t;
+  };
+  const author = optionalText(src.author, 'author', 80);
+  const description = optionalText(src.description, 'description', 280);
+
+  if (src.appearance !== undefined && src.appearance !== null && src.appearance !== 'dark' && src.appearance !== 'light') {
+    fail('appearance must be "dark" or "light".');
+  }
+  const appearance: CustomThemeAppearance = src.appearance === 'light' ? 'light' : 'dark';
+
+  if (!isPlainObject(src.colors)) {
+    fail('colors is required and must be an object with background, surface, text and accent.');
+  }
+  const colorsRaw = src.colors as Record<string, unknown>;
+  for (const key of Object.keys(colorsRaw)) {
+    if (!ALL_COLOR_KEYS.has(key)) {
+      fail(`Unknown colours key "${key}". Allowed colours: background, surface, text, accent, backgroundDeep, backgroundElevated, surfaceElevated, surfaceFloating, textStrong, textSecondary, textMuted, accentInk, accentAlt, accentThird, line, lineStrong, danger, warm.`);
+    }
+  }
+  const colors = {
+    background: normalizeColorField(colorsRaw.background, 'colors.background', false),
+    surface: normalizeColorField(colorsRaw.surface, 'colors.surface', false),
+    text: normalizeColorField(colorsRaw.text, 'colors.text', false),
+    accent: normalizeColorField(colorsRaw.accent, 'colors.accent', false),
+  } as CustomThemeColorsInput;
+  for (const key of OPTIONAL_COLOR_KEYS) {
+    const value = colorsRaw[key];
+    if (value === undefined || value === null || value === '') continue;
+    const allowAlpha = key === 'line' || key === 'lineStrong' || key === 'surfaceFloating';
+    (colors as unknown as Record<string, string>)[key] = normalizeColorField(value, `colors.${key}`, allowAlpha);
+  }
+
+  let fonts: CustomThemeFontsInput | undefined;
+  if (src.fonts !== undefined && src.fonts !== null) {
+    if (!isPlainObject(src.fonts)) fail('fonts must be an object with optional sans, display and serif font stacks.');
+    const fontRaw = src.fonts as Record<string, unknown>;
+    const fontsOut: CustomThemeFontsInput = {};
+    for (const key of Object.keys(fontRaw)) {
+      if (key !== 'sans' && key !== 'display' && key !== 'serif') {
+        fail(`Unknown fonts key "${key}". Use sans, display or serif.`);
+      }
+      const value = fontRaw[key];
+      if (value === undefined || value === null || value === '') continue;
+      fontsOut[key as keyof CustomThemeFontsInput] = validateFontStack(value, `fonts.${key}`);
+    }
+    if (Object.keys(fontsOut).length) fonts = fontsOut;
+  }
+
+  let radius: CustomThemeRadiusInput | undefined;
+  if (src.radius !== undefined && src.radius !== null) {
+    if (!isPlainObject(src.radius)) fail('radius must be an object with optional sm, md, lg, xl, card and pill lengths.');
+    const radiusRaw = src.radius as Record<string, unknown>;
+    const radiusOut: CustomThemeRadiusInput = {};
+    for (const key of Object.keys(radiusRaw)) {
+      if (!(RADIUS_KEYS as readonly string[]).includes(key)) {
+        fail(`Unknown radius key "${key}". Use sm, md, lg, xl, card or pill.`);
+      }
+      const value = radiusRaw[key];
+      if (value === undefined || value === null || value === '') continue;
+      radiusOut[key as keyof CustomThemeRadiusInput] = validateLength(value, `radius.${key}`);
+    }
+    if (Object.keys(radiusOut).length) radius = radiusOut;
+  }
+
+  let tokens: Record<string, string> | undefined;
+  if (src.tokens !== undefined && src.tokens !== null) {
+    if (!isPlainObject(src.tokens)) fail('tokens must be an object of allowlisted CSS variable overrides.');
+    const tokenRaw = src.tokens as Record<string, unknown>;
+    const tokenKeys = Object.keys(tokenRaw);
+    if (tokenKeys.length > 80) fail('tokens may contain at most 80 overrides.');
+    const tokensOut: Record<string, string> = {};
+    for (const key of tokenKeys) {
+      const kind = TOKEN_ALLOWLIST[key];
+      if (!kind) fail(`tokens.${key} is not an allowed theme token. See docs/CUSTOM-THEMES.md for the supported list.`);
+      tokensOut[key] = normalizeTokenValue(kind, tokenRaw[key], key);
+    }
+    if (Object.keys(tokensOut).length) tokens = tokensOut;
+  }
+
+  const slug = normalizeThemeId(src.id, name);
+  const theme: CustomTheme = {
+    id: `${CUSTOM_THEME_PREFIX}${slug}`,
+    slug,
+    name,
+    appearance,
+    colors,
+  };
+  if (author) theme.author = author;
+  if (description) theme.description = description;
+  if (fonts) theme.fonts = fonts;
+  if (radius) theme.radius = radius;
+  if (tokens) theme.tokens = tokens;
+  return theme;
+}
+
+/** Parse and strictly validate a .freq-theme.json file. Throws a readable Error on failure. */
+export function parseCustomThemeFile(text: string): CustomTheme {
+  if (typeof text !== 'string' || !text.trim()) fail('The theme file is empty.');
+  if (text.length > 200_000) fail('Theme file is too large (max 200 KB).');
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text.replace(/^\uFEFF/, ''));
+  } catch {
+    fail('That file is not valid JSON. Check for missing commas, quotes or braces.');
+  }
+  return normalizeThemeSource(raw);
+}
+
+function themeToSource(theme: CustomTheme): Record<string, unknown> {
+  const out: Record<string, unknown> = {
+    format: 'freq-theme',
+    version: 1,
+    id: theme.slug,
+    name: theme.name,
+    appearance: theme.appearance,
+    colors: theme.colors,
+  };
+  if (theme.author) out.author = theme.author;
+  if (theme.description) out.description = theme.description;
+  if (theme.fonts) out.fonts = theme.fonts;
+  if (theme.radius) out.radius = theme.radius;
+  if (theme.tokens) out.tokens = theme.tokens;
+  return out;
+}
+
+function readCustomThemes(): CustomTheme[] {
+  try {
+    const raw = localStorage.getItem(CUSTOM_THEMES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const out: CustomTheme[] = [];
+    const seen = new Set<string>();
+    for (const item of parsed) {
+      try {
+        const theme = normalizeThemeSource(item);
+        if (!seen.has(theme.id)) {
+          seen.add(theme.id);
+          out.push(theme);
+        }
+      } catch {}
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+function writeCustomThemes(themes: CustomTheme[]) {
+  const json = JSON.stringify(themes.map(themeToSource));
+  try {
+    localStorage.setItem(CUSTOM_THEMES_KEY, json);
+  } catch {}
+  persistNativePref('customThemes', json);
+}
+
+export function listCustomThemes(): CustomTheme[] {
+  return readCustomThemes();
+}
+
+export function getCustomTheme(id: string): CustomTheme | null {
+  return readCustomThemes().find(t => t.id === id) || null;
+}
+
+/** Save a parsed custom theme (replacing the same slug if present). */
+export function upsertCustomTheme(theme: CustomTheme): { replaced: boolean } {
+  const list = readCustomThemes();
+  const index = list.findIndex(t => t.id === theme.id);
+  const replaced = index >= 0;
+  if (replaced) list[index] = theme;
+  else list.push(theme);
+  writeCustomThemes(list);
+  return { replaced };
+}
+
+/** Delete a custom theme. If it was active, the saved active theme falls back to the default built-in. */
+export function deleteCustomTheme(id: string): boolean {
+  const list = readCustomThemes();
+  const next = list.filter(t => t.id !== id);
+  if (next.length === list.length) return false;
+  writeCustomThemes(next);
+  try {
+    if (localStorage.getItem(STORAGE_KEY) === id) {
+      localStorage.setItem(STORAGE_KEY, DEFAULT_THEME_ID);
+    }
+  } catch {}
+  return true;
+}
+
+export const STARTER_THEME_JSON = JSON.stringify(
+  {
+    format: 'freq-theme',
+    version: 1,
+    id: 'my-theme',
+    name: 'My Theme',
+    author: 'You',
+    description: 'Describe the mood of your theme here.',
+    appearance: 'dark',
+    colors: {
+      background: '#0b0d12',
+      surface: '#151923',
+      text: '#eef1f7',
+      accent: '#7c9cff',
+    },
+  },
+  null,
+  2
+);
+
+interface ResolvedPalette {
+  background: RGBA;
+  backgroundDeep: RGBA;
+  backgroundElevated: RGBA;
+  surface: RGBA;
+  surfaceElevated: RGBA;
+  surfaceFloating: RGBA;
+  text: RGBA;
+  textStrong: RGBA;
+  textSecondary: RGBA;
+  textMuted: RGBA;
+  accent: RGBA;
+  accentAlt: RGBA;
+  accentThird: RGBA;
+  accentInk: RGBA;
+  line: RGBA;
+  lineStrong: RGBA;
+  danger: RGBA;
+  warm: RGBA;
+}
+
+function resolveCustomPalette(theme: CustomTheme): ResolvedPalette {
+  const c = theme.colors as unknown as Record<string, string | undefined>;
+  const pick = (key: string): RGBA | null => {
+    const v = c[key];
+    return typeof v === 'string' ? parseColor(v) : null;
+  };
+  const background = pick('background')!;
+  const surface = pick('surface')!;
+  const text = pick('text')!;
+  const accent = pick('accent')!;
+  const light = theme.appearance === 'light';
+
+  const backgroundDeep = pick('backgroundDeep') ?? mixRgba(background, BLACK, light ? 0.05 : 0.35);
+  const backgroundElevated = pick('backgroundElevated') ?? mixRgba(background, light ? WHITE : text, light ? 0.75 : 0.06);
+  const surfaceElevated = pick('surfaceElevated') ?? mixRgba(surface, light ? WHITE : text, light ? 0.6 : 0.06);
+  const surfaceFloating = pick('surfaceFloating') ?? { ...surfaceElevated, a: light ? 0.94 : 0.86 };
+  const textStrong = pick('textStrong') ?? mixRgba(text, light ? BLACK : WHITE, light ? 0.35 : 0.5);
+  const textSecondary = pick('textSecondary') ?? mixRgba(text, background, light ? 0.25 : 0.36);
+  const textMuted = pick('textMuted') ?? mixRgba(text, background, light ? 0.42 : 0.6);
+  const accentAlt = pick('accentAlt') ?? mixRgba(accent, light ? BLACK : WHITE, light ? 0.18 : 0.2);
+  const accentThird = pick('accentThird') ?? mixRgba(accent, light ? BLACK : WHITE, light ? 0.32 : 0.4);
+  const accentInk = pick('accentInk') ?? contrastInk(accent);
+  const line = pick('line') ?? { ...text, a: light ? 0.1 : 0.07 };
+  const lineStrong = pick('lineStrong') ?? { ...text, a: light ? 0.18 : 0.13 };
+  const danger = pick('danger') ?? parseColor(light ? '#dc2626' : '#f87171')!;
+  const warm = pick('warm') ?? parseColor(light ? '#b45309' : '#e9b872')!;
+
+  return {
+    background,
+    backgroundDeep,
+    backgroundElevated,
+    surface,
+    surfaceElevated,
+    surfaceFloating,
+    text,
+    textStrong,
+    textSecondary,
+    textMuted,
+    accent,
+    accentAlt,
+    accentThird,
+    accentInk,
+    line,
+    lineStrong,
+    danger,
+    warm,
+  };
+}
+
+function buildCustomCssVars(theme: CustomTheme, p: ResolvedPalette): Record<string, string> {
+  const light = theme.appearance === 'light';
+  const inkRgb = rgbOf(p.text);
+  const surfaceRgb = rgbOf(p.surface);
+  const accentRgb = rgbOf(p.accent);
+
+  const vars: Record<string, string> = {
+    '--bg-primary': cssOf(p.background),
+    '--bg-deep': cssOf(p.backgroundDeep),
+    '--bg-elevated': cssOf(p.backgroundElevated),
+    '--surface-primary': cssOf(p.surface),
+    '--surface-elevated': cssOf(p.surfaceElevated),
+    '--surface-floating': cssOf(p.surfaceFloating),
+    '--text-primary': cssOf(p.text),
+    '--text-strong': cssOf(p.textStrong),
+    '--text-secondary': cssOf(p.textSecondary),
+    '--text-muted': cssOf(p.textMuted),
+    '--ink-rgb': inkRgb,
+    '--canvas-rgb': rgbOf(p.background),
+    '--accent-cyan': cssOf(p.accent),
+    '--accent-teal': cssOf(p.accent),
+    '--accent-green': cssOf(p.accent),
+    '--accent-violet': cssOf(p.accentAlt),
+    '--accent-pink': cssOf(p.accentThird),
+    '--accent-warm': cssOf(p.warm),
+    '--accent-rgb': accentRgb,
+    '--accent-vivid': cssOf(p.accent),
+    '--accent-pop-rgb': accentRgb,
+    '--accent-ink': cssOf(p.accentInk),
+    '--accent-glow': rgbaOf(p.accent, light ? 0.34 : 0.22),
+    '--accent-soft': rgbaOf(p.accent, light ? 0.2 : 0.12),
+    '--line': cssOf(p.line),
+    '--line-strong': cssOf(p.lineStrong),
+    '--glass-subtle': light ? 'rgba(255, 255, 255, 0.62)' : rgbaOf(p.text, 0.025),
+    '--glass-standard': light ? 'rgba(255, 255, 255, 0.82)' : rgbaOf(p.text, 0.045),
+    '--glass-strong': light ? 'rgba(255, 255, 255, 0.93)' : rgbaOf(p.text, 0.08),
+    '--glass-floating': cssOf(p.surfaceFloating),
+    '--glass-border': cssOf(p.line),
+    '--glass-border-strong': cssOf(p.lineStrong),
+    '--glass-highlight': light ? 'rgba(255, 255, 255, 0.95)' : rgbaOf(p.text, 0.07),
+    '--hover-overlay': rgbaOf(p.text, 0.05),
+    '--active-overlay': rgbaOf(p.text, light ? 0.09 : 0.08),
+    '--focus-ring': `0 0 0 2px ${rgbaOf(p.accent, 0.45)}`,
+    '--danger-text': cssOf(p.danger),
+    '--warm-text': cssOf(p.warm),
+    '--titlebar-bg': rgbaOf(light ? p.surfaceElevated : p.backgroundDeep, light ? 0.88 : 0.86),
+    '--menu-bg': rgbaOf(p.surfaceElevated, light ? 0.96 : 0.97),
+    '--shadow-card': light ? '0 8px 24px rgba(0, 0, 0, 0.10)' : '0 10px 30px rgba(0, 0, 0, 0.35)',
+    '--shadow-lift': light ? '0 18px 40px rgba(0, 0, 0, 0.18)' : '0 22px 48px rgba(0, 0, 0, 0.55)',
+
+    // Internal helpers consumed by styles/custom-theme.css for the few
+    // hard-coded surfaces that cannot read the standard tokens directly.
+    '--custom-surface-rgb': surfaceRgb,
+    '--custom-surface-elevated-rgb': rgbOf(p.surfaceElevated),
+    '--custom-sidebar-bg': `linear-gradient(180deg, rgba(${inkRgb}, 0.025), rgba(${inkRgb}, 0.008)), rgba(${rgbOf(light ? p.surface : p.background)}, ${light ? 0.8 : 0.72})`,
+    '--custom-dock-bg': rgbaOf(p.surface, light ? 0.92 : 0.88),
+    '--custom-hero-bg': cssOf(p.backgroundElevated),
+    '--custom-scrim-rgb': rgbOf(p.backgroundDeep),
+    '--custom-placeholder': cssOf(p.surfaceElevated),
+    '--custom-option-bg': cssOf(p.surfaceElevated),
+    '--custom-offline-bg': rgbaOf(p.surfaceElevated, 0.94),
+    '--custom-sheet-bg': `linear-gradient(180deg, ${rgbaOf(p.surfaceElevated, 0.99)} 0%, ${rgbaOf(p.background, 0.99)} 100%)`,
+    '--custom-art-bg': cssOf(p.surfaceElevated),
+
+    // Android glass/material hooks (harmless on desktop).
+    '--fq-material': rgbaOf(p.surfaceElevated, light ? 0.76 : 0.72),
+    '--fq-material-thick': rgbaOf(p.surfaceElevated, light ? 0.92 : 0.88),
+    '--fq-separator': cssOf(p.lineStrong),
+    '--fq-fill': rgbaOf(p.text, light ? 0.06 : 0.08),
+    '--fq-fill-strong': rgbaOf(p.text, light ? 0.11 : 0.14),
+  };
+
+  if (theme.fonts?.sans) {
+    vars['--font-sans'] = theme.fonts.sans;
+    if (!theme.fonts.display) vars['--font-display'] = theme.fonts.sans;
+  }
+  if (theme.fonts?.display) vars['--font-display'] = theme.fonts.display;
+  if (theme.fonts?.serif) vars['--font-serif'] = theme.fonts.serif;
+
+  if (theme.radius) {
+    if (theme.radius.sm) vars['--radius-sm'] = theme.radius.sm;
+    if (theme.radius.md) vars['--radius-md'] = theme.radius.md;
+    if (theme.radius.lg) vars['--radius-lg'] = theme.radius.lg;
+    if (theme.radius.xl) vars['--radius-xl'] = theme.radius.xl;
+    if (theme.radius.card) vars['--radius-card'] = theme.radius.card;
+    if (theme.radius.pill) vars['--radius-pill'] = theme.radius.pill;
+  }
+
+  if (theme.tokens) {
+    for (const [key, value] of Object.entries(theme.tokens)) {
+      const kind = TOKEN_ALLOWLIST[key];
+      if (!kind) continue;
+      try {
+        vars[key] = normalizeTokenValue(kind, value, key);
+      } catch {}
+    }
+  }
+
+  return vars;
+}
+
+let appliedCustomProps: string[] = [];
+
+function clearCustomProps(root: HTMLElement) {
+  for (const prop of appliedCustomProps) root.style.removeProperty(prop);
+  appliedCustomProps = [];
+  root.removeAttribute('data-custom-theme');
+  root.removeAttribute('data-custom-appearance');
+}
+
+function customToPreset(theme: CustomTheme): ThemePreset {
+  const palette = resolveCustomPalette(theme);
+  return {
+    id: theme.id,
+    name: theme.name,
+    accent: cssOf(palette.accent),
+    rgb: rgbOf(palette.accent),
+    ink: cssOf(palette.accentInk),
+  };
+}
+
+function applyCustomTheme(theme: CustomTheme, root: HTMLElement) {
+  const palette = resolveCustomPalette(theme);
+  const vars = buildCustomCssVars(theme, palette);
+  clearCustomProps(root);
+  for (const [key, value] of Object.entries(vars)) root.style.setProperty(key, value);
+  appliedCustomProps = Object.keys(vars);
+
+  root.setAttribute('data-custom-theme', 'true');
+  root.setAttribute('data-custom-appearance', theme.appearance);
+  root.setAttribute('data-accent', theme.id);
+  root.setAttribute('data-mode', 'custom');
+  root.style.colorScheme = theme.appearance;
+  root.style.background = cssOf(palette.background);
+
+  try {
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', cssOf(palette.background));
+  } catch {}
+
+  try {
+    void (window as any).electronAPI?.setColorMode?.(theme.appearance);
+  } catch {}
+}
+
 export function getThemePreset(id: string): ThemePreset {
+  const builtin = THEME_PRESETS.find(t => t.id === id);
+  if (builtin) return builtin;
+  if (id.startsWith(CUSTOM_THEME_PREFIX)) {
+    const custom = readCustomThemes().find(t => t.id === id);
+    if (custom) return customToPreset(custom);
+  }
   return (
-    THEME_PRESETS.find(t => t.id === id) ||
     THEME_PRESETS.find(t => t.id === DEFAULT_THEME_ID) ||
     THEME_PRESETS[0]
   );
@@ -47,7 +847,10 @@ export function getThemePreset(id: string): ThemePreset {
 export function getThemeId(): string {
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved && THEME_PRESETS.some(t => t.id === saved)) return saved;
+    if (saved) {
+      if (THEME_PRESETS.some(t => t.id === saved)) return saved;
+      if (saved.startsWith(CUSTOM_THEME_PREFIX) && readCustomThemes().some(t => t.id === saved)) return saved;
+    }
   } catch {}
   return DEFAULT_THEME_ID;
 }
@@ -190,10 +993,23 @@ function lightAccent(preset: ThemePreset): {
   };
 }
 
-/** Apply a preset to the live document. Safe to call before React mounts. */
+/** Apply a preset (built-in or custom) to the live document. Safe to call before React mounts. */
 export function applyTheme(id: string) {
-  const preset = getThemePreset(id);
   const root = document.documentElement;
+  const custom = id.startsWith(CUSTOM_THEME_PREFIX) ? readCustomThemes().find(t => t.id === id) : undefined;
+  if (custom) {
+    const preset = customToPreset(custom);
+    applyCustomTheme(custom, root);
+    try {
+      localStorage.setItem(STORAGE_KEY, custom.id);
+    } catch {}
+    persistNativePref('accentTheme', custom.id);
+    window.dispatchEvent(new CustomEvent(THEME_EVENT, { detail: preset }));
+    return;
+  }
+
+  clearCustomProps(root);
+  const preset = getThemePreset(id);
   const colorMode = getColorMode();
   const mode = resolveColorMode(colorMode);
   const look = mode === 'light'
@@ -217,6 +1033,7 @@ export function applyTheme(id: string) {
   root.setAttribute('data-accent', preset.id);
   root.setAttribute('data-mode', mode);
   root.style.colorScheme = mode;
+  root.style.background = mode === 'light' ? '#f4f5f8' : '';
   try {
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute('content', mode === 'light' ? '#f4f5f8' : '#07070a');
@@ -225,6 +1042,7 @@ export function applyTheme(id: string) {
   try {
     localStorage.setItem(STORAGE_KEY, preset.id);
   } catch {}
+  persistNativePref('accentTheme', preset.id);
 
   window.dispatchEvent(new CustomEvent(THEME_EVENT, { detail: preset }));
 }
@@ -233,6 +1051,7 @@ export function setColorMode(mode: ColorMode) {
   try {
     localStorage.setItem(MODE_KEY, mode);
   } catch {}
+  persistNativePref('colorMode', mode);
   try {
     void (window as any).electronAPI?.setColorMode?.(mode);
   } catch {}

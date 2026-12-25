@@ -12,11 +12,37 @@
     <script>
       (function () {
         try {
-          var m = localStorage.getItem('freq_color_mode') || 'dark';
-          var light = m === 'light' || (m === 'auto' && window.matchMedia('(prefers-color-scheme: light)').matches);
-          document.documentElement.setAttribute('data-mode', light ? 'light' : 'dark');
-          document.documentElement.style.colorScheme = light ? 'light' : 'dark';
-          if (light) document.documentElement.style.background = '#f4f5f8';
+          var root = document.documentElement;
+          var active = localStorage.getItem('freq_accent_theme') || '';
+          var custom = null;
+          if (active.indexOf('custom:') === 0) {
+            try {
+              var list = JSON.parse(localStorage.getItem('freq_custom_themes') || '[]');
+              if (Array.isArray(list)) {
+                for (var i = 0; i < list.length; i++) {
+                  if (list[i] && ('custom:' + list[i].id) === active) { custom = list[i]; break; }
+                }
+              }
+            } catch (customErr) { custom = null; }
+          }
+          if (custom) {
+            var appearance = custom.appearance === 'light' ? 'light' : 'dark';
+            var bg = custom.colors && typeof custom.colors.background === 'string' ? custom.colors.background : (appearance === 'light' ? '#f4f5f8' : '#07070a');
+            root.setAttribute('data-custom-theme', 'true');
+            root.setAttribute('data-custom-appearance', appearance);
+            root.setAttribute('data-accent', active);
+            root.setAttribute('data-mode', 'custom');
+            root.style.colorScheme = appearance;
+            root.style.background = bg;
+            var meta = document.querySelector('meta[name="theme-color"]');
+            if (meta) meta.setAttribute('content', bg);
+          } else {
+            var m = localStorage.getItem('freq_color_mode') || 'dark';
+            var light = m === 'light' || (m === 'auto' && window.matchMedia('(prefers-color-scheme: light)').matches);
+            root.setAttribute('data-mode', light ? 'light' : 'dark');
+            root.style.colorScheme = light ? 'light' : 'dark';
+            if (light) root.style.background = '#f4f5f8';
+          }
         } catch (e) {}
       })();
     </script>

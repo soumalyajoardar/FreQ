@@ -1,12 +1,32 @@
 import React from 'react';
-import { Sun, Moon, Laptop2, Snowflake, Volume2, HardDrive, ShieldCheck, DownloadCloud, RefreshCw, FileUp, FileDown, Copy, Globe2, Keyboard, Check, Palette, Sparkles, AlertTriangle, Terminal, Code2, RotateCcw, Lock, Unlock, Key, Monitor, Bell, Activity } from 'lucide-react';
+import { Sun, Moon, Laptop2, Snowflake, Volume2, HardDrive, ShieldCheck, DownloadCloud, RefreshCw, FileUp, FileDown, Copy, Globe2, Keyboard, Check, Palette, Sparkles, AlertTriangle, Terminal, Code2, RotateCcw, Lock, Unlock, Key, Monitor, Bell, Activity, Trash2 } from 'lucide-react';
 import type { DesktopHotkeyAction } from '../../electron/preload';
 import { AudioMode, UserPlaylist, DuplicateGroup } from '../types';
 import { REGIONS, regionDef } from '../services/regions';
 import { libraryStore, SHORTCUT_ACTIONS, prettyShortcut, ShortcutAction } from '../services/libraryStore';
 import { audioEngine } from '../services/audioEngine';
 import { useHyperMode } from '../services/powerMode';
-import { THEME_PRESETS, applyTheme, getThemeId, getThemePreset, getColorMode, setColorMode, resolveColorMode, MODE_EVENT, SEASONAL_EVENT, getSeasonalEnabled, setSeasonalEnabled, type ColorMode } from '../services/theme';
+import {
+  THEME_PRESETS,
+  applyTheme,
+  getThemeId,
+  getThemePreset,
+  getColorMode,
+  setColorMode,
+  resolveColorMode,
+  listCustomThemes,
+  parseCustomThemeFile,
+  upsertCustomTheme,
+  deleteCustomTheme,
+  STARTER_THEME_JSON,
+  THEME_EVENT,
+  MODE_EVENT,
+  SEASONAL_EVENT,
+  getSeasonalEnabled,
+  setSeasonalEnabled,
+  type ColorMode,
+  type CustomTheme,
+} from '../services/theme';
 import {
   SEASON_EVENTS,
   SEASON_PREVIEW_EVENT,
@@ -287,10 +307,17 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
   const [recordingHotkey, setRecordingHotkey] = React.useState<DesktopHotkeyAction | null>(null);
   const [hotkeyNotice, setHotkeyNotice] = React.useState<string | null>(null);
   const [themeId, setThemeId] = React.useState(() => getThemeId());
+  const [customThemes, setCustomThemes] = React.useState<CustomTheme[]>(() => listCustomThemes());
+  const [themeNotice, setThemeNotice] = React.useState<{ kind: 'success' | 'error'; text: string } | null>(null);
+  const [pendingDeleteThemeId, setPendingDeleteThemeId] = React.useState<string | null>(null);
+  const themeFileInputRef = React.useRef<HTMLInputElement | null>(null);
   const [colorMode, setColorModeState] = React.useState<ColorMode>(() => getColorMode());
   const [resolvedMode, setResolvedMode] = React.useState<'dark' | 'light'>(() => resolveColorMode());
   const [seasonalOn, setSeasonalOn] = React.useState<boolean>(() => getSeasonalEnabled());
+  const isCustomTheme = themeId.startsWith('custom:');
+  const activeCustomTheme = isCustomTheme ? customThemes.find(t => t.id === themeId) || null : null;
   const pickMode = (m: ColorMode) => {
+    if (getThemeId().startsWith('custom:')) return;
     setColorMode(m);
     setColorModeState(m);
     setResolvedMode(resolveColorMode(m));
@@ -309,15 +336,21 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
       setColorModeState(getColorMode());
       setResolvedMode(resolveColorMode());
     };
+    const onTheme = () => {
+      setThemeId(getThemeId());
+      setCustomThemes(listCustomThemes());
+    };
     const onSeasonal = () => setSeasonalOn(getSeasonalEnabled());
     const onSeasonPreview = () => setSeasonPreviewId(getSeasonPreview());
     const onSourceSim = () => setSourceSim(getSourceSimulations());
     window.addEventListener(MODE_EVENT, onMode);
+    window.addEventListener(THEME_EVENT, onTheme);
     window.addEventListener(SEASONAL_EVENT, onSeasonal);
     window.addEventListener(SEASON_PREVIEW_EVENT, onSeasonPreview);
     window.addEventListener(SOURCE_SIM_EVENT, onSourceSim);
     return () => {
       window.removeEventListener(MODE_EVENT, onMode);
+      window.removeEventListener(THEME_EVENT, onTheme);
       window.removeEventListener(SEASONAL_EVENT, onSeasonal);
       window.removeEventListener(SEASON_PREVIEW_EVENT, onSeasonPreview);
       window.removeEventListener(SOURCE_SIM_EVENT, onSourceSim);
@@ -375,8 +408,84 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
   };
 
   const pickTheme = (id: string) => {
+    setPendingDeleteThemeId(null);
+    setThemeNotice(null);
     applyTheme(id);
-    setThemeId(id);
+    setThemeId(getThemeId());
+    setCustomThemes(listCustomThemes());
+  };
+
+  const handleThemeFile = async (file: File | null | undefined) => {
+    if (!file) return;
+    setPendingDeleteThemeId(null);
+    try {
+      if (file.size > 1_000_000) {
+        throw new Error('Theme file is too large (max 200 KB).');
+      }
+      const text = await file.text();
+      const parsed = parseCustomThemeFile(text);
+      const { replaced } = upsertCustomTheme(parsed);
+      setCustomThemes(listCustomThemes());
+      applyTheme(parsed.id);
+      setThemeId(parsed.id);
+      setThemeNotice({
+        kind: 'success',
+        text: `${replaced ? 'Replaced' : 'Imported'} “${parsed.name}” and applied it across FreQ.`,
+      });
+    } catch (err) {
+      setThemeNotice({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Could not import that theme file.',
+      });
+    } finally {
+      if (themeFileInputRef.current) themeFileInputRef.current.value = '';
+    }
+  };
+
+  const copyStarterTheme = async () => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(STARTER_THEME_JSON);
+      } else {
+        const area = document.createElement('textarea');
+        area.value = STARTER_THEME_JSON;
+        area.setAttribute('readonly', '');
+        area.style.position = 'fixed';
+        area.style.opacity = '0';
+        document.body.appendChild(area);
+        area.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(area);
+        if (!ok) throw new Error('copy failed');
+      }
+      setThemeNotice({
+        kind: 'success',
+        text: 'Starter JSON copied. Paste it into Claude and describe the palette, mood and typography you want.',
+      });
+    } catch {
+      setThemeNotice({
+        kind: 'error',
+        text: 'Could not copy automatically. Copy the starter format from docs/CUSTOM-THEMES.md instead.',
+      });
+    }
+  };
+
+  const confirmDeleteTheme = (theme: CustomTheme) => {
+    const wasActive = themeId === theme.id;
+    deleteCustomTheme(theme.id);
+    setCustomThemes(listCustomThemes());
+    setPendingDeleteThemeId(null);
+    if (wasActive) {
+      const fallbackId = getThemeId();
+      applyTheme(fallbackId);
+      setThemeId(fallbackId);
+      setThemeNotice({
+        kind: 'success',
+        text: `Deleted “${theme.name}”. Reverted to the ${getThemePreset(fallbackId).name} accent theme.`,
+      });
+    } else {
+      setThemeNotice({ kind: 'success', text: `Deleted “${theme.name}”.` });
+    }
   };
 
   // Installer files left behind by the updater. FreQ sweeps them on startup;
@@ -731,7 +840,9 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
               <p className="fq-set-desc">Dark, light, or follow your device. Every accent colour below works in both.</p>
             </div>
             <span className="fq-chip fq-chip-accent">
-              {colorMode === 'auto' ? `Auto · ${resolvedMode === 'light' ? 'Light' : 'Dark'}` : colorMode === 'light' ? 'Light' : 'Dark'}
+              {isCustomTheme
+                ? `Custom · ${activeCustomTheme?.appearance === 'light' ? 'Light' : 'Dark'}`
+                : colorMode === 'auto' ? `Auto · ${resolvedMode === 'light' ? 'Light' : 'Dark'}` : colorMode === 'light' ? 'Light' : 'Dark'}
             </span>
           </div>
           <div className="fq-mode-seg" role="radiogroup" aria-label="Colour mode">
@@ -745,6 +856,8 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
                 type="button"
                 role="radio"
                 aria-checked={colorMode === id}
+                disabled={isCustomTheme}
+                title={isCustomTheme ? 'Switch to a built-in accent theme to unlock Dark / Light / Auto' : undefined}
                 className={`fq-mode-btn${colorMode === id ? ' is-active' : ''}`}
                 onClick={() => pickMode(id)}
               >
@@ -752,6 +865,11 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
               </button>
             ))}
           </div>
+          {isCustomTheme && (
+            <p className="fq-mode-note">
+              The custom theme “{activeCustomTheme?.name || getThemePreset(themeId).name}” defines its own dark or light appearance. Pick a built-in accent theme below to unlock Dark / Light / Auto.
+            </p>
+          )}
 
           <div style={{ marginTop: '14px', paddingTop: '14px', borderTop: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: '8px' }}>
             <button
@@ -786,7 +904,7 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
               <h2 className="fq-set-title">Accent theme</h2>
               <p className="fq-set-desc">Pick the signal colour that tints controls, highlights and lyrics — calibrated for both dark and light.</p>
             </div>
-            <span className="fq-chip fq-chip-accent">{getThemePreset(themeId).name}</span>
+            <span className="fq-chip fq-chip-accent">{activeCustomTheme?.name || getThemePreset(themeId).name}</span>
           </div>
 
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px' }}>
@@ -825,6 +943,152 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
               );
             })}
           </div>
+        </section>
+
+        {/* Custom themes */}
+        <section className="fq-set-section">
+          <div className="fq-set-head">
+            <span className="fq-set-icon"><Sparkles size={16} /></span>
+            <div style={{ flex: 1 }}>
+              <h2 className="fq-set-title">Custom themes</h2>
+              <p className="fq-set-desc">Import a theme file to restyle the whole app — canvas, surfaces, typography, radii and accent. Theme files are validated before anything is applied.</p>
+            </div>
+            <span className="fq-chip fq-chip-accent">{customThemes.length} imported</span>
+          </div>
+
+          <div className="fq-custom-theme-toolbar">
+            <input
+              ref={themeFileInputRef}
+              type="file"
+              accept=".json,application/json"
+              hidden
+              onChange={e => {
+                const file = e.target.files?.[0];
+                void handleThemeFile(file);
+              }}
+            />
+            <button
+              type="button"
+              className="fq-btn fq-btn-primary"
+              onClick={() => themeFileInputRef.current?.click()}
+            >
+              <FileUp size={14} /> Import theme file
+            </button>
+            <button
+              type="button"
+              className="fq-btn fq-btn-ghost"
+              onClick={() => void copyStarterTheme()}
+            >
+              <Copy size={14} /> Copy starter JSON
+            </button>
+            <span className="fq-custom-theme-hint" style={{ marginLeft: 'auto' }}>Format: freq-theme v1</span>
+          </div>
+
+          <p className="fq-custom-theme-hint" style={{ margin: 0 }}>
+            Use <strong style={{ color: 'var(--text-secondary)' }}>Copy starter JSON</strong> as a prompt for Claude, save the reply as a <code>.json</code> file, then import it here. Importing the same <code>id</code> again updates the existing theme.
+          </p>
+
+          {themeNotice && (
+            <div
+              className={`fq-custom-theme-notice is-${themeNotice.kind}`}
+              role={themeNotice.kind === 'error' ? 'alert' : 'status'}
+            >
+              {themeNotice.kind === 'error'
+                ? <AlertTriangle size={14} style={{ flexShrink: 0, marginTop: 1 }} />
+                : <Check size={14} style={{ flexShrink: 0, marginTop: 1 }} />}
+              <span>{themeNotice.text}</span>
+            </div>
+          )}
+
+          {customThemes.length === 0 ? (
+            <div className="fq-custom-theme-empty">
+              No custom themes yet. Copy the starter JSON, ask Claude to design a theme in that format, save it as a <code>.json</code> file and import it above. Imported themes stay on this device and work alongside the built-in accent themes.
+            </div>
+          ) : (
+            <div className="fq-custom-theme-grid">
+              {customThemes.map(theme => {
+                const active = theme.id === themeId;
+                const confirming = pendingDeleteThemeId === theme.id;
+                const palette = theme.colors;
+                return (
+                  <div key={theme.id} className={`fq-custom-theme-card${active ? ' is-active' : ''}`}>
+                    <button
+                      type="button"
+                      className="fq-custom-theme-pick"
+                      onClick={() => pickTheme(theme.id)}
+                      aria-pressed={active}
+                      title={`Apply ${theme.name}`}
+                    >
+                      <span
+                        className="fq-custom-theme-preview"
+                        style={{ background: palette.background }}
+                        aria-hidden="true"
+                      >
+                        <span
+                          className="fq-custom-theme-preview-surface"
+                          style={{
+                            background: palette.surface,
+                            borderColor: palette.line || 'rgba(127, 127, 127, 0.25)',
+                          }}
+                        >
+                          <span className="fq-custom-theme-preview-line" style={{ background: palette.text }} />
+                          <span className="fq-custom-theme-preview-line is-short" style={{ background: palette.textSecondary || palette.text }} />
+                        </span>
+                        <span
+                          className="fq-custom-theme-preview-accent"
+                          style={{ background: palette.accent, borderColor: palette.background }}
+                        />
+                      </span>
+                      <span className="fq-custom-theme-info">
+                        <span className="fq-custom-theme-name">
+                          {theme.name}
+                          {active && <Check size={13} strokeWidth={3} color="var(--accent-cyan)" />}
+                        </span>
+                        <span className="fq-custom-theme-meta">
+                          {theme.appearance === 'light' ? 'Light' : 'Dark'}
+                          {theme.author ? ` · ${theme.author}` : ''}
+                          {active ? ' · Active' : ''}
+                        </span>
+                        {theme.description && (
+                          <span className="fq-custom-theme-desc">{theme.description}</span>
+                        )}
+                      </span>
+                    </button>
+                    {confirming ? (
+                      <div className="fq-custom-theme-confirm" role="group" aria-label={`Delete ${theme.name}`}>
+                        <button
+                          type="button"
+                          className="fq-custom-theme-confirm-btn is-danger"
+                          onClick={() => confirmDeleteTheme(theme)}
+                        >
+                          Delete
+                        </button>
+                        <button
+                          type="button"
+                          className="fq-custom-theme-confirm-btn"
+                          onClick={() => setPendingDeleteThemeId(null)}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="fq-custom-theme-actions">
+                        <button
+                          type="button"
+                          className="fq-custom-theme-icon-btn"
+                          onClick={() => setPendingDeleteThemeId(theme.id)}
+                          aria-label={`Delete ${theme.name}`}
+                          title={`Delete ${theme.name}`}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </section>
 
         {/* Region */}
