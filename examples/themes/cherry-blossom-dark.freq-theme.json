@@ -1,0 +1,49 @@
+{
+  "format": "freq-theme",
+  "version": 1,
+  "id": "cherry-blossom-dark",
+  "name": "Cherry Blossom Night",
+  "author": "FreQ",
+  "description": "Midnight plum glass, glowing moonlit sakura pink accents, cream-blush text, and drifting cherry blossoms.",
+  "appearance": "dark",
+  "colors": {
+    "background": "#11080e",
+    "backgroundDeep": "#090407",
+    "backgroundElevated": "#190d14",
+    "surface": "#1c0f17",
+    "surfaceElevated": "#26151f",
+    "surfaceFloating": "rgba(34, 18, 28, 0.9)",
+    "text": "#faeef4",
+    "textStrong": "#fff7fb",
+    "textSecondary": "#dcbdd0",
+    "textMuted": "#b187a0",
+    "accent": "#ff6ca8",
+    "accentAlt": "#ffa3c7",
+    "accentThird": "#ffc2dc",
+    "accentInk": "#240412",
+    "line": "rgba(255, 214, 232, 0.1)",
+    "lineStrong": "rgba(255, 214, 232, 0.19)",
+    "danger": "#fb7185",
+    "warm": "#f6bd78"
+  },
+  "fonts": {
+    "sans": "\"Inter Variable\", \"Segoe UI\", sans-serif",
+    "display": "\"Instrument Serif\", Georgia, serif",
+    "serif": "\"Instrument Serif\", Georgia, serif"
+  },
+  "radius": {
+    "sm": "10px",
+    "md": "14px",
+    "lg": "20px",
+    "xl": "26px",
+    "card": "22px",
+    "pill": "9999px"
+  },
+  "tokens": {
+    "--accent-vivid": "#ff85b8",
+    "--accent-pop-rgb": "255, 133, 184",
+    "--accent-glow": "rgba(255, 108, 168, 0.28)",
+    "--accent-soft": "rgba(255, 108, 168, 0.15)",
+    "--titlebar-bg": "rgba(12, 5, 9, 0.88)"
+  }
+}

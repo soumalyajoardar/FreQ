@@ -39,7 +39,7 @@ function Blossom({ x, y, scale = 1, rot = 0, className = '' }: { x: number; y: n
  * Sits statically at zero CPU idle cost and sways gently on periodic bursts,
  * staying non-interactive above the player dock without obstructing controls.
  */
-export const SakuraDecor: React.FC = React.memo(() => {
+export const SakuraDecor: React.FC<{ isLight?: boolean }> = React.memo(({ isLight = true }) => {
   const rootRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -68,7 +68,7 @@ export const SakuraDecor: React.FC = React.memo(() => {
           right: 10px;
           bottom: var(--playerbar-height, 104px);
           pointer-events: none;
-          filter: drop-shadow(0 6px 14px rgba(157, 23, 77, 0.14));
+          filter: ${isLight ? 'drop-shadow(0 6px 14px rgba(157, 23, 77, 0.14))' : 'drop-shadow(0 6px 16px rgba(255, 108, 168, 0.24))'};
           transform-origin: bottom right;
         }
         .fq-sakura-branch-left {
@@ -77,7 +77,7 @@ export const SakuraDecor: React.FC = React.memo(() => {
           bottom: var(--playerbar-height, 104px);
           pointer-events: none;
           opacity: 0.92;
-          filter: drop-shadow(0 5px 12px rgba(157, 23, 77, 0.12));
+          filter: ${isLight ? 'drop-shadow(0 5px 12px rgba(157, 23, 77, 0.12))' : 'drop-shadow(0 5px 14px rgba(255, 108, 168, 0.22))'};
           transform-origin: bottom left;
         }
         .fq-sakura-decor.is-active .fq-sakura-branch-right {
@@ -121,9 +121,9 @@ export const SakuraDecor: React.FC = React.memo(() => {
       <svg width="0" height="0" style={{ position: 'absolute' }} aria-hidden="true">
         <defs>
           <linearGradient id="fqSakuraPetal" x1="0" y1="0" x2="0" y2="-18" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor="#ffe7f0" />
-            <stop offset="55%" stopColor="#f9a8d4" />
-            <stop offset="100%" stopColor="#ec4899" />
+            <stop offset="0%" stopColor={isLight ? '#ffe7f0' : '#fff0f7'} />
+            <stop offset="55%" stopColor={isLight ? '#f9a8d4' : '#fbcfe8'} />
+            <stop offset="100%" stopColor={isLight ? '#ec4899' : '#ff6ca8'} />
           </linearGradient>
         </defs>
       </svg>
@@ -131,8 +131,8 @@ export const SakuraDecor: React.FC = React.memo(() => {
       {/* Bottom-left sakura sprig & resting petals */}
       <div className="fq-sakura-branch-left">
         <svg width="112" height="68" viewBox="0 0 112 68" fill="none">
-          <path d="M2 66 C22 50, 48 40, 82 26" stroke="#7c3d56" strokeWidth="3.2" strokeLinecap="round" />
-          <path d="M36 47 C44 34, 52 24, 62 15" stroke="#8a4762" strokeWidth="2.1" strokeLinecap="round" />
+          <path d="M2 66 C22 50, 48 40, 82 26" stroke={isLight ? '#7c3d56' : '#a85d7b'} strokeWidth="3.2" strokeLinecap="round" />
+          <path d="M36 47 C44 34, 52 24, 62 15" stroke={isLight ? '#8a4762' : '#b76b89'} strokeWidth="2.1" strokeLinecap="round" />
           <ellipse cx="76" cy="21" rx="6" ry="3.2" transform="rotate(-24 76 21)" fill="#f472b6" opacity="0.88" />
           <ellipse cx="90" cy="60" rx="4.5" ry="2.6" transform="rotate(14 90 60)" fill="#f9a8d4" opacity="0.85" />
           <ellipse cx="66" cy="62" rx="4" ry="2.3" transform="rotate(-18 66 62)" fill="#fda4af" opacity="0.82" />
@@ -145,9 +145,9 @@ export const SakuraDecor: React.FC = React.memo(() => {
       {/* Bottom-right flowering cherry blossom bough */}
       <div className="fq-sakura-branch-right">
         <svg width="164" height="108" viewBox="0 0 164 108" fill="none">
-          <path d="M162 104 C132 82, 102 64, 52 44 C34 37, 20 26, 12 18" stroke="#743750" strokeWidth="4" strokeLinecap="round" />
-          <path d="M108 68 C100 48, 86 30, 74 16" stroke="#84435d" strokeWidth="2.5" strokeLinecap="round" />
-          <path d="M72 52 C56 64, 42 74, 28 80" stroke="#84435d" strokeWidth="2.2" strokeLinecap="round" />
+          <path d="M162 104 C132 82, 102 64, 52 44 C34 37, 20 26, 12 18" stroke={isLight ? '#743750' : '#a85d7b'} strokeWidth="4" strokeLinecap="round" />
+          <path d="M108 68 C100 48, 86 30, 74 16" stroke={isLight ? '#84435d' : '#b76b89'} strokeWidth="2.5" strokeLinecap="round" />
+          <path d="M72 52 C56 64, 42 74, 28 80" stroke={isLight ? '#84435d' : '#b76b89'} strokeWidth="2.2" strokeLinecap="round" />
           {/* Rose buds */}
           <path d="M12 18 C8 12, 13 6, 18 11 C21 14, 17 19, 12 18 Z" fill="#ec4899" />
           <path d="M28 80 C22 83, 22 90, 29 89 C33 88, 32 82, 28 80 Z" fill="#f472b6" />

@@ -14,56 +14,158 @@ const CUSTOM_THEMES_KEY = 'freq_custom_themes';
 const SEEDED_CUSTOM_THEMES_KEY = 'freq_seeded_custom_themes';
 const CUSTOM_THEME_PREFIX = 'custom:';
 export const CHERRY_BLOSSOM_THEME_ID = `${CUSTOM_THEME_PREFIX}cherry-blossom`;
+export const CHERRY_BLOSSOM_DARK_THEME_ID = `${CUSTOM_THEME_PREFIX}cherry-blossom-dark`;
+export const DOOMSDAY_THEME_ID = `${CUSTOM_THEME_PREFIX}doomsday`;
 
-const CHERRY_BLOSSOM_SOURCE = {
-  format: 'freq-theme',
-  version: 1,
-  id: 'cherry-blossom',
-  name: 'Cherry Blossom',
-  author: 'FreQ',
-  description: 'Soft sakura blush surfaces, deep berry ink, vivid petal-pink accents, and drifting cherry blossoms.',
-  appearance: 'light',
-  colors: {
-    background: '#fdf2f6',
-    backgroundDeep: '#f7dce7',
-    backgroundElevated: '#fff7fa',
-    surface: '#fff8fb',
-    surfaceElevated: '#ffffff',
-    surfaceFloating: 'rgba(255, 248, 251, 0.95)',
-    text: '#311221',
-    textStrong: '#1c0712',
-    textSecondary: '#5e2b42',
-    textMuted: '#78445c',
-    accent: '#c01863',
-    accentAlt: '#9d174d',
-    accentThird: '#e11d74',
-    accentInk: '#ffffff',
-    line: 'rgba(131, 24, 67, 0.11)',
-    lineStrong: 'rgba(131, 24, 67, 0.21)',
-    danger: '#be123c',
-    warm: '#a14807',
+const BUILTIN_CUSTOM_SOURCES = [
+  {
+    format: 'freq-theme',
+    version: 1,
+    id: 'cherry-blossom',
+    name: 'Cherry Blossom',
+    author: 'FreQ',
+    description: 'Soft sakura blush surfaces, deep berry ink, vivid petal-pink accents, and drifting cherry blossoms.',
+    appearance: 'light',
+    colors: {
+      background: '#fdf2f6',
+      backgroundDeep: '#f7dce7',
+      backgroundElevated: '#fff7fa',
+      surface: '#fff8fb',
+      surfaceElevated: '#ffffff',
+      surfaceFloating: 'rgba(255, 248, 251, 0.95)',
+      text: '#311221',
+      textStrong: '#1c0712',
+      textSecondary: '#5e2b42',
+      textMuted: '#78445c',
+      accent: '#c01863',
+      accentAlt: '#9d174d',
+      accentThird: '#e11d74',
+      accentInk: '#ffffff',
+      line: 'rgba(131, 24, 67, 0.11)',
+      lineStrong: 'rgba(131, 24, 67, 0.21)',
+      danger: '#be123c',
+      warm: '#a14807',
+    },
+    fonts: {
+      sans: '"Inter Variable", "Segoe UI", sans-serif',
+      display: '"Instrument Serif", Georgia, serif',
+      serif: '"Instrument Serif", Georgia, serif',
+    },
+    radius: {
+      sm: '10px',
+      md: '14px',
+      lg: '20px',
+      xl: '26px',
+      card: '22px',
+      pill: '9999px',
+    },
+    tokens: {
+      '--accent-vivid': '#d92672',
+      '--accent-pop-rgb': '217, 38, 114',
+      '--accent-glow': 'rgba(217, 38, 114, 0.3)',
+      '--accent-soft': 'rgba(217, 38, 114, 0.15)',
+      '--titlebar-bg': 'rgba(255, 247, 250, 0.9)',
+    },
   },
-  fonts: {
-    sans: '"Inter Variable", "Segoe UI", sans-serif',
-    display: '"Instrument Serif", Georgia, serif',
-    serif: '"Instrument Serif", Georgia, serif',
+  {
+    format: 'freq-theme',
+    version: 1,
+    id: 'cherry-blossom-dark',
+    name: 'Cherry Blossom Night',
+    author: 'FreQ',
+    description: 'Midnight plum glass, glowing moonlit sakura pink accents, cream-blush text, and drifting cherry blossoms.',
+    appearance: 'dark',
+    colors: {
+      background: '#11080e',
+      backgroundDeep: '#090407',
+      backgroundElevated: '#190d14',
+      surface: '#1c0f17',
+      surfaceElevated: '#26151f',
+      surfaceFloating: 'rgba(34, 18, 28, 0.9)',
+      text: '#faeef4',
+      textStrong: '#fff7fb',
+      textSecondary: '#dcbdd0',
+      textMuted: '#b187a0',
+      accent: '#ff6ca8',
+      accentAlt: '#ffa3c7',
+      accentThird: '#ffc2dc',
+      accentInk: '#240412',
+      line: 'rgba(255, 214, 232, 0.1)',
+      lineStrong: 'rgba(255, 214, 232, 0.19)',
+      danger: '#fb7185',
+      warm: '#f6bd78',
+    },
+    fonts: {
+      sans: '"Inter Variable", "Segoe UI", sans-serif',
+      display: '"Instrument Serif", Georgia, serif',
+      serif: '"Instrument Serif", Georgia, serif',
+    },
+    radius: {
+      sm: '10px',
+      md: '14px',
+      lg: '20px',
+      xl: '26px',
+      card: '22px',
+      pill: '9999px',
+    },
+    tokens: {
+      '--accent-vivid': '#ff85b8',
+      '--accent-pop-rgb': '255, 133, 184',
+      '--accent-glow': 'rgba(255, 108, 168, 0.28)',
+      '--accent-soft': 'rgba(255, 108, 168, 0.15)',
+      '--titlebar-bg': 'rgba(12, 5, 9, 0.88)',
+    },
   },
-  radius: {
-    sm: '10px',
-    md: '14px',
-    lg: '20px',
-    xl: '26px',
-    card: '22px',
-    pill: '9999px',
+  {
+    format: 'freq-theme',
+    version: 1,
+    id: 'doomsday',
+    name: 'Doomsday',
+    author: 'FreQ',
+    description: 'Scorched obsidian ash, molten hazard ember accents, bone-ash type, and rising cinders.',
+    appearance: 'dark',
+    colors: {
+      background: '#0b0909',
+      backgroundDeep: '#050404',
+      backgroundElevated: '#130f0e',
+      surface: '#171211',
+      surfaceElevated: '#211917',
+      surfaceFloating: 'rgba(28, 21, 19, 0.92)',
+      text: '#f2eae6',
+      textStrong: '#fff9f6',
+      textSecondary: '#c9b8b0',
+      textMuted: '#9c8880',
+      accent: '#ff5e36',
+      accentAlt: '#ff8b60',
+      accentThird: '#ffb38a',
+      accentInk: '#1c0602',
+      line: 'rgba(255, 130, 96, 0.12)',
+      lineStrong: 'rgba(255, 130, 96, 0.24)',
+      danger: '#ff4d4d',
+      warm: '#f59e0b',
+    },
+    fonts: {
+      sans: '"Inter Variable", "Segoe UI", sans-serif',
+      display: '"Instrument Serif", Georgia, serif',
+      serif: '"Instrument Serif", Georgia, serif',
+    },
+    radius: {
+      sm: '6px',
+      md: '8px',
+      lg: '12px',
+      xl: '14px',
+      card: '14px',
+      pill: '9999px',
+    },
+    tokens: {
+      '--accent-vivid': '#ff754f',
+      '--accent-pop-rgb': '255, 117, 79',
+      '--accent-glow': 'rgba(255, 94, 54, 0.3)',
+      '--accent-soft': 'rgba(255, 94, 54, 0.15)',
+      '--titlebar-bg': 'rgba(7, 5, 5, 0.9)',
+    },
   },
-  tokens: {
-    '--accent-vivid': '#d92672',
-    '--accent-pop-rgb': '217, 38, 114',
-    '--accent-glow': 'rgba(217, 38, 114, 0.3)',
-    '--accent-soft': 'rgba(217, 38, 114, 0.15)',
-    '--titlebar-bg': 'rgba(255, 247, 250, 0.9)',
-  },
-};
+] as const;
 
 // Durable native prefs (SharedPreferences, synchronous commit on Android).
 // WebView localStorage can lose recent writes when the process is killed
@@ -1145,18 +1247,27 @@ export function setSeasonalEnabled(enabled: boolean) {
 function seedBuiltinCustomThemes() {
   try {
     const raw = localStorage.getItem(SEEDED_CUSTOM_THEMES_KEY);
-    const seeded: string[] = raw ? JSON.parse(raw) : [];
-    if (Array.isArray(seeded) && seeded.includes('cherry-blossom')) return;
+    const parsed = raw ? JSON.parse(raw) : [];
+    const seeded: string[] = Array.isArray(parsed) ? parsed : [];
+    const pending = BUILTIN_CUSTOM_SOURCES.filter(s => !seeded.includes(s.id));
+    if (pending.length === 0) return;
 
-    const cherry = normalizeThemeSource(CHERRY_BLOSSOM_SOURCE);
-    const list = readCustomThemes();
-    if (!list.some(t => t.id === cherry.id)) {
-      writeCustomThemes([...list, cherry]);
+    const existing = readCustomThemes();
+    const merged = [...existing];
+    for (const src of pending) {
+      const theme = normalizeThemeSource(src);
+      if (!merged.some(t => t.id === theme.id)) {
+        merged.push(theme);
+      }
+      seeded.push(src.id);
     }
-    const nextSeeded = Array.isArray(seeded) ? [...seeded, 'cherry-blossom'] : ['cherry-blossom'];
-    localStorage.setItem(SEEDED_CUSTOM_THEMES_KEY, JSON.stringify(nextSeeded));
-    localStorage.setItem(STORAGE_KEY, cherry.id);
-    persistNativePref('accentTheme', cherry.id);
+    writeCustomThemes(merged);
+    localStorage.setItem(SEEDED_CUSTOM_THEMES_KEY, JSON.stringify(seeded));
+
+    if (!localStorage.getItem(STORAGE_KEY)) {
+      localStorage.setItem(STORAGE_KEY, CHERRY_BLOSSOM_THEME_ID);
+      persistNativePref('accentTheme', CHERRY_BLOSSOM_THEME_ID);
+    }
   } catch {}
 }
 

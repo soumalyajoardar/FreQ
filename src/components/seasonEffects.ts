@@ -3,7 +3,7 @@
 import type { EffectId } from '../services/seasons';
 import type { SpriteKind } from '../services/seasonSprites';
 
-export type SeasonalEffectId = EffectId | 'sakura';
+export type SeasonalEffectId = EffectId | 'sakura' | 'doomsday';
 
 export type Motion = 'fall' | 'rise' | 'float' | 'fly';
 
@@ -214,5 +214,29 @@ export const EFFECTS: Record<SeasonalEffectId, EffectDef> = {
             ['#fbcfe8', '#f9a8d4', '#fda4af', '#f472b6'],
             ['#fbcfe8', '#f9a8d4', '#fda4af'],
           ],
+  },
+
+  doomsday: {
+    layers: [
+      {
+        motion: 'fall',
+        kinds: [{ kind: 'dot', weight: 1, size: [3, 8], multicolor: true }],
+        divisor: 34000, min: 18, max: 38,
+        speed: [14, 34], sway: 28, alpha: [0.22, 0.52],
+      },
+      {
+        motion: 'rise',
+        kinds: [
+          { kind: 'ember', weight: 0.8, size: [6, 14], multicolor: true },
+          { kind: 'spark', weight: 0.2, size: [10, 20], multicolor: true },
+        ],
+        divisor: 30000, min: 22, max: 46,
+        speed: [24, 62], sway: 18, alpha: [0.45, 0.96], twinkle: true,
+      },
+    ],
+    colors: () => [
+      ['#524644', '#786662', '#3f3533'],
+      ['#ff5e36', '#ef4444', '#fb923c', '#f59e0b'],
+    ],
   },
 };

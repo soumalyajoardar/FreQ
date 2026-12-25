@@ -1,0 +1,49 @@
+{
+  "format": "freq-theme",
+  "version": 1,
+  "id": "doomsday",
+  "name": "Doomsday",
+  "author": "FreQ",
+  "description": "Scorched obsidian ash, molten hazard ember accents, bone-ash type, and rising cinders.",
+  "appearance": "dark",
+  "colors": {
+    "background": "#0b0909",
+    "backgroundDeep": "#050404",
+    "backgroundElevated": "#130f0e",
+    "surface": "#171211",
+    "surfaceElevated": "#211917",
+    "surfaceFloating": "rgba(28, 21, 19, 0.92)",
+    "text": "#f2eae6",
+    "textStrong": "#fff9f6",
+    "textSecondary": "#c9b8b0",
+    "textMuted": "#9c8880",
+    "accent": "#ff5e36",
+    "accentAlt": "#ff8b60",
+    "accentThird": "#ffb38a",
+    "accentInk": "#1c0602",
+    "line": "rgba(255, 130, 96, 0.12)",
+    "lineStrong": "rgba(255, 130, 96, 0.24)",
+    "danger": "#ff4d4d",
+    "warm": "#f59e0b"
+  },
+  "fonts": {
+    "sans": "\"Inter Variable\", \"Segoe UI\", sans-serif",
+    "display": "\"Instrument Serif\", Georgia, serif",
+    "serif": "\"Instrument Serif\", Georgia, serif"
+  },
+  "radius": {
+    "sm": "6px",
+    "md": "8px",
+    "lg": "12px",
+    "xl": "14px",
+    "card": "14px",
+    "pill": "9999px"
+  },
+  "tokens": {
+    "--accent-vivid": "#ff754f",
+    "--accent-pop-rgb": "255, 117, 79",
+    "--accent-glow": "rgba(255, 94, 54, 0.3)",
+    "--accent-soft": "rgba(255, 94, 54, 0.15)",
+    "--titlebar-bg": "rgba(7, 5, 5, 0.9)"
+  }
+}
