@@ -188,7 +188,7 @@ export const SeasonalOverlay: React.FC<SeasonalOverlayProps> = React.memo(({ onG
     (themeId === CHERRY_BLOSSOM_THEME_ID || themeId === CHERRY_BLOSSOM_DARK_THEME_ID
       ? { preset: 'sakura' as const }
       : themeId === DOOMSDAY_THEME_ID
-        ? { preset: 'doomsday' as const }
+        ? { preset: 'stars' as const }
         : undefined);
   const customDecor =
     customTheme?.decor ??

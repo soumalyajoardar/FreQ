@@ -42,6 +42,7 @@ const CUSTOM_THEME_PREFIX = 'custom:';
 export const CHERRY_BLOSSOM_THEME_ID = `${CUSTOM_THEME_PREFIX}cherry-blossom`;
 export const CHERRY_BLOSSOM_DARK_THEME_ID = `${CUSTOM_THEME_PREFIX}cherry-blossom-dark`;
 export const DOOMSDAY_THEME_ID = `${CUSTOM_THEME_PREFIX}doomsday`;
+export const MINECRAFT_THEME_ID = `${CUSTOM_THEME_PREFIX}minecraft`;
 
 const BUILTIN_CUSTOM_SOURCES = [
   {
@@ -188,70 +189,150 @@ const BUILTIN_CUSTOM_SOURCES = [
     format: 'freq-theme',
     version: 2,
     id: 'doomsday',
-    name: 'Doomsday',
+    name: 'Avengers: Doomsday',
     author: 'FreQ',
-    description: 'Scorched obsidian ash, molten hazard ember accents, bone-ash type, and rising cinders.',
+    description: 'Doctor Doom Latverian emerald energy, brushed titanium steel panels, sharp armored edges, and silver-mint highlights.',
     appearance: 'dark',
     colors: {
-      background: '#0b0909',
-      backgroundDeep: '#050404',
-      backgroundElevated: '#130f0e',
-      surface: '#171211',
-      surfaceElevated: '#211917',
-      surfaceFloating: 'rgba(28, 21, 19, 0.92)',
-      text: '#f2eae6',
-      textStrong: '#fff9f6',
-      textSecondary: '#c9b8b0',
-      textMuted: '#9c8880',
-      accent: '#ff5e36',
-      accentAlt: '#ff8b60',
-      accentThird: '#ffb38a',
-      accentInk: '#1c0602',
-      line: 'rgba(255, 130, 96, 0.12)',
-      lineStrong: 'rgba(255, 130, 96, 0.24)',
-      danger: '#ff4d4d',
-      warm: '#f59e0b',
+      background: '#070b09',
+      backgroundDeep: '#040605',
+      backgroundElevated: '#0e1511',
+      surface: '#111a15',
+      surfaceElevated: '#18241d',
+      surfaceFloating: 'rgba(18, 28, 22, 0.94)',
+      text: '#e7f3ec',
+      textStrong: '#f7fcf9',
+      textSecondary: '#b3c9bc',
+      textMuted: '#839c8d',
+      accent: '#22c55e',
+      accentAlt: '#34d399',
+      accentThird: '#94a3b8',
+      accentInk: '#03170b',
+      line: 'rgba(148, 197, 166, 0.13)',
+      lineStrong: 'rgba(148, 197, 166, 0.24)',
+      danger: '#f87171',
+      warm: '#fbbf24',
     },
     fonts: {
       sans: '"Inter Variable", "Segoe UI", sans-serif',
-      display: '"Instrument Serif", Georgia, serif',
+      display: '"Inter Variable", "Segoe UI", sans-serif',
       serif: '"Instrument Serif", Georgia, serif',
+      mono: '"Cascadia Mono", Consolas, monospace',
+      headingWeight: 850,
+      letterSpacing: '-0.03em',
     },
     radius: {
-      sm: '6px',
-      md: '8px',
-      lg: '12px',
-      xl: '14px',
-      card: '14px',
+      sm: '4px',
+      md: '6px',
+      lg: '10px',
+      xl: '12px',
+      card: '12px',
       pill: '9999px',
     },
     effects: {
-      preset: 'doomsday',
-      colors: ['#ff5e36', '#ff8b60', '#fbbf24', '#78716c'],
-      density: 1.05,
-      speed: 1.05,
+      preset: 'stars',
+      colors: ['#22c55e', '#4ade80', '#cbd5e1', '#fbbf24'],
+      density: 0.55,
+      speed: 0.65,
     },
     decor: {
-      type: 'embers',
-      petalColor: '#ff5e36',
-      accentColor: '#fbbf24',
-      branchColor: '#442419',
-      opacity: 0.78,
+      type: 'stars',
+      petalColor: '#22c55e',
+      accentColor: '#e2e8f0',
+      branchColor: '#166534',
+      opacity: 0.62,
     },
     icons: {
       style: 'bold',
       shape: 'sharp',
-      navPack: 'hazard',
-      brandBadge: 'flame',
-      likedIcon: 'flame',
+      navPack: 'armor',
+      brandBadge: 'doom',
+      likedIcon: 'gem',
       activePip: 'diamond',
+      tint: '#34d399',
+    },
+    atmosphere: {
+      glassBlur: '16px',
+      ambient: true,
     },
     tokens: {
-      '--accent-vivid': '#ff754f',
-      '--accent-pop-rgb': '255, 117, 79',
-      '--accent-glow': 'rgba(255, 94, 54, 0.3)',
-      '--accent-soft': 'rgba(255, 94, 54, 0.15)',
-      '--titlebar-bg': 'rgba(7, 5, 5, 0.9)',
+      '--accent-vivid': '#22c55e',
+      '--accent-pop-rgb': '34, 197, 94',
+      '--accent-glow': 'rgba(34, 197, 94, 0.28)',
+      '--accent-soft': 'rgba(34, 197, 94, 0.14)',
+      '--titlebar-bg': 'rgba(5, 9, 7, 0.92)',
+    },
+  },
+  {
+    format: 'freq-theme',
+    version: 2,
+    id: 'minecraft',
+    name: 'Minecraft',
+    author: 'FreQ',
+    description: 'Overworld grass emerald, deepslate stone blocks, crisp Cascadia Mono pixel headings, voxel edges, and a Creeper badge.',
+    appearance: 'dark',
+    colors: {
+      background: '#121512',
+      backgroundDeep: '#0b0e0b',
+      backgroundElevated: '#1a1f19',
+      surface: '#1d231c',
+      surfaceElevated: '#272f25',
+      surfaceFloating: 'rgba(29, 35, 28, 0.96)',
+      text: '#f0f5ea',
+      textStrong: '#ffffff',
+      textSecondary: '#c6d1bd',
+      textMuted: '#92a089',
+      accent: '#57d147',
+      accentAlt: '#38bdf8',
+      accentThird: '#facc15',
+      accentInk: '#061a05',
+      line: 'rgba(218, 238, 206, 0.14)',
+      lineStrong: 'rgba(218, 238, 206, 0.28)',
+      danger: '#ef4444',
+      warm: '#eab308',
+    },
+    fonts: {
+      sans: '"Trebuchet MS", "Segoe UI", sans-serif',
+      display: '"Cascadia Mono", Consolas, "Courier New", monospace',
+      serif: '"Cascadia Mono", Consolas, monospace',
+      mono: '"Cascadia Mono", Consolas, monospace',
+      scale: 0.98,
+      headingWeight: 800,
+      letterSpacing: '0.01em',
+    },
+    radius: {
+      sm: '2px',
+      md: '3px',
+      lg: '4px',
+      xl: '4px',
+      card: '4px',
+      pill: '4px',
+    },
+    effects: {
+      preset: 'none',
+    },
+    decor: {
+      type: 'none',
+    },
+    icons: {
+      style: 'bold',
+      shape: 'sharp',
+      navPack: 'minecraft',
+      brandBadge: 'creeper',
+      likedIcon: 'gem',
+      activePip: 'diamond',
+      tint: '#57d147',
+    },
+    atmosphere: {
+      glassBlur: '10px',
+      ambient: true,
+    },
+    tokens: {
+      '--accent-vivid': '#57d147',
+      '--accent-pop-rgb': '87, 209, 71',
+      '--accent-glow': 'rgba(87, 209, 71, 0.28)',
+      '--accent-soft': 'rgba(87, 209, 71, 0.15)',
+      '--titlebar-bg': 'rgba(13, 16, 13, 0.95)',
     },
   },
 ] as const;
@@ -350,7 +431,7 @@ export type CustomThemeEffectPreset =
 export type CustomThemeDecorType = 'none' | 'sakura' | 'roses' | 'leaves' | 'stars' | 'embers';
 export type CustomIconStyle = 'default' | 'soft' | 'bold' | 'duotone';
 export type CustomIconShape = 'rounded' | 'pill' | 'sharp';
-export type CustomNavIconPack = 'default' | 'floral' | 'celestial' | 'minimal' | 'hazard';
+export type CustomNavIconPack = 'default' | 'floral' | 'celestial' | 'minimal' | 'hazard' | 'armor' | 'minecraft';
 export type CustomBrandBadge =
   | 'freq'
   | 'flower'
@@ -360,6 +441,8 @@ export type CustomBrandBadge =
   | 'flame'
   | 'sparkles'
   | 'gem'
+  | 'doom'
+  | 'creeper'
   | 'custom';
 export type CustomLikedIcon = 'heart' | 'flower' | 'cherry' | 'star' | 'flame' | 'music' | 'sparkles' | 'gem';
 export type CustomActivePip = 'bar' | 'flower' | 'heart' | 'star' | 'spark' | 'diamond';
@@ -1486,9 +1569,13 @@ function seedBuiltinCustomThemes() {
         seeded.push(src.id);
         changed = true;
       } else if (existingIdx !== -1) {
-        // Upgrade untouched built-in v1 seeds so they receive declarative effects, decor, and icons.
+        // Upgrade untouched built-in seeds when their default definition evolves cleanly.
         const current = merged[existingIdx];
-        if (current.author === 'FreQ' && !current.effects && !current.decor && !current.icons) {
+        const isOldDoomsday =
+          current.id === DOOMSDAY_THEME_ID &&
+          current.author === 'FreQ' &&
+          current.colors?.accent === '#ff5e36';
+        if (current.author === 'FreQ' && ((!current.effects && !current.decor && !current.icons) || isOldDoomsday)) {
           merged[existingIdx] = theme;
           changed = true;
         }

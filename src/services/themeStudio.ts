@@ -144,6 +144,8 @@ export const NAV_PACK_OPTIONS: ReadonlyArray<{
   { id: 'celestial', label: 'Celestial', hint: 'Moons, compasses & stars' },
   { id: 'minimal', label: 'Editorial Minimal', hint: 'Circles, bookmarks & frames' },
   { id: 'hazard', label: 'Hazard / Flame', hint: 'Flames, bolts & telemetry' },
+  { id: 'armor', label: 'Doom Armor', hint: 'Shields, hexagons & reactor' },
+  { id: 'minecraft', label: 'Voxel Craft', hint: 'Blocks, pickaxe & music disc' },
 ];
 
 export const BRAND_BADGE_OPTIONS: ReadonlyArray<{
@@ -158,6 +160,8 @@ export const BRAND_BADGE_OPTIONS: ReadonlyArray<{
   { id: 'flame', label: 'Flame' },
   { id: 'sparkles', label: 'Sparkles' },
   { id: 'gem', label: 'Gem' },
+  { id: 'doom', label: 'Doom Mask' },
+  { id: 'creeper', label: 'Creeper Pixel' },
   { id: 'custom', label: 'Uploaded Icon' },
 ];
 

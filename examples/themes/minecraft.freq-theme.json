@@ -1,0 +1,72 @@
+{
+  "format": "freq-theme",
+  "version": 2,
+  "id": "minecraft",
+  "name": "Minecraft",
+  "author": "FreQ",
+  "description": "Overworld grass emerald, deepslate stone blocks, crisp Cascadia Mono pixel headings, voxel edges, and a Creeper badge.",
+  "appearance": "dark",
+  "colors": {
+    "background": "#121512",
+    "backgroundDeep": "#0b0e0b",
+    "backgroundElevated": "#1a1f19",
+    "surface": "#1d231c",
+    "surfaceElevated": "#272f25",
+    "surfaceFloating": "rgba(29, 35, 28, 0.96)",
+    "text": "#f0f5ea",
+    "textStrong": "#ffffff",
+    "textSecondary": "#c6d1bd",
+    "textMuted": "#92a089",
+    "accent": "#57d147",
+    "accentAlt": "#38bdf8",
+    "accentThird": "#facc15",
+    "accentInk": "#061a05",
+    "line": "rgba(218, 238, 206, 0.14)",
+    "lineStrong": "rgba(218, 238, 206, 0.28)",
+    "danger": "#ef4444",
+    "warm": "#eab308"
+  },
+  "fonts": {
+    "sans": "\"Trebuchet MS\", \"Segoe UI\", sans-serif",
+    "display": "\"Cascadia Mono\", Consolas, \"Courier New\", monospace",
+    "serif": "\"Cascadia Mono\", Consolas, monospace",
+    "mono": "\"Cascadia Mono\", Consolas, monospace",
+    "scale": 0.98,
+    "headingWeight": 800,
+    "letterSpacing": "0.01em"
+  },
+  "radius": {
+    "sm": "2px",
+    "md": "3px",
+    "lg": "4px",
+    "xl": "4px",
+    "card": "4px",
+    "pill": "4px"
+  },
+  "effects": {
+    "preset": "none"
+  },
+  "decor": {
+    "type": "none"
+  },
+  "icons": {
+    "style": "bold",
+    "shape": "sharp",
+    "navPack": "minecraft",
+    "brandBadge": "creeper",
+    "likedIcon": "gem",
+    "activePip": "diamond",
+    "tint": "#57d147"
+  },
+  "atmosphere": {
+    "glassBlur": "10px",
+    "ambient": true
+  },
+  "tokens": {
+    "--accent-vivid": "#57d147",
+    "--accent-pop-rgb": "87, 209, 71",
+    "--accent-glow": "rgba(87, 209, 71, 0.28)",
+    "--accent-soft": "rgba(87, 209, 71, 0.15)",
+    "--titlebar-bg": "rgba(13, 16, 13, 0.95)"
+  }
+}

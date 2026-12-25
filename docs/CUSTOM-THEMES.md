@@ -179,8 +179,8 @@ Because FreQ runs offline under a strict Content-Security-Policy (`font-src 'sel
 | --- | --- |
 | `style` | `"default"` (`1.9` stroke), `"soft"` (`1.5`), `"bold"` (`2.35`), `"duotone"` (`1.9` + subtle accent fill) |
 | `shape` | `"rounded"` (`11px`), `"pill"` (`9999px`), `"sharp"` (`5px`) button radius |
-| `navPack` | `"default"`, `"floral"`, `"celestial"`, `"minimal"`, `"hazard"` (switches sidebar navigation glyphs) |
-| `brandBadge` | `"freq"`, `"flower"`, `"cherry"`, `"heart"`, `"star"`, `"flame"`, `"sparkles"`, `"gem"`, `"custom"` |
+| `navPack` | `"default"`, `"floral"`, `"celestial"`, `"minimal"`, `"hazard"`, `"armor"`, `"minecraft"` (switches sidebar navigation glyphs) |
+| `brandBadge` | `"freq"`, `"flower"`, `"cherry"`, `"heart"`, `"star"`, `"flame"`, `"sparkles"`, `"gem"`, `"doom"`, `"creeper"`, `"custom"` |
 | `likedIcon` | `"heart"`, `"flower"`, `"cherry"`, `"star"`, `"flame"`, `"music"`, `"sparkles"`, `"gem"` |
 | `activePip` | `"bar"`, `"flower"`, `"heart"`, `"star"`, `"spark"`, `"diamond"` |
 | `tint` | Optional CSS colour (`--icon-accent`) overriding active icon accents |

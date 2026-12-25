@@ -45,3 +45,4 @@
 | 261225-sakura-dark-and-doomsday-themes | 2026-12-25 | complete | Add Cherry Blossom Night (dark) and Doomsday custom themes with JSON files, embers/petals, and WCAG contrast verification |
 | 261225-discord-rpc-toggle | 2026-12-25 | complete | Add persistent Discord Rich Presence toggle in Settings -> Desktop integration |
 | 261225-custom-theme-studio | 2026-12-25 | complete | Upgrade custom themes to freq-theme v2 (colors, flowers, effects, fonts, icons, Theme Studio UI) |
+| 261225-avengers-doomsday-and-minecraft-themes | 2026-12-25 | complete | Rebuild Avengers: Doomsday (emerald/steel) and add Minecraft v2 built-in themes + JSON files |

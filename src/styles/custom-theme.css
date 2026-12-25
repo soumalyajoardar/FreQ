@@ -1035,22 +1035,71 @@ html[data-accent='custom:cherry-blossom-dark'] .fq-liked-tile {
     #1c0f17;
 }
 
-/* Doomsday custom theme: scorched ember horizon & basalt panels */
+/* Avengers: Doomsday custom theme: Doctor Doom emerald energy & brushed titanium */
 html[data-accent='custom:doomsday'] .fq-ambient {
   background:
-    radial-gradient(960px 500px at 14% -8%, rgba(255, 94, 54, 0.18), transparent 62%),
-    radial-gradient(760px 460px at 90% 8%, rgba(220, 38, 38, 0.14), transparent 62%),
-    radial-gradient(920px 540px at 50% 114%, rgba(245, 158, 11, 0.08), transparent 64%);
+    radial-gradient(960px 520px at 14% -8%, rgba(34, 197, 94, 0.16), transparent 62%),
+    radial-gradient(760px 460px at 90% 8%, rgba(148, 163, 184, 0.1), transparent 62%),
+    radial-gradient(920px 540px at 50% 114%, rgba(16, 185, 129, 0.08), transparent 64%);
 }
 html[data-accent='custom:doomsday'] .fq-sidebar {
-  background: linear-gradient(180deg, rgba(23, 18, 17, 0.92) 0%, rgba(11, 9, 9, 0.95) 100%);
-  border-right-color: rgba(255, 130, 96, 0.14);
+  background: linear-gradient(180deg, rgba(16, 25, 20, 0.92) 0%, rgba(7, 11, 9, 0.95) 100%);
+  border-right-color: rgba(148, 197, 166, 0.16);
+}
+html[data-accent='custom:doomsday'] .fq-panel,
+html[data-accent='custom:doomsday'] .fq-set-section {
+  border-top-color: rgba(203, 213, 225, 0.22);
+  box-shadow: inset 0 1px 0 rgba(226, 232, 240, 0.07), var(--shadow-card);
 }
 html[data-accent='custom:doomsday'] .fq-liked-tile {
   background:
-    radial-gradient(circle at 88% 18%, rgba(255, 94, 54, 0.28) 0%, transparent 48%),
-    linear-gradient(135deg, rgba(220, 38, 38, 0.24), rgba(23, 18, 17, 0.92) 72%),
-    #171211;
+    radial-gradient(circle at 88% 18%, rgba(52, 211, 153, 0.26) 0%, transparent 48%),
+    linear-gradient(135deg, rgba(22, 101, 52, 0.34), rgba(17, 26, 21, 0.94) 72%),
+    #111a15;
+}
+
+/* Minecraft custom theme: voxel pixel bevels, stone grid & grass-block turf edges */
+html[data-accent='custom:minecraft'] .fq-ambient {
+  background:
+    linear-gradient(90deg, rgba(218, 238, 206, 0.025) 1px, transparent 1px),
+    linear-gradient(180deg, rgba(218, 238, 206, 0.025) 1px, transparent 1px),
+    radial-gradient(960px 520px at 14% -8%, rgba(87, 209, 71, 0.12), transparent 60%),
+    radial-gradient(760px 460px at 90% 10%, rgba(56, 189, 248, 0.08), transparent 60%);
+  background-size: 24px 24px, 24px 24px, 100% 100%, 100% 100%;
+}
+html[data-accent='custom:minecraft'] .fq-sidebar {
+  background: linear-gradient(180deg, rgba(29, 35, 28, 0.95) 0%, rgba(16, 20, 16, 0.97) 100%);
+  border-right: 2px solid rgba(218, 238, 206, 0.14);
+}
+html[data-accent='custom:minecraft'] .fq-dock {
+  background: rgba(21, 26, 20, 0.96);
+  border-top: 2px solid rgba(87, 209, 71, 0.45);
+}
+html[data-accent='custom:minecraft'] .fq-btn,
+html[data-accent='custom:minecraft'] .fq-card,
+html[data-accent='custom:minecraft'] .fq-panel,
+html[data-accent='custom:minecraft'] .fq-set-section,
+html[data-accent='custom:minecraft'] .fq-nav.is-active {
+  box-shadow:
+    inset 1.5px 1.5px 0 rgba(255, 255, 255, 0.16),
+    inset -2px -2px 0 rgba(0, 0, 0, 0.42);
+}
+html[data-accent='custom:minecraft'] .fq-panel,
+html[data-accent='custom:minecraft'] .fq-set-section,
+html[data-accent='custom:minecraft'] .fq-hero {
+  border-top: 3px solid rgba(87, 209, 71, 0.65);
+}
+html[data-accent='custom:minecraft'] .fq-liked-tile {
+  border-top: 3px solid #57d147;
+  background:
+    radial-gradient(circle at 88% 20%, rgba(56, 189, 248, 0.24) 0%, transparent 46%),
+    linear-gradient(135deg, rgba(87, 209, 71, 0.16) 0%, rgba(74, 52, 35, 0.55) 48%, rgba(29, 35, 28, 0.96) 100%),
+    #1d231c;
+}
+html[data-accent='custom:minecraft'] .fq-sidebar-wordmark {
+  font-family: var(--font-display);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
 
 /* Android: sheets, mini nav and translucent bars follow the custom material. */
