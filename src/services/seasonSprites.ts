@@ -19,7 +19,9 @@ export type SpriteKind =
   | 'note2'
   | 'bat'
   | 'spark'
-  | 'ember';
+  | 'ember'
+  | 'sakuraPetal'
+  | 'sakuraFlower';
 
 const cache = new Map<string, HTMLCanvasElement>();
 
@@ -275,5 +277,71 @@ const DRAW: Record<SpriteKind, Draw> = {
 
   ember(ctx, c) {
     softDot(ctx, c, 0.3);
+  },
+
+  // Notched sakura petal with soft blush core-to-tip wash
+  sakuraPetal(ctx, c) {
+    const grad = ctx.createRadialGradient(50, 78, 4, 50, 44, 48);
+    grad.addColorStop(0, '#fff2f7');
+    grad.addColorStop(0.55, c);
+    grad.addColorStop(1, '#db2777');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(50, 92);
+    ctx.bezierCurveTo(18, 72, 16, 28, 38, 10);
+    ctx.lineTo(50, 22);
+    ctx.lineTo(62, 10);
+    ctx.bezierCurveTo(84, 28, 82, 72, 50, 92);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(50, 84);
+    ctx.quadraticCurveTo(49, 54, 50, 26);
+    ctx.stroke();
+  },
+
+  // Five-petal cherry blossom with deep berry center and golden stamens
+  sakuraFlower(ctx, c) {
+    ctx.translate(50, 50);
+    for (let i = 0; i < 5; i += 1) {
+      ctx.save();
+      ctx.rotate((i * Math.PI * 2) / 5);
+      const grad = ctx.createLinearGradient(0, -4, 0, -46);
+      grad.addColorStop(0, '#ffe4ef');
+      grad.addColorStop(0.45, c);
+      grad.addColorStop(1, '#f472b6');
+      ctx.fillStyle = grad;
+      ctx.strokeStyle = 'rgba(190, 24, 93, 0.35)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(0, -4);
+      ctx.bezierCurveTo(-18, -14, -20, -34, -8, -44);
+      ctx.lineTo(0, -37);
+      ctx.lineTo(8, -44);
+      ctx.bezierCurveTo(20, -34, 18, -14, 0, -4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.fillStyle = '#9d174d';
+    ctx.beginPath();
+    ctx.arc(0, 0, 7.5, 0, Math.PI * 2);
+    ctx.fill();
+    for (let i = 0; i < 7; i += 1) {
+      const a = (i * Math.PI * 2) / 7;
+      ctx.strokeStyle = 'rgba(255, 241, 246, 0.85)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a) * 3, Math.sin(a) * 3);
+      ctx.lineTo(Math.cos(a) * 11.5, Math.sin(a) * 11.5);
+      ctx.stroke();
+      ctx.fillStyle = '#fde047';
+      ctx.beginPath();
+      ctx.arc(Math.cos(a) * 12, Math.sin(a) * 12, 2.1, 0, Math.PI * 2);
+      ctx.fill();
+    }
   },
 };

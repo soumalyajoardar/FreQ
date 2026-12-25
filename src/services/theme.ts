@@ -11,7 +11,59 @@ export interface ThemePreset {
 
 const STORAGE_KEY = 'freq_accent_theme';
 const CUSTOM_THEMES_KEY = 'freq_custom_themes';
+const SEEDED_CUSTOM_THEMES_KEY = 'freq_seeded_custom_themes';
 const CUSTOM_THEME_PREFIX = 'custom:';
+export const CHERRY_BLOSSOM_THEME_ID = `${CUSTOM_THEME_PREFIX}cherry-blossom`;
+
+const CHERRY_BLOSSOM_SOURCE = {
+  format: 'freq-theme',
+  version: 1,
+  id: 'cherry-blossom',
+  name: 'Cherry Blossom',
+  author: 'FreQ',
+  description: 'Soft sakura blush surfaces, deep berry ink, vivid petal-pink accents, and drifting cherry blossoms.',
+  appearance: 'light',
+  colors: {
+    background: '#fdf2f6',
+    backgroundDeep: '#f7dce7',
+    backgroundElevated: '#fff7fa',
+    surface: '#fff8fb',
+    surfaceElevated: '#ffffff',
+    surfaceFloating: 'rgba(255, 248, 251, 0.95)',
+    text: '#311221',
+    textStrong: '#1c0712',
+    textSecondary: '#5e2b42',
+    textMuted: '#78445c',
+    accent: '#c01863',
+    accentAlt: '#9d174d',
+    accentThird: '#e11d74',
+    accentInk: '#ffffff',
+    line: 'rgba(131, 24, 67, 0.11)',
+    lineStrong: 'rgba(131, 24, 67, 0.21)',
+    danger: '#be123c',
+    warm: '#a14807',
+  },
+  fonts: {
+    sans: '"Inter Variable", "Segoe UI", sans-serif',
+    display: '"Instrument Serif", Georgia, serif',
+    serif: '"Instrument Serif", Georgia, serif',
+  },
+  radius: {
+    sm: '10px',
+    md: '14px',
+    lg: '20px',
+    xl: '26px',
+    card: '22px',
+    pill: '9999px',
+  },
+  tokens: {
+    '--accent-vivid': '#d92672',
+    '--accent-pop-rgb': '217, 38, 114',
+    '--accent-glow': 'rgba(217, 38, 114, 0.3)',
+    '--accent-soft': 'rgba(217, 38, 114, 0.15)',
+    '--titlebar-bg': 'rgba(255, 247, 250, 0.9)',
+  },
+};
 
 // Durable native prefs (SharedPreferences, synchronous commit on Android).
 // WebView localStorage can lose recent writes when the process is killed
@@ -1090,8 +1142,27 @@ export function setSeasonalEnabled(enabled: boolean) {
   window.dispatchEvent(new CustomEvent(SEASONAL_EVENT, { detail: next }));
 }
 
+function seedBuiltinCustomThemes() {
+  try {
+    const raw = localStorage.getItem(SEEDED_CUSTOM_THEMES_KEY);
+    const seeded: string[] = raw ? JSON.parse(raw) : [];
+    if (Array.isArray(seeded) && seeded.includes('cherry-blossom')) return;
+
+    const cherry = normalizeThemeSource(CHERRY_BLOSSOM_SOURCE);
+    const list = readCustomThemes();
+    if (!list.some(t => t.id === cherry.id)) {
+      writeCustomThemes([...list, cherry]);
+    }
+    const nextSeeded = Array.isArray(seeded) ? [...seeded, 'cherry-blossom'] : ['cherry-blossom'];
+    localStorage.setItem(SEEDED_CUSTOM_THEMES_KEY, JSON.stringify(nextSeeded));
+    localStorage.setItem(STORAGE_KEY, cherry.id);
+    persistNativePref('accentTheme', cherry.id);
+  } catch {}
+}
+
 /** Restore the saved theme on startup and follow OS changes while in auto. */
 export function initTheme() {
+  seedBuiltinCustomThemes();
   const savedMode = getColorMode();
   try {
     void (window as any).electronAPI?.setColorMode?.(savedMode);

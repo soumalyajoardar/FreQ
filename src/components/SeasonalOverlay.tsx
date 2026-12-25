@@ -1,5 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { MODE_EVENT, SEASONAL_EVENT, getSeasonalEnabled, resolveColorMode } from '../services/theme';
+import {
+  CHERRY_BLOSSOM_THEME_ID,
+  MODE_EVENT,
+  SEASONAL_EVENT,
+  THEME_EVENT,
+  getSeasonalEnabled,
+  getThemeId,
+  resolveColorMode,
+} from '../services/theme';
 import { useBatterySaver, useHyperMode, useLowPowerMode } from '../services/powerMode';
 import {
   SEASON_GREET_EVENT,
@@ -10,8 +18,9 @@ import {
   getSeasonPreview,
 } from '../services/seasons';
 import { getSprite, clearSpriteCache } from '../services/seasonSprites';
-import { EFFECTS, KindSpec, Layer } from './seasonEffects';
+import { EFFECTS, KindSpec, Layer, SeasonalEffectId } from './seasonEffects';
 import { ChristmasDecor } from './ChristmasDecor';
+import { SakuraDecor } from './SakuraDecor';
 
 interface Particle {
   layer: number;
@@ -111,10 +120,22 @@ interface SeasonalOverlayProps {
   onGreet?: (message: string) => void;
 }
 
+function detectIsLightSurface(): boolean {
+  try {
+    const mode = document.documentElement.getAttribute('data-mode');
+    if (mode === 'custom') {
+      return document.documentElement.getAttribute('data-custom-appearance') === 'light';
+    }
+    if (mode === 'light') return true;
+  } catch {}
+  return resolveColorMode() === 'light';
+}
+
 export const SeasonalOverlay: React.FC<SeasonalOverlayProps> = React.memo(({ onGreet }) => {
   const { season, preview } = useActiveSeason();
+  const [themeId, setThemeId] = useState<string>(() => getThemeId());
   const [enabled, setEnabled] = useState<boolean>(() => getSeasonalEnabled());
-  const [isLight, setIsLight] = useState<boolean>(() => resolveColorMode() === 'light');
+  const [isLight, setIsLight] = useState<boolean>(() => detectIsLightSurface());
   const [reducedMotion, setReducedMotion] = useState<boolean>(() => {
     try {
       return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -131,9 +152,14 @@ export const SeasonalOverlay: React.FC<SeasonalOverlayProps> = React.memo(({ onG
 
   useEffect(() => {
     const onToggle = () => setEnabled(getSeasonalEnabled());
-    const onMode = () => setIsLight(resolveColorMode() === 'light');
+    const onMode = () => setIsLight(detectIsLightSurface());
+    const onTheme = () => {
+      setThemeId(getThemeId());
+      setIsLight(detectIsLightSurface());
+    };
     window.addEventListener(SEASONAL_EVENT, onToggle);
     window.addEventListener(MODE_EVENT, onMode);
+    window.addEventListener(THEME_EVENT, onTheme);
     let mq: MediaQueryList | null = null;
     const onMotion = () => mq && setReducedMotion(mq.matches);
     try {
@@ -143,6 +169,7 @@ export const SeasonalOverlay: React.FC<SeasonalOverlayProps> = React.memo(({ onG
     return () => {
       window.removeEventListener(SEASONAL_EVENT, onToggle);
       window.removeEventListener(MODE_EVENT, onMode);
+      window.removeEventListener(THEME_EVENT, onTheme);
       try {
         mq?.removeEventListener('change', onMotion);
       } catch {}
@@ -150,17 +177,23 @@ export const SeasonalOverlay: React.FC<SeasonalOverlayProps> = React.memo(({ onG
   }, []);
 
   const previewActive = !!preview && preview !== 'off';
-  const showing = !!season && (enabled || previewActive) && !hyperMode && !lowPower;
+  const sakuraActive = themeId === CHERRY_BLOSSOM_THEME_ID && preview !== 'off' && !previewActive;
+  const activeOverlay = sakuraActive
+    ? { id: 'sakura', name: 'Cherry Blossom', effect: 'sakura' as SeasonalEffectId, decor: 'sakura' as const }
+    : season
+      ? { id: season.id, name: season.name, effect: season.effect as SeasonalEffectId, decor: season.decor }
+      : null;
+  const showing = !!activeOverlay && (enabled || sakuraActive || previewActive) && !hyperMode && !lowPower;
   const particlesOn = showing && !reducedMotion && !batterySaver;
-  const effect = season?.effect;
+  const effect = activeOverlay?.effect;
 
-  // One friendly toast per event per year (skipped during dev simulations so annual state stays clean).
+  // One friendly toast per holiday per year (skipped for sakura theme & dev previews).
   useEffect(() => {
-    if (!season || !enabled || preview) return;
+    if (!season || !enabled || preview || sakuraActive) return;
     if (!shouldGreet(season.id)) return;
     const t = window.setTimeout(() => greetRef.current?.(season.greeting), 1500);
     return () => window.clearTimeout(t);
-  }, [season?.id, enabled, preview]);
+  }, [season?.id, enabled, preview, sakuraActive]);
 
   // Allow Developer mode to explicitly test a greeting toast on demand.
   useEffect(() => {
@@ -415,15 +448,16 @@ export const SeasonalOverlay: React.FC<SeasonalOverlayProps> = React.memo(({ onG
     };
   }, [particlesOn, effect, isLight]);
 
-  if (!showing || !season) return null;
+  if (!showing || !activeOverlay) return null;
 
   return (
-    <div className="fq-season-layer" data-season={season.id} aria-hidden="true">
+    <div className="fq-season-layer" data-season={activeOverlay.id} aria-hidden="true">
       <style>{`
         .fq-season-layer { position: fixed; inset: 0; pointer-events: none; z-index: 42; overflow: hidden; }
       `}</style>
       {particlesOn && <canvas ref={canvasRef} style={{ display: 'block', width: '100%', height: '100%' }} />}
-      {season.decor === 'christmas' && <ChristmasDecor isLight={isLight} />}
+      {activeOverlay.decor === 'christmas' && <ChristmasDecor isLight={isLight} />}
+      {activeOverlay.decor === 'sakura' && <SakuraDecor />}
     </div>
   );
 });

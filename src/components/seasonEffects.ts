@@ -3,6 +3,8 @@
 import type { EffectId } from '../services/seasons';
 import type { SpriteKind } from '../services/seasonSprites';
 
+export type SeasonalEffectId = EffectId | 'sakura';
+
 export type Motion = 'fall' | 'rise' | 'float' | 'fly';
 
 export interface KindSpec {
@@ -43,7 +45,7 @@ export interface EffectDef {
 
 const CONFETTI = ['#f43f5e', '#f59e0b', '#22c55e', '#38bdf8', '#a78bfa', '#facc15', '#fb7185'];
 
-export const EFFECTS: Record<EffectId, EffectDef> = {
+export const EFFECTS: Record<SeasonalEffectId, EffectDef> = {
   snow: {
     layers: [
       {
@@ -185,5 +187,32 @@ export const EFFECTS: Record<EffectId, EffectDef> = {
       },
     ],
     colors: light => [light ? ['#f59e0b', '#ea580c', '#d97706'] : ['#ffd36b', '#ffb703', '#ff9f1c', '#fff3b0']],
+  },
+
+  sakura: {
+    layers: [
+      {
+        motion: 'fall',
+        kinds: [{ kind: 'sakuraPetal', weight: 1, size: [11, 19], spin: 1.15, multicolor: true }],
+        divisor: 26000, min: 22, max: 44,
+        speed: [18, 42], sway: 34, alpha: [0.55, 0.9], flutter: true,
+      },
+      {
+        motion: 'fall',
+        kinds: [{ kind: 'sakuraFlower', weight: 1, size: [18, 28], spin: 0.75, multicolor: true }],
+        divisor: 48000, min: 10, max: 20,
+        speed: [12, 28], sway: 24, alpha: [0.68, 0.94],
+      },
+    ],
+    colors: light =>
+      light
+        ? [
+            ['#f472b6', '#fb7185', '#f9a8d4', '#fda4af', '#ec4899'],
+            ['#f472b6', '#fda4af', '#f9a8d4', '#fb7185'],
+          ]
+        : [
+            ['#fbcfe8', '#f9a8d4', '#fda4af', '#f472b6'],
+            ['#fbcfe8', '#f9a8d4', '#fda4af'],
+          ],
   },
 };

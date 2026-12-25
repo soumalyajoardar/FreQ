@@ -41,3 +41,4 @@
 | 261211-fix-broken-playback-recovery | 2026-12-11 | complete | Fix yt-dlp queue saturation, format selector, JioSaavn cooldowns, and audio recovery race |
 | 261211-release-v4.1.4 | 2026-12-11 | complete | Release FreQ Desktop v4.1.4 (changelog, dist installers, freq release sync, tag & GitHub Release) |
 | 261225-revert-bpm-player-bg | 2026-12-25 | complete | Undo beat-reactive Now Playing background and restore blurred album-artwork backdrop |
+| 261225-cherry-blossom-theme | 2026-12-25 | complete | Cherry Blossom pink custom theme with falling petals, sakura flowers, branches, and light-theme contrast fixes |

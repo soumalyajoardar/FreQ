@@ -1612,7 +1612,7 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
                                   style={{
                                     fontSize: '9.5px',
                                     padding: '1px 6px',
-                                    color: sim === 'down' ? 'var(--danger-text)' : resolvedMode === 'light' ? '#b45309' : '#fbbf24',
+                                    color: sim === 'down' ? 'var(--danger-text)' : 'var(--warm-text)',
                                     borderColor: sim === 'down' ? 'rgba(239, 68, 68, 0.42)' : 'rgba(245, 158, 11, 0.45)',
                                     background: sim === 'down' ? 'rgba(239, 68, 68, 0.1)' : 'rgba(245, 158, 11, 0.12)',
                                   }}
@@ -1656,7 +1656,7 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
                               const activeColor = m.id === 'down'
                                 ? 'var(--danger-text)'
                                 : m.id === 'degraded'
-                                  ? (resolvedMode === 'light' ? '#b45309' : '#fbbf24')
+                                  ? 'var(--warm-text)'
                                   : 'var(--accent-cyan)';
                               const activeBg = m.id === 'down'
                                 ? 'rgba(239, 68, 68, 0.14)'

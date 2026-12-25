@@ -1,0 +1,49 @@
+{
+  "format": "freq-theme",
+  "version": 1,
+  "id": "cherry-blossom",
+  "name": "Cherry Blossom",
+  "author": "FreQ",
+  "description": "Soft sakura blush surfaces, deep berry ink, vivid petal-pink accents, and drifting cherry blossoms.",
+  "appearance": "light",
+  "colors": {
+    "background": "#fdf2f6",
+    "backgroundDeep": "#f7dce7",
+    "backgroundElevated": "#fff7fa",
+    "surface": "#fff8fb",
+    "surfaceElevated": "#ffffff",
+    "surfaceFloating": "rgba(255, 248, 251, 0.95)",
+    "text": "#311221",
+    "textStrong": "#1c0712",
+    "textSecondary": "#5e2b42",
+    "textMuted": "#78445c",
+    "accent": "#c01863",
+    "accentAlt": "#9d174d",
+    "accentThird": "#e11d74",
+    "accentInk": "#ffffff",
+    "line": "rgba(131, 24, 67, 0.11)",
+    "lineStrong": "rgba(131, 24, 67, 0.21)",
+    "danger": "#be123c",
+    "warm": "#a14807"
+  },
+  "fonts": {
+    "sans": "\"Inter Variable\", \"Segoe UI\", sans-serif",
+    "display": "\"Instrument Serif\", Georgia, serif",
+    "serif": "\"Instrument Serif\", Georgia, serif"
+  },
+  "radius": {
+    "sm": "10px",
+    "md": "14px",
+    "lg": "20px",
+    "xl": "26px",
+    "card": "22px",
+    "pill": "9999px"
+  },
+  "tokens": {
+    "--accent-vivid": "#d92672",
+    "--accent-pop-rgb": "217, 38, 114",
+    "--accent-glow": "rgba(217, 38, 114, 0.3)",
+    "--accent-soft": "rgba(217, 38, 114, 0.15)",
+    "--titlebar-bg": "rgba(255, 247, 250, 0.9)"
+  }
+}
