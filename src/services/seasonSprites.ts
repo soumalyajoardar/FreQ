@@ -21,7 +21,8 @@ export type SpriteKind =
   | 'spark'
   | 'ember'
   | 'sakuraPetal'
-  | 'sakuraFlower';
+  | 'sakuraFlower'
+  | 'bloom';
 
 const cache = new Map<string, HTMLCanvasElement>();
 
@@ -60,10 +61,23 @@ function softDot(ctx: CanvasRenderingContext2D, hex: string, core: number) {
   ctx.fillRect(0, 0, 100, 100);
 }
 
-function rgb(hex: string) {
-  const h = hex.replace('#', '');
-  const n = parseInt(h.length === 3 ? h.split('').map(c => c + c).join('') : h, 16);
-  return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
+function rgb(color: string) {
+  const s = color.trim();
+  if (s.startsWith('#')) {
+    const h = s.slice(1);
+    const full = h.length <= 4 ? h.slice(0, 3).split('').map(c => c + c).join('') : h.slice(0, 6);
+    const n = parseInt(full, 16);
+    if (!Number.isNaN(n)) return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
+  }
+  const m = s.match(/^rgba?\(\s*([0-9.]+)[,\s]+([0-9.]+)[,\s]+([0-9.]+)/i);
+  if (m) {
+    return {
+      r: Math.min(255, Math.max(0, Math.round(Number(m[1])))),
+      g: Math.min(255, Math.max(0, Math.round(Number(m[2])))),
+      b: Math.min(255, Math.max(0, Math.round(Number(m[3])))),
+    };
+  }
+  return { r: 244, g: 114, b: 182 };
 }
 
 type Draw = (ctx: CanvasRenderingContext2D, color: string) => void;
@@ -343,5 +357,30 @@ const DRAW: Record<SpriteKind, Draw> = {
       ctx.arc(Math.cos(a) * 12, Math.sin(a) * 12, 2.1, 0, Math.PI * 2);
       ctx.fill();
     }
+  },
+
+  // Six-petal garden blossom that accepts any tint cleanly
+  bloom(ctx, c) {
+    ctx.translate(50, 50);
+    for (let i = 0; i < 6; i += 1) {
+      ctx.save();
+      ctx.rotate((i * Math.PI * 2) / 6);
+      ctx.fillStyle = c;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.ellipse(0, -25, 11.5, 19, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.fillStyle = '#fef08a';
+    ctx.beginPath();
+    ctx.arc(0, 0, 9.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#d97706';
+    ctx.beginPath();
+    ctx.arc(0, 0, 4.2, 0, Math.PI * 2);
+    ctx.fill();
   },
 };

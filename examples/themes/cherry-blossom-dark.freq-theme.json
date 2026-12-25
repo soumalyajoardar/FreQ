@@ -1,6 +1,6 @@
 {
   "format": "freq-theme",
-  "version": 1,
+  "version": 2,
   "id": "cherry-blossom-dark",
   "name": "Cherry Blossom Night",
   "author": "FreQ",
@@ -38,6 +38,27 @@
     "xl": "26px",
     "card": "22px",
     "pill": "9999px"
+  },
+  "effects": {
+    "preset": "sakura",
+    "colors": ["#ff85b8", "#ffb3d1", "#ffd6e8", "#e879f9"],
+    "density": 1,
+    "speed": 0.95
+  },
+  "decor": {
+    "type": "sakura",
+    "petalColor": "#ff7fb3",
+    "accentColor": "#ffd6e8",
+    "branchColor": "#4c263b",
+    "opacity": 0.88
+  },
+  "icons": {
+    "style": "soft",
+    "shape": "pill",
+    "navPack": "floral",
+    "brandBadge": "cherry",
+    "likedIcon": "heart",
+    "activePip": "flower"
   },
   "tokens": {
     "--accent-vivid": "#ff85b8",

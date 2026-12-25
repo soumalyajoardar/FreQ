@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { Minus, Square, Copy, X } from 'lucide-react';
+import { BrandBadgeMark, useCustomThemeIcons } from './ThemeIconSet';
 
 export const TitleBar: React.FC = React.memo(() => {
   const [isMaximized, setIsMaximized] = useState(false);
+  const themeIcons = useCustomThemeIcons();
 
   useEffect(() => {
     if (window.electronAPI) {
@@ -35,12 +37,17 @@ export const TitleBar: React.FC = React.memo(() => {
       }}
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
-          <span style={{ fontSize: '12.5px', fontWeight: 820, letterSpacing: '-0.05em', color: 'var(--text-primary)' }}>
-            FreQ
-          </span>
-          <span style={{ fontSize: '15px', lineHeight: '10px', color: 'var(--accent-cyan)', transform: 'translateY(-1px)' }}>
-            .
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+          {themeIcons?.brandBadge && themeIcons.brandBadge !== 'freq' && (
+            <BrandBadgeMark icons={themeIcons} fallbackSrc="" size={15} />
+          )}
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '3px' }}>
+            <span style={{ fontSize: '12.5px', fontWeight: 820, letterSpacing: '-0.05em', color: 'var(--text-primary)' }}>
+              FreQ
+            </span>
+            <span style={{ fontSize: '15px', lineHeight: '10px', color: 'var(--accent-cyan)', transform: 'translateY(-1px)' }}>
+              .
+            </span>
           </span>
         </span>
 

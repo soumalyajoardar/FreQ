@@ -24,6 +24,13 @@ import freqIcon from '../assets/freq-icon.png';
 import { SquareArt } from './SquareArt';
 import { PlaylistCover } from './PlaylistCover';
 import { triggerHyperMode, useHyperMode, useHyperTransition } from '../services/powerMode';
+import {
+  BrandBadgeMark,
+  LikedBadgeIcon,
+  NavIconId,
+  SidebarNavIcon,
+  useCustomThemeIcons,
+} from './ThemeIconSet';
 
 interface SidebarProps {
   currentView: string;
@@ -66,6 +73,7 @@ const SidebarComponent: React.FC<SidebarProps> = ({
   isInParty,
   partyMembersCount = 0,
 }) => {
+  const themeIcons = useCustomThemeIcons();
   const [playlistMenu, setPlaylistMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   useEffect(() => {
     if (!playlistMenu) return;
@@ -116,18 +124,7 @@ const SidebarComponent: React.FC<SidebarProps> = ({
           title="FreQ — Home"
           style={{ display: 'flex', alignItems: 'center', gap: '9px', minWidth: 0 }}
         >
-          <img
-            src={freqIcon}
-            alt=""
-            style={{
-              width: '22px',
-              height: '22px',
-              borderRadius: '7px',
-              objectFit: 'cover',
-              boxShadow: '0 2px 10px rgba(0, 0, 0, 0.45)',
-              flexShrink: 0,
-            }}
-          />
+          <BrandBadgeMark icons={themeIcons} fallbackSrc={freqIcon} size={22} />
           <span className="fq-sidebar-wordmark">
             FreQ<em>.</em>
           </span>
@@ -146,7 +143,6 @@ const SidebarComponent: React.FC<SidebarProps> = ({
       {/* Primary navigation */}
       <nav className="fq-nav-group">
         {navItems.map(item => {
-          const Icon = item.icon;
           const active =
             currentView === item.id ||
             (item.id === 'artists' && (currentView === 'artist' || currentView === 'artist-local'));
@@ -157,7 +153,7 @@ const SidebarComponent: React.FC<SidebarProps> = ({
               className={`fq-nav${active ? ' is-active' : ''}`}
               title={item.label}
             >
-              <Icon size={17} strokeWidth={active ? 2.2 : 1.7} />
+              <SidebarNavIcon navId={item.id as NavIconId} pack={themeIcons?.navPack} size={17} strokeWidth={active ? 2.2 : 1.7} />
               <span className="fq-label">{item.label}</span>
             </button>
           );
@@ -169,7 +165,7 @@ const SidebarComponent: React.FC<SidebarProps> = ({
             className={`fq-nav${currentView === 'party' ? ' is-active' : ''}${isInParty ? ' is-party' : ''}`}
             title={isInParty ? `Listen Together — ${partyMembersCount}/5 listeners` : 'Listen Together'}
           >
-            <Radio size={17} strokeWidth={isInParty ? 2.2 : 1.7} />
+            <SidebarNavIcon navId="party" pack={themeIcons?.navPack} size={17} strokeWidth={isInParty ? 2.2 : 1.7} />
             <span className="fq-label">Listen Together</span>
             {isInParty ? (
               <span
@@ -276,7 +272,7 @@ const SidebarComponent: React.FC<SidebarProps> = ({
                 flexShrink: 0,
               }}
             >
-              <Heart size={17} color="var(--accent-cyan)" fill="var(--accent-cyan)" />
+              <LikedBadgeIcon icon={themeIcons?.likedIcon} size={17} />
             </span>
             <span className="fq-playlist-name">Liked Songs</span>
             <span style={{ fontSize: '10.5px', color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>
@@ -381,7 +377,7 @@ const SidebarComponent: React.FC<SidebarProps> = ({
           title="Settings"
           style={{ height: '34px' }}
         >
-          <Settings size={15} />
+          <SidebarNavIcon navId="settings" pack={themeIcons?.navPack} size={15} />
           <span className="fq-label">Settings</span>
           {hasUpdate && (
             <span

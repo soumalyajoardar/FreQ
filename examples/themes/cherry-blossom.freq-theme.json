@@ -1,6 +1,6 @@
 {
   "format": "freq-theme",
-  "version": 1,
+  "version": 2,
   "id": "cherry-blossom",
   "name": "Cherry Blossom",
   "author": "FreQ",
@@ -38,6 +38,27 @@
     "xl": "26px",
     "card": "22px",
     "pill": "9999px"
+  },
+  "effects": {
+    "preset": "sakura",
+    "colors": ["#ff9ec4", "#ffc5dc", "#f472b6", "#ffdeeb"],
+    "density": 1,
+    "speed": 1
+  },
+  "decor": {
+    "type": "sakura",
+    "petalColor": "#f48fb1",
+    "accentColor": "#fce4ec",
+    "branchColor": "#6d3b4e",
+    "opacity": 0.9
+  },
+  "icons": {
+    "style": "soft",
+    "shape": "pill",
+    "navPack": "floral",
+    "brandBadge": "cherry",
+    "likedIcon": "heart",
+    "activePip": "flower"
   },
   "tokens": {
     "--accent-vivid": "#d92672",

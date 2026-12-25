@@ -1,3 +1,29 @@
+import {
+  normalizeAtmosphereSection,
+  normalizeDecorSection,
+  normalizeEffectsSection,
+  normalizeExtraFonts,
+  normalizeIconsSection,
+  STARTER_THEME_V2_JSON,
+  themeToSource as serializeCustomThemeSource,
+} from './themeStudio';
+
+export {
+  ACTIVE_PIP_OPTIONS,
+  BRAND_BADGE_OPTIONS,
+  computeContrastRatio,
+  DECOR_TYPE_OPTIONS,
+  EFFECT_PRESET_OPTIONS,
+  FONT_PRESETS,
+  ICON_SHAPE_OPTIONS,
+  ICON_STYLE_OPTIONS,
+  LIKED_ICON_OPTIONS,
+  NAV_PACK_OPTIONS,
+  resizeImageToThemeIcon,
+  themeToJson,
+  themeToSource,
+} from './themeStudio';
+
 // Rainbow accent themes + Dark/Light/Auto mode + custom imported themes + seasonal-effects toggle.
 export interface ThemePreset {
   id: string;
@@ -20,7 +46,7 @@ export const DOOMSDAY_THEME_ID = `${CUSTOM_THEME_PREFIX}doomsday`;
 const BUILTIN_CUSTOM_SOURCES = [
   {
     format: 'freq-theme',
-    version: 1,
+    version: 2,
     id: 'cherry-blossom',
     name: 'Cherry Blossom',
     author: 'FreQ',
@@ -59,6 +85,27 @@ const BUILTIN_CUSTOM_SOURCES = [
       card: '22px',
       pill: '9999px',
     },
+    effects: {
+      preset: 'sakura',
+      colors: ['#ff9ec4', '#ffc5dc', '#f472b6', '#ffdeeb'],
+      density: 1,
+      speed: 1,
+    },
+    decor: {
+      type: 'sakura',
+      petalColor: '#f48fb1',
+      accentColor: '#fce4ec',
+      branchColor: '#6d3b4e',
+      opacity: 0.9,
+    },
+    icons: {
+      style: 'soft',
+      shape: 'pill',
+      navPack: 'floral',
+      brandBadge: 'cherry',
+      likedIcon: 'heart',
+      activePip: 'flower',
+    },
     tokens: {
       '--accent-vivid': '#d92672',
       '--accent-pop-rgb': '217, 38, 114',
@@ -69,7 +116,7 @@ const BUILTIN_CUSTOM_SOURCES = [
   },
   {
     format: 'freq-theme',
-    version: 1,
+    version: 2,
     id: 'cherry-blossom-dark',
     name: 'Cherry Blossom Night',
     author: 'FreQ',
@@ -108,6 +155,27 @@ const BUILTIN_CUSTOM_SOURCES = [
       card: '22px',
       pill: '9999px',
     },
+    effects: {
+      preset: 'sakura',
+      colors: ['#ff85b8', '#ffb3d1', '#ffd6e8', '#e879f9'],
+      density: 1,
+      speed: 0.95,
+    },
+    decor: {
+      type: 'sakura',
+      petalColor: '#ff7fb3',
+      accentColor: '#ffd6e8',
+      branchColor: '#4c263b',
+      opacity: 0.88,
+    },
+    icons: {
+      style: 'soft',
+      shape: 'pill',
+      navPack: 'floral',
+      brandBadge: 'cherry',
+      likedIcon: 'heart',
+      activePip: 'flower',
+    },
     tokens: {
       '--accent-vivid': '#ff85b8',
       '--accent-pop-rgb': '255, 133, 184',
@@ -118,7 +186,7 @@ const BUILTIN_CUSTOM_SOURCES = [
   },
   {
     format: 'freq-theme',
-    version: 1,
+    version: 2,
     id: 'doomsday',
     name: 'Doomsday',
     author: 'FreQ',
@@ -156,6 +224,27 @@ const BUILTIN_CUSTOM_SOURCES = [
       xl: '14px',
       card: '14px',
       pill: '9999px',
+    },
+    effects: {
+      preset: 'doomsday',
+      colors: ['#ff5e36', '#ff8b60', '#fbbf24', '#78716c'],
+      density: 1.05,
+      speed: 1.05,
+    },
+    decor: {
+      type: 'embers',
+      petalColor: '#ff5e36',
+      accentColor: '#fbbf24',
+      branchColor: '#442419',
+      opacity: 0.78,
+    },
+    icons: {
+      style: 'bold',
+      shape: 'sharp',
+      navPack: 'hazard',
+      brandBadge: 'flame',
+      likedIcon: 'flame',
+      activePip: 'diamond',
     },
     tokens: {
       '--accent-vivid': '#ff754f',
@@ -231,6 +320,10 @@ export interface CustomThemeFontsInput {
   sans?: string;
   display?: string;
   serif?: string;
+  mono?: string;
+  scale?: number;
+  headingWeight?: number;
+  letterSpacing?: string;
 }
 
 export interface CustomThemeRadiusInput {
@@ -242,11 +335,70 @@ export interface CustomThemeRadiusInput {
   pill?: string;
 }
 
-export interface CustomTheme {
-  /** Always prefixed with "custom:". */
-  id: string;
-  /** Slug part of the id, also the raw "id" field in the theme file. */
-  slug: string;
+export type CustomThemeEffectPreset =
+  | 'none'
+  | 'sakura'
+  | 'flowers'
+  | 'leaves'
+  | 'snow'
+  | 'stars'
+  | 'hearts'
+  | 'confetti'
+  | 'doomsday'
+  | 'notes';
+
+export type CustomThemeDecorType = 'none' | 'sakura' | 'roses' | 'leaves' | 'stars' | 'embers';
+export type CustomIconStyle = 'default' | 'soft' | 'bold' | 'duotone';
+export type CustomIconShape = 'rounded' | 'pill' | 'sharp';
+export type CustomNavIconPack = 'default' | 'floral' | 'celestial' | 'minimal' | 'hazard';
+export type CustomBrandBadge =
+  | 'freq'
+  | 'flower'
+  | 'cherry'
+  | 'heart'
+  | 'star'
+  | 'flame'
+  | 'sparkles'
+  | 'gem'
+  | 'custom';
+export type CustomLikedIcon = 'heart' | 'flower' | 'cherry' | 'star' | 'flame' | 'music' | 'sparkles' | 'gem';
+export type CustomActivePip = 'bar' | 'flower' | 'heart' | 'star' | 'spark' | 'diamond';
+
+export interface CustomThemeEffects {
+  preset?: CustomThemeEffectPreset;
+  colors?: string[];
+  density?: number;
+  speed?: number;
+}
+
+export interface CustomThemeDecor {
+  type?: CustomThemeDecorType;
+  petalColor?: string;
+  accentColor?: string;
+  branchColor?: string;
+  opacity?: number;
+}
+
+export interface CustomThemeIcons {
+  style?: CustomIconStyle;
+  shape?: CustomIconShape;
+  navPack?: CustomNavIconPack;
+  brandBadge?: CustomBrandBadge;
+  likedIcon?: CustomLikedIcon;
+  activePip?: CustomActivePip;
+  tint?: string;
+  customBrandImage?: string;
+}
+
+export interface CustomThemeAtmosphere {
+  glassBlur?: string;
+  ambient?: boolean;
+}
+
+export interface CustomThemeSource {
+  format: 'freq-theme';
+  version: 1 | 2;
+  id?: string;
   name: string;
   author?: string;
   description?: string;
@@ -254,6 +406,31 @@ export interface CustomTheme {
   colors: CustomThemeColorsInput;
   fonts?: CustomThemeFontsInput;
   radius?: CustomThemeRadiusInput;
+  effects?: CustomThemeEffects;
+  decor?: CustomThemeDecor;
+  icons?: CustomThemeIcons;
+  atmosphere?: CustomThemeAtmosphere;
+  tokens?: Record<string, string>;
+}
+
+export interface CustomTheme {
+  /** Always prefixed with "custom:". */
+  id: string;
+  /** Slug part of the id, also the raw "id" field in the theme file. */
+  slug: string;
+  /** Theme format revision (1 or 2). */
+  version?: 1 | 2;
+  name: string;
+  author?: string;
+  description?: string;
+  appearance: CustomThemeAppearance;
+  colors: CustomThemeColorsInput;
+  fonts?: CustomThemeFontsInput;
+  radius?: CustomThemeRadiusInput;
+  effects?: CustomThemeEffects;
+  decor?: CustomThemeDecor;
+  icons?: CustomThemeIcons;
+  atmosphere?: CustomThemeAtmosphere;
   tokens?: Record<string, string>;
 }
 
@@ -387,7 +564,23 @@ const OPTIONAL_COLOR_KEYS = [
   'warm',
 ] as const;
 const ALL_COLOR_KEYS = new Set<string>([...REQUIRED_COLOR_KEYS, ...OPTIONAL_COLOR_KEYS]);
-const TOP_LEVEL_KEYS = new Set(['format', 'version', 'id', 'name', 'author', 'description', 'appearance', 'colors', 'fonts', 'radius', 'tokens']);
+const TOP_LEVEL_KEYS = new Set([
+  'format',
+  'version',
+  'id',
+  'name',
+  'author',
+  'description',
+  'appearance',
+  'colors',
+  'fonts',
+  'radius',
+  'effects',
+  'decor',
+  'icons',
+  'atmosphere',
+  'tokens',
+]);
 const RADIUS_KEYS = ['sm', 'md', 'lg', 'xl', 'card', 'pill'] as const;
 
 type TokenKind = 'color' | 'rgb' | 'length' | 'font';
@@ -442,6 +635,9 @@ const TOKEN_ALLOWLIST: Record<string, TokenKind> = {
   '--font-sans': 'font',
   '--font-display': 'font',
   '--font-serif': 'font',
+  '--font-mono': 'font',
+  '--icon-accent': 'color',
+  '--icon-btn-radius': 'length',
   '--glass-blur': 'length',
   '--sidebar-width': 'length',
   '--playerbar-height': 'length',
@@ -542,14 +738,14 @@ function normalizeThemeSource(raw: unknown): CustomTheme {
 
   for (const key of Object.keys(src)) {
     if (!TOP_LEVEL_KEYS.has(key)) {
-      fail(`Unknown top-level field "${key}". Allowed: format, version, id, name, author, description, appearance, colors, fonts, radius, tokens.`);
+      fail(`Unknown top-level field "${key}". Allowed: format, version, id, name, author, description, appearance, colors, fonts, radius, effects, decor, icons, atmosphere, tokens.`);
     }
   }
   if (src.format !== 'freq-theme') {
     fail('Not a FreQ theme file: "format" must be "freq-theme".');
   }
-  if (src.version !== 1) {
-    fail(src.version === undefined ? 'Missing "version" (expected 1).' : `Unsupported theme version ${String(src.version)} (expected 1).`);
+  if (src.version !== 1 && src.version !== 2) {
+    fail(src.version === undefined ? 'Missing "version" (expected 1 or 2).' : `Unsupported theme version ${String(src.version)} (expected 1 or 2).`);
   }
   if (typeof src.name !== 'string' || !src.name.trim()) fail('name is required (1-60 characters).');
   const name = src.name.trim();
@@ -595,17 +791,32 @@ function normalizeThemeSource(raw: unknown): CustomTheme {
 
   let fonts: CustomThemeFontsInput | undefined;
   if (src.fonts !== undefined && src.fonts !== null) {
-    if (!isPlainObject(src.fonts)) fail('fonts must be an object with optional sans, display and serif font stacks.');
+    if (!isPlainObject(src.fonts)) fail('fonts must be an object with font stacks and optional scale, headingWeight or letterSpacing.');
     const fontRaw = src.fonts as Record<string, unknown>;
     const fontsOut: CustomThemeFontsInput = {};
     for (const key of Object.keys(fontRaw)) {
-      if (key !== 'sans' && key !== 'display' && key !== 'serif') {
-        fail(`Unknown fonts key "${key}". Use sans, display or serif.`);
+      if (
+        key !== 'sans' &&
+        key !== 'display' &&
+        key !== 'serif' &&
+        key !== 'mono' &&
+        key !== 'scale' &&
+        key !== 'headingWeight' &&
+        key !== 'letterSpacing'
+      ) {
+        fail(`Unknown fonts key "${key}". Use sans, display, serif, mono, scale, headingWeight or letterSpacing.`);
       }
-      const value = fontRaw[key];
-      if (value === undefined || value === null || value === '') continue;
-      fontsOut[key as keyof CustomThemeFontsInput] = validateFontStack(value, `fonts.${key}`);
+      if (key === 'sans' || key === 'display' || key === 'serif') {
+        const value = fontRaw[key];
+        if (value === undefined || value === null || value === '') continue;
+        fontsOut[key] = validateFontStack(value, `fonts.${key}`);
+      }
     }
+    const extraFonts = normalizeExtraFonts(fontRaw, validateFontStack);
+    if (extraFonts.mono !== undefined) fontsOut.mono = extraFonts.mono;
+    if (extraFonts.scale !== undefined) fontsOut.scale = extraFonts.scale;
+    if (extraFonts.headingWeight !== undefined) fontsOut.headingWeight = extraFonts.headingWeight;
+    if (extraFonts.letterSpacing !== undefined) fontsOut.letterSpacing = extraFonts.letterSpacing;
     if (Object.keys(fontsOut).length) fonts = fontsOut;
   }
 
@@ -640,10 +851,26 @@ function normalizeThemeSource(raw: unknown): CustomTheme {
     if (Object.keys(tokensOut).length) tokens = tokensOut;
   }
 
+  const effects = normalizeEffectsSection(src.effects === null ? undefined : src.effects, normalizeColorField);
+  const decor = normalizeDecorSection(src.decor === null ? undefined : src.decor, normalizeColorField);
+  const icons = normalizeIconsSection(src.icons === null ? undefined : src.icons, normalizeColorField);
+  const atmosphere = normalizeAtmosphereSection(src.atmosphere === null ? undefined : src.atmosphere);
+
   const slug = normalizeThemeId(src.id, name);
+  const hasV2Sections = !!(
+    effects ||
+    decor ||
+    icons ||
+    atmosphere ||
+    fonts?.mono ||
+    fonts?.scale !== undefined ||
+    fonts?.headingWeight !== undefined ||
+    fonts?.letterSpacing !== undefined
+  );
   const theme: CustomTheme = {
     id: `${CUSTOM_THEME_PREFIX}${slug}`,
     slug,
+    version: src.version === 2 || hasV2Sections ? 2 : 1,
     name,
     appearance,
     colors,
@@ -652,6 +879,10 @@ function normalizeThemeSource(raw: unknown): CustomTheme {
   if (description) theme.description = description;
   if (fonts) theme.fonts = fonts;
   if (radius) theme.radius = radius;
+  if (effects) theme.effects = effects;
+  if (decor) theme.decor = decor;
+  if (icons) theme.icons = icons;
+  if (atmosphere) theme.atmosphere = atmosphere;
   if (tokens) theme.tokens = tokens;
   return theme;
 }
@@ -659,7 +890,7 @@ function normalizeThemeSource(raw: unknown): CustomTheme {
 /** Parse and strictly validate a .freq-theme.json file. Throws a readable Error on failure. */
 export function parseCustomThemeFile(text: string): CustomTheme {
   if (typeof text !== 'string' || !text.trim()) fail('The theme file is empty.');
-  if (text.length > 200_000) fail('Theme file is too large (max 200 KB).');
+  if (text.length > 260_000) fail('Theme file is too large (max 260 KB).');
   let raw: unknown;
   try {
     raw = JSON.parse(text.replace(/^\uFEFF/, ''));
@@ -667,23 +898,6 @@ export function parseCustomThemeFile(text: string): CustomTheme {
     fail('That file is not valid JSON. Check for missing commas, quotes or braces.');
   }
   return normalizeThemeSource(raw);
-}
-
-function themeToSource(theme: CustomTheme): Record<string, unknown> {
-  const out: Record<string, unknown> = {
-    format: 'freq-theme',
-    version: 1,
-    id: theme.slug,
-    name: theme.name,
-    appearance: theme.appearance,
-    colors: theme.colors,
-  };
-  if (theme.author) out.author = theme.author;
-  if (theme.description) out.description = theme.description;
-  if (theme.fonts) out.fonts = theme.fonts;
-  if (theme.radius) out.radius = theme.radius;
-  if (theme.tokens) out.tokens = theme.tokens;
-  return out;
 }
 
 function readCustomThemes(): CustomTheme[] {
@@ -710,7 +924,7 @@ function readCustomThemes(): CustomTheme[] {
 }
 
 function writeCustomThemes(themes: CustomTheme[]) {
-  const json = JSON.stringify(themes.map(themeToSource));
+  const json = JSON.stringify(themes.map(serializeCustomThemeSource));
   try {
     localStorage.setItem(CUSTOM_THEMES_KEY, json);
   } catch {}
@@ -750,25 +964,7 @@ export function deleteCustomTheme(id: string): boolean {
   return true;
 }
 
-export const STARTER_THEME_JSON = JSON.stringify(
-  {
-    format: 'freq-theme',
-    version: 1,
-    id: 'my-theme',
-    name: 'My Theme',
-    author: 'You',
-    description: 'Describe the mood of your theme here.',
-    appearance: 'dark',
-    colors: {
-      background: '#0b0d12',
-      surface: '#151923',
-      text: '#eef1f7',
-      accent: '#7c9cff',
-    },
-  },
-  null,
-  2
-);
+export const STARTER_THEME_JSON = STARTER_THEME_V2_JSON;
 
 interface ResolvedPalette {
   background: RGBA;
@@ -918,6 +1114,19 @@ function buildCustomCssVars(theme: CustomTheme, p: ResolvedPalette): Record<stri
   }
   if (theme.fonts?.display) vars['--font-display'] = theme.fonts.display;
   if (theme.fonts?.serif) vars['--font-serif'] = theme.fonts.serif;
+  if (theme.fonts?.mono) vars['--font-mono'] = theme.fonts.mono;
+  if (theme.fonts?.scale !== undefined) vars['--font-scale'] = String(theme.fonts.scale);
+  if (theme.fonts?.headingWeight !== undefined) vars['--heading-weight'] = String(theme.fonts.headingWeight);
+  if (theme.fonts?.letterSpacing) vars['--heading-tracking'] = theme.fonts.letterSpacing;
+
+  if (theme.atmosphere?.glassBlur) vars['--glass-blur'] = theme.atmosphere.glassBlur;
+
+  const iconStyle = theme.icons?.style || 'default';
+  const iconShape = theme.icons?.shape || 'rounded';
+  vars['--icon-stroke'] = iconStyle === 'soft' ? '1.5' : iconStyle === 'bold' ? '2.35' : '1.9';
+  vars['--icon-fill-opacity'] = iconStyle === 'duotone' ? '0.24' : '0';
+  vars['--icon-btn-radius'] = iconShape === 'pill' ? '9999px' : iconShape === 'sharp' ? '5px' : '11px';
+  if (theme.icons?.tint) vars['--icon-accent'] = theme.icons.tint;
 
   if (theme.radius) {
     if (theme.radius.sm) vars['--radius-sm'] = theme.radius.sm;
@@ -948,6 +1157,11 @@ function clearCustomProps(root: HTMLElement) {
   appliedCustomProps = [];
   root.removeAttribute('data-custom-theme');
   root.removeAttribute('data-custom-appearance');
+  root.removeAttribute('data-icon-style');
+  root.removeAttribute('data-icon-shape');
+  root.removeAttribute('data-icon-pack');
+  root.removeAttribute('data-active-pip');
+  root.removeAttribute('data-ambient');
 }
 
 function customToPreset(theme: CustomTheme): ThemePreset {
@@ -970,6 +1184,11 @@ function applyCustomTheme(theme: CustomTheme, root: HTMLElement) {
 
   root.setAttribute('data-custom-theme', 'true');
   root.setAttribute('data-custom-appearance', theme.appearance);
+  root.setAttribute('data-icon-style', theme.icons?.style || 'default');
+  root.setAttribute('data-icon-shape', theme.icons?.shape || 'rounded');
+  root.setAttribute('data-icon-pack', theme.icons?.navPack || 'default');
+  root.setAttribute('data-active-pip', theme.icons?.activePip || 'bar');
+  root.setAttribute('data-ambient', theme.atmosphere?.ambient === false ? 'off' : 'on');
   root.setAttribute('data-accent', theme.id);
   root.setAttribute('data-mode', 'custom');
   root.style.colorScheme = theme.appearance;
@@ -983,6 +1202,11 @@ function applyCustomTheme(theme: CustomTheme, root: HTMLElement) {
   try {
     void (window as any).electronAPI?.setColorMode?.(theme.appearance);
   } catch {}
+}
+
+export function getActiveCustomTheme(): CustomTheme | null {
+  const id = getThemeId();
+  return id.startsWith(CUSTOM_THEME_PREFIX) ? getCustomTheme(id) : null;
 }
 
 export function getThemePreset(id: string): ThemePreset {
@@ -1249,20 +1473,38 @@ function seedBuiltinCustomThemes() {
     const raw = localStorage.getItem(SEEDED_CUSTOM_THEMES_KEY);
     const parsed = raw ? JSON.parse(raw) : [];
     const seeded: string[] = Array.isArray(parsed) ? parsed : [];
-    const pending = BUILTIN_CUSTOM_SOURCES.filter(s => !seeded.includes(s.id));
-    if (pending.length === 0) return;
-
     const existing = readCustomThemes();
     const merged = [...existing];
-    for (const src of pending) {
+    let changed = false;
+
+    for (const src of BUILTIN_CUSTOM_SOURCES) {
       const theme = normalizeThemeSource(src);
-      if (!merged.some(t => t.id === theme.id)) {
+      const existingIdx = merged.findIndex(t => t.id === theme.id);
+      const alreadySeeded = seeded.includes(src.id);
+      if (!alreadySeeded && existingIdx === -1) {
         merged.push(theme);
+        seeded.push(src.id);
+        changed = true;
+      } else if (existingIdx !== -1) {
+        // Upgrade untouched built-in v1 seeds so they receive declarative effects, decor, and icons.
+        const current = merged[existingIdx];
+        if (current.author === 'FreQ' && !current.effects && !current.decor && !current.icons) {
+          merged[existingIdx] = theme;
+          changed = true;
+        }
+        if (!alreadySeeded) {
+          seeded.push(src.id);
+          changed = true;
+        }
+      } else if (!alreadySeeded) {
+        seeded.push(src.id);
+        changed = true;
       }
-      seeded.push(src.id);
     }
-    writeCustomThemes(merged);
-    localStorage.setItem(SEEDED_CUSTOM_THEMES_KEY, JSON.stringify(seeded));
+    if (changed) {
+      writeCustomThemes(merged);
+      localStorage.setItem(SEEDED_CUSTOM_THEMES_KEY, JSON.stringify(seeded));
+    }
 
     if (!localStorage.getItem(STORAGE_KEY)) {
       localStorage.setItem(STORAGE_KEY, CHERRY_BLOSSOM_THEME_ID);

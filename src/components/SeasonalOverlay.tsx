@@ -2,10 +2,12 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   CHERRY_BLOSSOM_DARK_THEME_ID,
   CHERRY_BLOSSOM_THEME_ID,
+  CustomTheme,
   DOOMSDAY_THEME_ID,
   MODE_EVENT,
   SEASONAL_EVENT,
   THEME_EVENT,
+  getActiveCustomTheme,
   getSeasonalEnabled,
   getThemeId,
   resolveColorMode,
@@ -136,6 +138,7 @@ function detectIsLightSurface(): boolean {
 export const SeasonalOverlay: React.FC<SeasonalOverlayProps> = React.memo(({ onGreet }) => {
   const { season, preview } = useActiveSeason();
   const [themeId, setThemeId] = useState<string>(() => getThemeId());
+  const [customTheme, setCustomTheme] = useState<CustomTheme | null>(() => getActiveCustomTheme());
   const [enabled, setEnabled] = useState<boolean>(() => getSeasonalEnabled());
   const [isLight, setIsLight] = useState<boolean>(() => detectIsLightSurface());
   const [reducedMotion, setReducedMotion] = useState<boolean>(() => {
@@ -157,6 +160,7 @@ export const SeasonalOverlay: React.FC<SeasonalOverlayProps> = React.memo(({ onG
     const onMode = () => setIsLight(detectIsLightSurface());
     const onTheme = () => {
       setThemeId(getThemeId());
+      setCustomTheme(getActiveCustomTheme());
       setIsLight(detectIsLightSurface());
     };
     window.addEventListener(SEASONAL_EVENT, onToggle);
@@ -179,22 +183,50 @@ export const SeasonalOverlay: React.FC<SeasonalOverlayProps> = React.memo(({ onG
   }, []);
 
   const previewActive = !!preview && preview !== 'off';
-  const sakuraActive =
-    (themeId === CHERRY_BLOSSOM_THEME_ID || themeId === CHERRY_BLOSSOM_DARK_THEME_ID) &&
-    preview !== 'off' &&
-    !previewActive;
-  const doomsdayActive = themeId === DOOMSDAY_THEME_ID && preview !== 'off' && !previewActive;
-  const themeOverlayActive = sakuraActive || doomsdayActive;
-  const activeOverlay = sakuraActive
-    ? { id: 'sakura', name: 'Cherry Blossom', effect: 'sakura' as SeasonalEffectId, decor: 'sakura' as const }
-    : doomsdayActive
-      ? { id: 'doomsday', name: 'Doomsday', effect: 'doomsday' as SeasonalEffectId, decor: undefined }
-      : season
-        ? { id: season.id, name: season.name, effect: season.effect as SeasonalEffectId, decor: season.decor }
-        : null;
+  const customEffects =
+    customTheme?.effects ??
+    (themeId === CHERRY_BLOSSOM_THEME_ID || themeId === CHERRY_BLOSSOM_DARK_THEME_ID
+      ? { preset: 'sakura' as const }
+      : themeId === DOOMSDAY_THEME_ID
+        ? { preset: 'doomsday' as const }
+        : undefined);
+  const customDecor =
+    customTheme?.decor ??
+    (themeId === CHERRY_BLOSSOM_THEME_ID || themeId === CHERRY_BLOSSOM_DARK_THEME_ID
+      ? { type: 'sakura' as const }
+      : undefined);
+  const hasCustomEffect = !!customEffects?.preset && customEffects.preset !== 'none';
+  const hasCustomDecor = !!customDecor?.type && customDecor.type !== 'none';
+  const themeOverlayActive = (hasCustomEffect || hasCustomDecor) && preview !== 'off' && !previewActive;
+
+  const activeOverlay = themeOverlayActive
+    ? {
+        id: customTheme?.slug || 'custom',
+        name: customTheme?.name || 'Custom Theme',
+        effect: hasCustomEffect ? (customEffects!.preset as SeasonalEffectId) : undefined,
+        decor: hasCustomDecor ? customDecor : undefined,
+        customColors: customEffects?.colors,
+        density: customEffects?.density ?? 1,
+        speed: customEffects?.speed ?? 1,
+      }
+    : season
+      ? {
+          id: season.id,
+          name: season.name,
+          effect: season.effect as SeasonalEffectId,
+          decor: season.decor,
+          customColors: undefined,
+          density: 1,
+          speed: 1,
+        }
+      : null;
+
   const showing = !!activeOverlay && (enabled || themeOverlayActive || previewActive) && !hyperMode && !lowPower;
-  const particlesOn = showing && !reducedMotion && !batterySaver;
+  const particlesOn = showing && !!activeOverlay?.effect && !reducedMotion && !batterySaver;
   const effect = activeOverlay?.effect;
+  const customColorsKey = activeOverlay?.customColors?.join('|') ?? '';
+  const densityMul = activeOverlay?.density ?? 1;
+  const speedMul = activeOverlay?.speed ?? 1;
 
   // One friendly toast per holiday per year (skipped for custom theme overlays & dev previews).
   useEffect(() => {
@@ -222,7 +254,9 @@ export const SeasonalOverlay: React.FC<SeasonalOverlayProps> = React.memo(({ onG
     if (!canvas || !ctx) return;
 
     const def = EFFECTS[effect];
-    const palettes = def.colors(isLight);
+    const palettes = activeOverlay?.customColors?.length
+      ? [activeOverlay.customColors]
+      : def.colors(isLight);
     let W = window.innerWidth;
     let H = window.innerHeight;
     let dpr = 1;
@@ -247,7 +281,7 @@ export const SeasonalOverlay: React.FC<SeasonalOverlayProps> = React.memo(({ onG
       const sprite = getSprite(spec.kind, color, size, dpr);
       // Bigger particles read as nearer: faster and more opaque.
       const depth = t;
-      const speed = lerp(layer.speed[0], layer.speed[1], 0.15 + 0.85 * depth) * rand(0.9, 1.1);
+      const speed = lerp(layer.speed[0], layer.speed[1], 0.15 + 0.85 * depth) * rand(0.9, 1.1) * speedMul;
       const spinning = (spec.spin ?? 0) >= 0.9;
       const p: Particle = {
         layer: li,
@@ -308,8 +342,11 @@ export const SeasonalOverlay: React.FC<SeasonalOverlayProps> = React.memo(({ onG
       }
     };
 
-    const targetCount = (layer: Layer) =>
-      Math.min(layer.max, Math.max(layer.min, Math.floor((W * H) / layer.divisor)));
+    const targetCount = (layer: Layer) => {
+      const scaledMin = Math.max(2, Math.round(layer.min * densityMul));
+      const scaledMax = Math.max(scaledMin, Math.round(layer.max * densityMul));
+      return Math.min(scaledMax, Math.max(scaledMin, Math.floor(((W * H) / layer.divisor) * densityMul)));
+    };
 
     const fill = () => {
       def.layers.forEach((layer, li) => {
@@ -455,7 +492,7 @@ export const SeasonalOverlay: React.FC<SeasonalOverlayProps> = React.memo(({ onG
       document.removeEventListener('visibilitychange', onVisibility);
       clearSpriteCache();
     };
-  }, [particlesOn, effect, isLight]);
+  }, [particlesOn, effect, isLight, customColorsKey, densityMul, speedMul]);
 
   if (!showing || !activeOverlay) return null;
 
@@ -466,7 +503,9 @@ export const SeasonalOverlay: React.FC<SeasonalOverlayProps> = React.memo(({ onG
       `}</style>
       {particlesOn && <canvas ref={canvasRef} style={{ display: 'block', width: '100%', height: '100%' }} />}
       {activeOverlay.decor === 'christmas' && <ChristmasDecor isLight={isLight} />}
-      {activeOverlay.decor === 'sakura' && <SakuraDecor isLight={isLight} />}
+      {typeof activeOverlay.decor === 'object' && activeOverlay.decor && (
+        <SakuraDecor isLight={isLight} decor={activeOverlay.decor} />
+      )}
     </div>
   );
 });

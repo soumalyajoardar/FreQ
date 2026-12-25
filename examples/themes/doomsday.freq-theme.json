@@ -1,6 +1,6 @@
 {
   "format": "freq-theme",
-  "version": 1,
+  "version": 2,
   "id": "doomsday",
   "name": "Doomsday",
   "author": "FreQ",
@@ -38,6 +38,27 @@
     "xl": "14px",
     "card": "14px",
     "pill": "9999px"
+  },
+  "effects": {
+    "preset": "doomsday",
+    "colors": ["#ff5e36", "#ff8b60", "#fbbf24", "#78716c"],
+    "density": 1.05,
+    "speed": 1.05
+  },
+  "decor": {
+    "type": "embers",
+    "petalColor": "#ff5e36",
+    "accentColor": "#fbbf24",
+    "branchColor": "#442419",
+    "opacity": 0.78
+  },
+  "icons": {
+    "style": "bold",
+    "shape": "sharp",
+    "navPack": "hazard",
+    "brandBadge": "flame",
+    "likedIcon": "flame",
+    "activePip": "diamond"
   },
   "tokens": {
     "--accent-vivid": "#ff754f",

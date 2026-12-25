@@ -1,279 +1,193 @@
-# FreQ Custom Themes
+# FreQ Custom Themes (v2)
 
-FreQ can import a single JSON theme file and restyle the **whole app** — canvas, surfaces, text, accent colour, typography, corner radii and fine-grained theme tokens. Imported themes work in **FreQ Desktop on Windows**.
+Anyone can customise **FreQ** with a single `.freq-theme.json` file **or** directly inside **Settings -> Appearance -> Custom themes -> Customize / Create theme**.
 
-The importer is strict on purpose: every field is validated before anything is applied, and unknown keys are rejected so typos are caught immediately. No arbitrary CSS is ever accepted.
+Themes support full customisation across **colours**, **falling/rising particles**, **corner flowers & artwork**, **typography & scale**, **icon packs & custom brand badges**, **glass blur**, and **corner radii**, while staying 100% compatible with original `version: 1` theme files.
 
-## Import a theme in FreQ
+---
 
-1. Open **Settings → Custom themes**.
-2. Click **Copy starter JSON** (optional) and give it to Claude with a description of the look you want.
-3. Save Claude's reply as a `.json` file (for example `ember-dusk.freq-theme.json`).
-4. Click **Import theme file** and choose the file. The theme is validated, saved and applied immediately.
-5. Pick between imported themes by clicking their preview card. Delete with the trash button (there is an inline confirmation).
+## Import, customise, or export in FreQ
 
-Notes:
+1. Open **Settings -> Appearance -> Custom themes**.
+2. Click **Create theme** (or click the **Customize** icon on any imported theme) to interactively edit colours, flowers/particles, fonts, icons, or upload a small custom PNG/WebP icon badge, with a live WCAG contrast meter.
+3. Click **Import theme file** to load any `.freq-theme.json` file.
+4. Click **Export** on any custom theme card to save a shareable `.freq-theme.json` file.
 
-- Importing a theme with the same `id` replaces the existing theme.
-- Imported themes are stored on this device in app storage, so they persist across restarts.
-- While a custom theme is active it controls its own `dark` or `light` appearance, so the **Dark / Light / Auto** buttons are locked. Pick any built-in accent colour to leave the custom theme and unlock those buttons.
-- Deleting the active custom theme falls back to the default built-in **Violet** accent.
-- A **built-in** accent theme remains an accent-only theme (it does not override surfaces, fonts or radii). Only custom themes restyle everything.
-
-## Claude prompt
-
-Paste this into Claude together with a description of the mood, palette or brand you want:
-
-```text
-You are designing a FreQ custom theme file (format "freq-theme", version 1).
-Return ONLY a single valid JSON object — no markdown fences, no commentary.
-
-Follow this exact schema:
-{
-  "format": "freq-theme",
-  "version": 1,
-  "id": "kebab-case-slug",
-  "name": "Theme Name",
-  "author": "Optional",
-  "description": "One short sentence about the mood",
-  "appearance": "dark",
-  "colors": {
-    "background": "#0b0d12",
-    "surface": "#151923",
-    "text": "#eef1f7",
-    "accent": "#7c9cff"
-  },
-  "fonts": { "sans": "\"Inter Variable\", \"Segoe UI\", sans-serif" },
-  "radius": { "card": "20px" },
-  "tokens": {}
-}
-
-Rules:
-- Required: format="freq-theme", version=1, id, name, colors.background, colors.surface, colors.text, colors.accent.
-- appearance is "dark" or "light" (default "dark"). For dark, use dark canvas/surface and light text. For light, use light canvas/surface and dark text. Keep body text contrast >= 4.5:1 and accent legible on both background and surface.
-- Colours must be hex (#rgb, #rrggbb, or #rrggbbaa where alpha is allowed), rgb()/rgba(), or hsl()/hsla(). Named colours, var() and currentColor are not accepted. background, surface, text and accent must be opaque.
-- Optional colours: backgroundDeep, backgroundElevated, surfaceElevated, surfaceFloating, textStrong, textSecondary, textMuted, accentInk, accentAlt, accentThird, line, lineStrong, danger, warm. Only line, lineStrong and surfaceFloating may be translucent.
-- Optional fonts: sans, display, serif (font stacks only — letters, numbers, spaces, quotes, commas, dots, underscores, plus, hyphens; no URLs or CSS functions).
-- Optional radius: sm, md, lg, xl, card, pill (simple lengths like "0", "10px", "0.75rem", "9999px").
-- Optional tokens may only use the allowlisted FreQ CSS variables from docs/CUSTOM-THEMES.md, with valid values for each token type. Omit tokens if not needed.
-- No extra keys anywhere.
-
-Design a cohesive theme and output the JSON now.
-```
-
-You can also give Claude this document directly; it contains the complete spec, derivation rules and allowlist.
+---
 
 ## File format
 
-```json
+```jsonc
 {
   "format": "freq-theme",
-  "version": 1,
-  "id": "ember-dusk",
-  "name": "Ember Dusk",
-  "author": "FreQ",
-  "description": "Smouldering embers over a warm midnight canvas.",
-  "appearance": "dark",
+  "version": 2,
+  "id": "meadow-bloom",
+  "name": "Meadow Bloom",
+  "author": "You",
+  "description": "Soft botanical theme with blossoms, serif headings, and floral icons.",
+  "appearance": "light",
+
   "colors": {
-    "background": "#120d0d",
-    "surface": "#1b1413",
-    "text": "#f3e9e2",
-    "accent": "#ff7a45"
+    "background": "#fbf7f4",
+    "surface": "#fffcfb",
+    "text": "#24191b",
+    "accent": "#b43e6c",
+    "backgroundDeep": "#f2e7df",
+    "backgroundElevated": "#fffaf7",
+    "surfaceElevated": "#ffffff",
+    "surfaceFloating": "rgba(255, 250, 247, 0.94)",
+    "textStrong": "#140c0e",
+    "textSecondary": "#594246",
+    "textMuted": "#785e63",
+    "accentInk": "#ffffff",
+    "accentAlt": "#8b2f55",
+    "accentThird": "#db5c8d",
+    "line": "rgba(92, 42, 58, 0.11)",
+    "lineStrong": "rgba(92, 42, 58, 0.20)",
+    "danger": "#be123c",
+    "warm": "#a14807"
   },
+
   "fonts": {
     "sans": "\"Inter Variable\", \"Segoe UI\", sans-serif",
-    "display": "\"Instrument Serif\", Georgia, serif"
+    "display": "\"Instrument Serif\", Georgia, serif",
+    "serif": "\"Instrument Serif\", Georgia, serif",
+    "mono": "\"Cascadia Mono\", Consolas, monospace",
+    "scale": 1,
+    "headingWeight": 700,
+    "letterSpacing": "-0.025em"
   },
+
   "radius": {
-    "card": "20px"
+    "sm": "10px",
+    "md": "14px",
+    "lg": "20px",
+    "xl": "26px",
+    "card": "22px",
+    "pill": "9999px"
   },
-  "tokens": {}
+
+  "effects": {
+    "preset": "flowers",
+    "colors": ["#f472b6", "#fb7185", "#facc15", "#c084fc"],
+    "density": 1.0,
+    "speed": 0.95
+  },
+
+  "decor": {
+    "type": "roses",
+    "petalColor": "#f43f5e",
+    "accentColor": "#fde047",
+    "branchColor": "#15803d",
+    "opacity": 0.9
+  },
+
+  "icons": {
+    "style": "duotone",
+    "shape": "pill",
+    "navPack": "floral",
+    "brandBadge": "flower",
+    "likedIcon": "flower",
+    "activePip": "flower",
+    "tint": "#b43e6c"
+  },
+
+  "atmosphere": {
+    "glassBlur": "20px",
+    "ambient": true
+  },
+
+  "tokens": {
+    "--accent-glow": "rgba(180, 62, 108, 0.28)"
+  }
 }
 ```
-
-See [`examples/themes/ember-dusk.freq-theme.json`](../examples/themes/ember-dusk.freq-theme.json) for a fuller example.
 
 ### Top-level fields
 
-Allowed keys only: `format`, `version`, `id`, `name`, `author`, `description`, `appearance`, `colors`, `fonts`, `radius`, `tokens`.
-
-| Field | Required | Rules |
+| Field | Required | Notes |
 | --- | --- | --- |
-| `format` | yes | Must be exactly `"freq-theme"`. |
-| `version` | yes | Must be exactly `1`. |
-| `id` | yes* | Lowercase slug: 1–48 characters from `a–z`, `0–9`, `-`, `_`; must start with a letter or number. If omitted (or empty), a slug is derived from `name`. Stored internally as `custom:<id>`. |
-| `name` | yes | Non-empty string, 1–60 characters. |
-| `author` | no | String, up to 80 characters. |
-| `description` | no | String, up to 280 characters. |
-| `appearance` | no | `"dark"` or `"light"`; defaults to `"dark"`. |
-| `colors` | yes | Object; see below. |
-| `fonts` | no | Object with `sans`, `display`, `serif`; see below. |
-| `radius` | no | Object with `sm`, `md`, `lg`, `xl`, `card`, `pill`; see below. |
-| `tokens` | no | Object of allowlisted CSS-variable overrides (max 80 entries); see below. |
+| `format` | **yes** | Must be `"freq-theme"`. |
+| `version` | **yes** | `1` or `2`. |
+| `name` | **yes** | 1-60 characters. |
+| `appearance` | no | `"dark"` (default) or `"light"`. Controls surface highlights, glass opacity, and titlebar chrome. |
+| `id` | no | Lowercase slug `[a-z0-9-]`, max 48 chars. Derived from `name` if omitted. |
+| `author` | no | Max 80 chars. |
+| `description` | no | Max 280 chars. |
+| `colors` | **yes** | Colour palette (`background`, `surface`, `text`, `accent` required). |
+| `fonts` | no | Bundled/local font stacks plus `scale`, `headingWeight`, and `letterSpacing`. |
+| `radius` | no | Corner radii (`sm`, `md`, `lg`, `xl`, `card`, `pill`). |
+| `effects` | no | Falling/rising canvas particles (`preset`, `colors`, `density`, `speed`). |
+| `decor` | no | Corner botanical / celestial / ember artwork (`type`, `petalColor`, `accentColor`, `branchColor`, `opacity`). |
+| `icons` | no | App-wide icon packs, stroke weight, button shape, active nav marker, and brand badge / uploaded raster icon. |
+| `atmosphere` | no | `glassBlur` (`0px`–`44px`) and `ambient` glow toggle (`true`/`false`). |
+| `tokens` | no | Up to 80 allowlisted CSS custom properties. |
 
-\* Omit `id` to auto-derive it from `name`.
+---
 
-The whole file is capped at **200,000 characters** (about 200 KB). JSON may include a UTF-8 BOM.
+## Colours & contrast
 
-## Colours
+Required keys: `background`, `surface`, `text`, `accent`.
 
-`colors` accepts only these keys.
+Optional keys (auto-derived if omitted): `backgroundDeep`, `backgroundElevated`, `surfaceElevated`, `surfaceFloating`, `textStrong`, `textSecondary`, `textMuted`, `accentInk`, `accentAlt`, `accentThird`, `line`, `lineStrong`, `danger`, `warm`.
 
-**Required (all four must be opaque):**
+Accepted formats: `#rgb`, `#rrggbb`, `#rgba`, `#rrggbbaa`, `rgb()`, `rgba()`, `hsl()`, `hsla()`. Only `line`, `lineStrong`, and `surfaceFloating` accept translucency inside `colors`.
 
-| Key | What it controls |
-| --- | --- |
-| `background` | Main app canvas. |
-| `surface` | Panels, cards, dock and default raised surfaces. |
-| `text` | Primary text and icons. |
-| `accent` | Signal colour for active controls, highlights, lyrics, progress, glows. |
+Aim for at least **4.5:1** contrast on `text` vs `surface` and `accentInk` vs `accent` (checked live in the Theme Studio).
 
-**Optional:**
+---
 
-| Key | Alpha allowed? | What it controls |
+## Flowers & ambient effects (`effects` & `decor`)
+
+### `effects`
+
+| Key | Accepted values | Notes |
 | --- | --- | --- |
-| `backgroundDeep` | no | Deepest recessed background (full-screen player, gaps). |
-| `backgroundElevated` | no | Slightly lifted canvas (hero panel, elevated background areas). |
-| `surfaceElevated` | no | Raised cards, popovers, menus, option rows. |
-| `surfaceFloating` | **yes** | Floating glass/queue surfaces. |
-| `textStrong` | no | Headings and high-emphasis labels. |
-| `textSecondary` | no | Secondary labels, descriptions, inactive controls. |
-| `textMuted` | no | Meta text, hints, placeholders. |
-| `accentInk` | no | Text/icon colour placed **on top of** the accent fill. |
-| `accentAlt` | no | Alternate accent pairing (used for some accent variations). |
-| `accentThird` | no | Third accent pairing. |
-| `line` | **yes** | Hairline borders and dividers. |
-| `lineStrong` | **yes** | Stronger borders and separators. |
-| `danger` | no | Destructive/error foreground colour. |
-| `warm` | no | Warm highlight (some seasonal/editorial details). |
+| `preset` | `"none"`, `"sakura"`, `"flowers"`, `"leaves"`, `"snow"`, `"stars"`, `"hearts"`, `"confetti"`, `"doomsday"`, `"notes"` | Controls overlay particle physics and sprite shapes. |
+| `colors` | Array of 1–6 CSS colours | Overrides default particle tint palette. |
+| `density` | Number `0.25` – `2.0` | Multiplies particle count (default `1`). |
+| `speed` | Number `0.3` – `2.0` | Multiplies drift/fall speed (default `1`). |
 
-### Accepted colour syntax
+### `decor`
 
-- Hex: `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`
-- RGB: `rgb(124, 156, 255)`, `rgba(124, 156, 255, 0.5)`
-- HSL: `hsl(224, 100%, 74%)`, `hsl(224deg, 100%, 74%)`, `hsla(224, 100%, 74%, 0.5)`
+| Key | Accepted values | Notes |
+| --- | --- | --- |
+| `type` | `"none"`, `"sakura"`, `"roses"`, `"leaves"`, `"stars"`, `"embers"` | Renders subtle non-interactive artwork along the top-right and bottom-left corners. |
+| `petalColor` | CSS colour | Primary bloom / petal / wisp tint. |
+| `accentColor` | CSS colour | Blossom centre / spark highlight tint. |
+| `branchColor` | CSS colour | Stem / branch / stroke tint. |
+| `opacity` | Number `0.15` – `1.0` | Overall corner decor opacity (default `0.92`). |
 
-Hex and `rgb()`/`hsl()` values are normalised before storing. Not accepted: colour names (`red`, `white`), `transparent` (except in a colour-typed `tokens` entry), `var(...)`, `color-mix(...)`, space-separated modern syntax like `rgb(124 156 255)`, or alpha on fields that require opaque colours.
+---
 
-### Automatic derivation of omitted colours
+## Typography (`fonts`)
 
-Any omitted optional colour is derived from the four required colours. You only need to provide `background`, `surface`, `text` and `accent` for a complete theme. Blends mix in sRGB.
+Because FreQ runs offline under a strict Content-Security-Policy (`font-src 'self' data:`), use the bundled `"Inter Variable"` / `"Instrument Serif"` families or installed Windows fonts (`"Segoe UI"`, `"Segoe Print"`, `"Gabriola"`, `"Trebuchet MS"`, `"Georgia"`, `"Palatino Linotype"`, `"Cascadia Mono"`, `Consolas`).
 
-Let `light = appearance === "light"`.
-
-| Optional colour | Derived default |
+| Key | Notes |
 | --- | --- |
-| `backgroundDeep` | `background` mixed toward black: 5% (light) / 35% (dark). |
-| `backgroundElevated` | `background` mixed toward white (light, 75%) or `text` (dark, 6%). |
-| `surfaceElevated` | `surface` mixed toward white (light, 60%) or `text` (dark, 6%). |
-| `surfaceFloating` | `surfaceElevated` with alpha 0.94 (light) / 0.86 (dark). |
-| `textStrong` | `text` mixed toward black (light, 35%) or white (dark, 50%). |
-| `textSecondary` | `text` mixed toward `background`: 25% (light) / 36% (dark). |
-| `textMuted` | `text` mixed toward `background`: 42% (light) / 60% (dark). |
-| `accentAlt` | `accent` mixed toward black (light, 18%) or white (dark, 20%). |
-| `accentThird` | `accent` mixed toward black (light, 32%) or white (dark, 40%). |
-| `accentInk` | `#0b0b0e` or `#ffffff`, whichever has higher WCAG contrast against `accent`. |
-| `line` | `text` at alpha 0.10 (light) / 0.07 (dark). |
-| `lineStrong` | `text` at alpha 0.18 (light) / 0.13 (dark). |
-| `danger` | `#dc2626` (light) / `#f87171` (dark). |
-| `warm` | `#b45309` (light) / `#e9b872` (dark). |
+| `sans`, `display`, `serif`, `mono` | Quoted font stacks, max 200 chars; `;`, `{`, `}`, `url()` rejected. |
+| `scale` | Number `0.88` – `1.16`. Adjusts heading and editorial scale cleanly without breaking fixed toolbars. |
+| `headingWeight` | Number `400` – `900` (rounded to 50). Controls `.fq-h1` / `.fq-h2` / `.fq-h3` weight. |
+| `letterSpacing` | Length like `"-0.025em"` or `"0.02em"` (`--heading-tracking`). |
 
-Derived accent helpers: `--accent-glow` and `--accent-soft` use the accent colour at low alpha (0.34 / 0.20 on light, 0.22 / 0.12 dark). On light themes, translucent glass tokens are based on white; on dark themes they are based on `text`.
+---
 
-## Typography
+## Custom icons & brand badge (`icons`)
 
-```json
-"fonts": {
-  "sans": "\"Inter Variable\", \"Segoe UI\", sans-serif",
-  "display": "\"Instrument Serif\", Georgia, serif",
-  "serif": "\"Instrument Serif\", Georgia, serif"
-}
-```
-
-- `sans` sets the main UI font. If `display` is omitted, `display` also follows `sans`.
-- `display` overrides headings/display text; `serif` overrides serif text.
-- Each value must be 1–200 characters and may contain only letters, numbers, spaces, `_`, `.`, `,`, `'`, `"`, `+` and `-`.
-- Values are ordinary CSS font-family stacks. No `url(...)`, `@import`, `var(...)` or other CSS functions.
-- FreQ bundles **Inter Variable** and **Instrument Serif**. Other font names work only if installed on the device; always include sensible fallbacks such as `"Segoe UI", sans-serif` or `Georgia, serif`.
-
-## Corner radii
-
-```json
-"radius": {
-  "sm": "8px",
-  "md": "12px",
-  "lg": "16px",
-  "xl": "22px",
-  "card": "20px",
-  "pill": "9999px"
-}
-```
-
-Every radius is optional. Each value is a simple CSS length matching exactly:
-
-- `0`, or
-- a non-negative number of up to 4 integer digits and up to 3 decimals, followed by `px`, `rem`, `em` or `%`.
-
-Examples: `0`, `10px`, `0.75rem`, `1.25em`, `50%`, `9999px`. Not accepted: negatives, `calc(...)`, `clamp(...)`, `vw`, `vh`, or multiple values.
-
-## Token overrides
-
-`tokens` lets a theme override specific FreQ CSS variables after the palette, fonts and radii have been resolved. This is optional and intended for fine-tuning. Only the exact keys below are allowed; any other key is rejected. Values are validated according to their kind and are never injected raw.
-
-- **`color`** — same colour syntax as above, plus `transparent`; alpha is allowed here.
-- **`rgb`** — an `"r, g, b"` triplet with channels 0–255, e.g. `"124, 156, 255"`.
-- **`length`** — same simple lengths accepted by `radius`.
-- **`font`** — same font-stack rules as `fonts`.
-
-| Kind | Allowed token keys |
+| Key | Accepted values |
 | --- | --- |
-| `color` | `--danger-text`, `--warm-text`, `--text-strong`, `--bg-primary`, `--bg-deep`, `--bg-elevated`, `--surface-primary`, `--surface-elevated`, `--surface-floating`, `--accent-cyan`, `--accent-teal`, `--accent-green`, `--accent-violet`, `--accent-pink`, `--accent-warm`, `--accent-glow`, `--accent-soft`, `--accent-ink`, `--accent-vivid`, `--text-primary`, `--text-secondary`, `--text-muted`, `--line`, `--line-strong`, `--glass-subtle`, `--glass-standard`, `--glass-strong`, `--glass-floating`, `--glass-border`, `--glass-border-strong`, `--glass-highlight`, `--hover-overlay`, `--active-overlay`, `--titlebar-bg`, `--menu-bg`, `--fq-material`, `--fq-material-thick`, `--fq-separator`, `--fq-fill`, `--fq-fill-strong` |
-| `rgb` | `--ink-rgb`, `--canvas-rgb`, `--accent-rgb`, `--accent-pop-rgb` |
-| `length` | `--glass-blur`, `--sidebar-width`, `--playerbar-height`, `--titlebar-height`, `--radius-sm`, `--radius-md`, `--radius-lg`, `--radius-xl`, `--radius-card`, `--radius-pill` |
-| `font` | `--font-sans`, `--font-display`, `--font-serif` |
+| `style` | `"default"` (`1.9` stroke), `"soft"` (`1.5`), `"bold"` (`2.35`), `"duotone"` (`1.9` + subtle accent fill) |
+| `shape` | `"rounded"` (`11px`), `"pill"` (`9999px`), `"sharp"` (`5px`) button radius |
+| `navPack` | `"default"`, `"floral"`, `"celestial"`, `"minimal"`, `"hazard"` (switches sidebar navigation glyphs) |
+| `brandBadge` | `"freq"`, `"flower"`, `"cherry"`, `"heart"`, `"star"`, `"flame"`, `"sparkles"`, `"gem"`, `"custom"` |
+| `likedIcon` | `"heart"`, `"flower"`, `"cherry"`, `"star"`, `"flame"`, `"music"`, `"sparkles"`, `"gem"` |
+| `activePip` | `"bar"`, `"flower"`, `"heart"`, `"star"`, `"spark"`, `"diamond"` |
+| `tint` | Optional CSS colour (`--icon-accent`) overriding active icon accents |
+| `customBrandImage` | Base64 raster data URL (`data:image/png|jpeg|jpg|webp|gif;base64,...`, max `96000` chars). SVG and remote URLs are rejected for CSP & XSS safety. |
 
-At most 80 token entries are allowed per file. Focus rings, shadows, animations and any other CSS variables are **not** token-overridable.
+---
 
-Example:
+## Token overrides (`tokens`)
 
-```json
-"tokens": {
-  "--accent-glow": "rgba(255, 122, 69, 0.28)",
-  "--titlebar-bg": "rgba(10, 7, 7, 0.88)",
-  "--sidebar-width": "248px"
-}
-```
-
-Prefer the structured `colors`, `fonts` and `radius` blocks; use `tokens` only when you need an exact value that derivation would not produce.
-
-## How a custom theme is applied
-
-When applied, FreQ sets validated inline CSS variables on `<html>` for the full palette and derived helpers, marks the document as a custom theme, switches `color-scheme` to the theme's appearance, updates the theme colour and calls the desktop `setColorMode` bridge so native window chrome follows the theme appearance. A dedicated stylesheet loaded after the standard themes covers the few surfaces that are hard-coded outside the base token system (sidebar, dock, hero, artwork placeholders, sheets and full-screen player).
-
-Custom themes use `data-mode="custom"` together with `data-custom-theme="true"` and `data-custom-appearance="dark" | "light"`. This deliberately bypasses the built-in light-mode stylesheets and applies custom dark/light variants instead. Switching to a built-in accent removes every injected custom variable and attribute and restores normal Dark / Light / Auto behaviour.
-
-## Design checklist
-
-- Start with a clear mood (for example warm ember, cold glacier, paper editorial, neon arcade) and keep the palette cohesive.
-- `appearance` must match the luminance of your palette: dark canvas + light text for `"dark"`, light canvas + dark text for `"light"`.
-- Check contrast: body text against `background` and `surface` at 4.5:1 or better; `accent` should stay legible both as a fill and as text/icons on dark or light surfaces.
-- `accent` is used for text highlights as well as fills, so avoid accents too close in luminance to `background` or `surface`. If in doubt, choose a more saturated or brighter/darker accent and let `accentInk` (auto or explicit) handle text on top of it.
-- `surface` should be distinguishable from `background` but close in luminance; let the derivation produce deeper/elevated shades unless you want precise control.
-- Provide `line` / `lineStrong` only if the derived text-tinted hairlines do not suit the palette.
-- Use fonts that exist on the target device, and always provide generic fallbacks.
-- Keep radii consistent: `card` and `xl` usually lead, with smaller values for controls.
-- Avoid overriding `--*` tokens that conflict with your `colors` block unless you intentionally want a one-off exception.
-
-## Validation errors
-
-Import errors are shown inline in Settings and explain what to fix, for example:
-
-- `Not a FreQ theme file: "format" must be "freq-theme".`
-- `Missing "version" (expected 1).`
-- `Unknown colours key "accentColor". Allowed colours: ...`
-- `colors.background must be opaque (no alpha transparency).`
-- `colors.accent is not a valid colour: "...". Use #rgb, #rrggbb, rgb() or hsl().`
-- `tokens.--focus-ring is not an allowed theme token. See docs/CUSTOM-THEMES.md for the supported list.`
-- `That file is not valid JSON. Check for missing commas, quotes or braces.`
-
-Nothing is saved or applied when validation fails.
+Allowlisted overrides: `--bg-primary`, `--bg-deep`, `--bg-elevated`, `--surface-primary`, `--surface-elevated`, `--surface-floating`, `--text-primary`, `--text-strong`, `--text-secondary`, `--text-muted`, `--danger-text`, `--warm-text`, `--ink-rgb`, `--canvas-rgb`, `--accent-rgb`, `--accent-pop-rgb`, `--accent-cyan`, `--accent-teal`, `--accent-green`, `--accent-violet`, `--accent-pink`, `--accent-warm`, `--accent-glow`, `--accent-soft`, `--accent-ink`, `--accent-vivid`, `--icon-accent`, `--icon-btn-radius`, `--line`, `--line-strong`, `--glass-subtle`, `--glass-standard`, `--glass-strong`, `--glass-floating`, `--glass-border`, `--glass-border-strong`, `--glass-highlight`, `--hover-overlay`, `--active-overlay`, `--titlebar-bg`, `--menu-bg`, `--fq-material`, `--fq-material-thick`, `--fq-separator`, `--fq-fill`, `--fq-fill-strong`, `--font-sans`, `--font-display`, `--font-serif`, `--font-mono`, `--glass-blur`, `--sidebar-width`, `--playerbar-height`, `--titlebar-height`, `--radius-sm`, `--radius-md`, `--radius-lg`, `--radius-xl`, `--radius-card`, `--radius-pill`.

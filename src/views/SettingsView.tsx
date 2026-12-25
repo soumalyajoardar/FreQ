@@ -1,5 +1,6 @@
 import React from 'react';
-import { Sun, Moon, Laptop2, Snowflake, Volume2, HardDrive, ShieldCheck, DownloadCloud, RefreshCw, FileUp, FileDown, Copy, Globe2, Keyboard, Check, Palette, Sparkles, AlertTriangle, Terminal, Code2, RotateCcw, Lock, Unlock, Key, Monitor, Bell, Activity, Trash2 } from 'lucide-react';
+import { Sun, Moon, Laptop2, Snowflake, Volume2, HardDrive, ShieldCheck, DownloadCloud, RefreshCw, FileUp, FileDown, Copy, Globe2, Keyboard, Check, Palette, Sparkles, AlertTriangle, Terminal, Code2, RotateCcw, Lock, Unlock, Key, Monitor, Bell, Activity, Trash2, Wand2, Pencil, Download } from 'lucide-react';
+import { ThemeStudioPanel, triggerThemeDownload } from '../components/ThemeStudioPanel';
 import type { DesktopHotkeyAction } from '../../electron/preload';
 import { AudioMode, UserPlaylist, DuplicateGroup } from '../types';
 import { REGIONS, regionDef } from '../services/regions';
@@ -312,6 +313,8 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
   const [customThemes, setCustomThemes] = React.useState<CustomTheme[]>(() => listCustomThemes());
   const [themeNotice, setThemeNotice] = React.useState<{ kind: 'success' | 'error'; text: string } | null>(null);
   const [pendingDeleteThemeId, setPendingDeleteThemeId] = React.useState<string | null>(null);
+  const [studioOpen, setStudioOpen] = React.useState(false);
+  const [editingTheme, setEditingTheme] = React.useState<CustomTheme | null>(null);
   const themeFileInputRef = React.useRef<HTMLInputElement | null>(null);
   const [colorMode, setColorModeState] = React.useState<ColorMode>(() => getColorMode());
   const [resolvedMode, setResolvedMode] = React.useState<'dark' | 'light'>(() => resolveColorMode());
@@ -443,12 +446,25 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
     setCustomThemes(listCustomThemes());
   };
 
+  const handleStudioSave = (saved: CustomTheme) => {
+    const { replaced } = upsertCustomTheme(saved);
+    setCustomThemes(listCustomThemes());
+    applyTheme(saved.id);
+    setThemeId(saved.id);
+    setStudioOpen(false);
+    setEditingTheme(null);
+    setThemeNotice({
+      kind: 'success',
+      text: `${replaced ? 'Updated' : 'Created'} “${saved.name}” and applied it across FreQ.`,
+    });
+  };
+
   const handleThemeFile = async (file: File | null | undefined) => {
     if (!file) return;
     setPendingDeleteThemeId(null);
     try {
       if (file.size > 1_000_000) {
-        throw new Error('Theme file is too large (max 200 KB).');
+        throw new Error('Theme file is too large (max 260 KB).');
       }
       const text = await file.text();
       const parsed = parseCustomThemeFile(text);
@@ -979,9 +995,9 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
             <span className="fq-set-icon"><Sparkles size={16} /></span>
             <div style={{ flex: 1 }}>
               <h2 className="fq-set-title">Custom themes</h2>
-              <p className="fq-set-desc">Import a theme file to restyle the whole app — canvas, surfaces, typography, radii and accent. Theme files are validated before anything is applied.</p>
+              <p className="fq-set-desc">Upload a theme file or customize colors, flowers, particles, fonts, icons and brand badges right inside FreQ.</p>
             </div>
-            <span className="fq-chip fq-chip-accent">{customThemes.length} imported</span>
+            <span className="fq-chip fq-chip-accent">{customThemes.length} themes</span>
           </div>
 
           <div className="fq-custom-theme-toolbar">
@@ -998,6 +1014,17 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
             <button
               type="button"
               className="fq-btn fq-btn-primary"
+              onClick={() => {
+                setEditingTheme(null);
+                setStudioOpen(true);
+                setThemeNotice(null);
+              }}
+            >
+              <Wand2 size={14} /> Create / customize
+            </button>
+            <button
+              type="button"
+              className="fq-btn fq-btn-ghost"
               onClick={() => themeFileInputRef.current?.click()}
             >
               <FileUp size={14} /> Import theme file
@@ -1009,12 +1036,24 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
             >
               <Copy size={14} /> Copy starter JSON
             </button>
-            <span className="fq-custom-theme-hint" style={{ marginLeft: 'auto' }}>Format: freq-theme v1</span>
+            <span className="fq-custom-theme-hint" style={{ marginLeft: 'auto' }}>Format: freq-theme v1 / v2</span>
           </div>
 
           <p className="fq-custom-theme-hint" style={{ margin: 0 }}>
-            Use <strong style={{ color: 'var(--text-secondary)' }}>Copy starter JSON</strong> as a prompt for Claude, save the reply as a <code>.json</code> file, then import it here. Importing the same <code>id</code> again updates the existing theme.
+            Build a custom theme in <strong style={{ color: 'var(--text-secondary)' }}>Theme Studio</strong> or import any <code>.freq-theme.json</code> file. Themes support colors, flowers, particles, fonts, icons and custom badges.
           </p>
+
+          {studioOpen && (
+            <ThemeStudioPanel
+              key={editingTheme?.id || 'new-theme'}
+              initialTheme={editingTheme}
+              onSave={handleStudioSave}
+              onClose={() => {
+                setStudioOpen(false);
+                setEditingTheme(null);
+              }}
+            />
+          )}
 
           {themeNotice && (
             <div
@@ -1104,6 +1143,29 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
                         <button
                           type="button"
                           className="fq-custom-theme-icon-btn"
+                          onClick={() => {
+                            setPendingDeleteThemeId(null);
+                            setEditingTheme(theme);
+                            setStudioOpen(true);
+                            setThemeNotice(null);
+                          }}
+                          aria-label={`Customize ${theme.name}`}
+                          title={`Customize ${theme.name}`}
+                        >
+                          <Pencil size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          className="fq-custom-theme-icon-btn"
+                          onClick={() => triggerThemeDownload(theme, theme.slug)}
+                          aria-label={`Export ${theme.name}`}
+                          title={`Export ${theme.name} JSON`}
+                        >
+                          <Download size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          className="fq-custom-theme-icon-btn is-danger"
                           onClick={() => setPendingDeleteThemeId(theme.id)}
                           aria-label={`Delete ${theme.name}`}
                           title={`Delete ${theme.name}`}
