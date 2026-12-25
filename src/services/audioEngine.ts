@@ -1639,39 +1639,6 @@ class AudioEngine {
     this.applyHeadroom();
   }
 
-  // Tempo analysis snapshot for the player's beat-reactive background.
-  private tempoBuf: Float32Array<ArrayBuffer> | null = null;
-
-  /**
-   * Kick/bass (35–170 Hz) and percussive (170–3500 Hz) energy, each 0..1, for
-   * the BPM tracker. Returns null while the analyser is bypassed (Hyper Mode)
-   * or nothing is playing, so the tracker never reads silence.
-   */
-  public sampleTempoEnergy(): { bass: number; band: number } | null {
-    if (this.hyperBypass || !this.analyserNode || !this.audioCtx || this.audio.paused) return null;
-    const bins = this.analyserNode.frequencyBinCount;
-    if (!this.tempoBuf || this.tempoBuf.length !== bins) {
-      this.tempoBuf = new Float32Array(bins);
-    }
-    this.analyserNode.getFloatFrequencyData(this.tempoBuf);
-    const binHz = this.audioCtx.sampleRate / this.analyserNode.fftSize;
-    const bandEnergy = (loHz: number, hiHz: number) => {
-      const lo = Math.max(1, Math.floor(loHz / binHz));
-      const hi = Math.min(bins - 1, Math.ceil(hiHz / binHz));
-      let sum = 0;
-      let count = 0;
-      for (let i = lo; i <= hi; i++) {
-        const db = this.tempoBuf![i];
-        if (Number.isFinite(db)) {
-          sum += Math.min(1, Math.max(0, (db + 85) / 65));
-          count += 1;
-        }
-      }
-      return count > 0 ? sum / count : 0;
-    };
-    return { bass: bandEnergy(35, 170), band: bandEnergy(170, 3500) };
-  }
-
   // Beat-reactive visualizer state (kick onset in the 40–170 Hz band).
   private beatBuf: Float32Array<ArrayBuffer> | null = null;
   private beatHistory: number[] = [];

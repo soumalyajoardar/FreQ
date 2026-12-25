@@ -10,7 +10,6 @@ import './styles/index.css';
 import './styles/refresh.css';
 import './styles/light.css';
 import './styles/custom-theme.css';
-import './styles/player-beats.css';
 
 // Apply the saved rainbow accent before the first paint so there is no flash.
 initTheme();

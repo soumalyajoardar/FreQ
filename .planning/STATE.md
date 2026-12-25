@@ -2,7 +2,7 @@
 
 > **Active Phase**: `Phase 1: Project Scaffolding & Desktop Shell`
 > **Milestone**: `v1.0.0 Desktop MVP`
-> **Last Status Update**: 2026-12-10
+> **Last Status Update**: 2026-12-25
 
 ## Current Context
 - `S:\PROJECTS\WAVE\Android` analyzed thoroughly (FreQ Android architecture, UI design system, audio flavors, LRCLIB synced lyrics, AutoplayEngine, and YTMusic backend).
@@ -40,3 +40,4 @@
 | 261211-fix-discord-line3-and-pass-host | 2026-12-11 | complete | Make Discord RPC party roster visible on card and add prominent Pass host UI + name sync |
 | 261211-fix-broken-playback-recovery | 2026-12-11 | complete | Fix yt-dlp queue saturation, format selector, JioSaavn cooldowns, and audio recovery race |
 | 261211-release-v4.1.4 | 2026-12-11 | complete | Release FreQ Desktop v4.1.4 (changelog, dist installers, freq release sync, tag & GitHub Release) |
+| 261225-revert-bpm-player-bg | 2026-12-25 | complete | Undo beat-reactive Now Playing background and restore blurred album-artwork backdrop |
