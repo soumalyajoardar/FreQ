@@ -13,6 +13,17 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '4.2.4',
+    date: '2026-12-25',
+    title: 'Theme Studio v2, Cherry Blossom, Avengers: Doomsday, Minecraft & Discord RPC toggle',
+    items: [
+      'New in-app Theme Studio & freq-theme v2: Settings -> Custom themes now includes an interactive Create / customize studio plus upgraded .freq-theme.json import and export supporting custom colors (with live WCAG contrast checks), falling or rising flowers and particles, corner floral/star artwork, offline-safe font presets and text scaling, icon packs, icon stroke styles, button shapes, custom sidebar markers, glass blur controls, and uploaded PNG/WebP brand badges.',
+      'Four new curated built-in themes ready to pick out of the box (and exported under examples/themes): Cherry Blossom (light pastel pink with drifting sakura petals and corner blossom branches), Cherry Blossom Night (dark plum moonlit sakura), Avengers: Doomsday (Doctor Doom Latverian emerald energy, brushed steel panels, Doom Mask badge, and armored icon pack), and Minecraft (Overworld emerald and deepslate surfaces, Cascadia Mono pixel headings, voxel corners, Pickaxe/Box/Disc icons, Creeper badge, and zero falling particles).',
+      'New Discord Rich Presence toggle: Settings -> Desktop integration adds a persistent switch to enable or disable Discord activity sharing (including solo playback and Listen Together party status) without restarting.',
+      'Now Playing player background restored: brought back the classic blurred album-artwork backdrop in the Now Playing modal and improved light-theme readability across custom theme controls, buttons, timelines, and overlays.',
+    ],
+  },
+  {
     version: '4.2.3',
     date: '2026-12-25',
     title: 'Custom theme import',
