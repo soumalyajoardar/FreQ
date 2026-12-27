@@ -363,15 +363,9 @@ class JioSaavnService {
       artworkUrl: null,
     };
 
-    for (const query of queries) {
-      if (isSourceSimulatedDown('saavn')) break;
-      const songs = await withTimeout(
-        this.search(query, 12).catch(() => [] as MediaTrack[]),
-        RESOLVE_QUERY_TIMEOUT_MS,
-        [] as MediaTrack[],
-      );
+    const tryMatches = async (songs: MediaTrack[], ignoreDuration: boolean): Promise<SaavnStreamMatch | null> => {
       const matches = songs
-        .filter(song => isAlternateUploadMatch(seed, song))
+        .filter(song => isAlternateUploadMatch(seed, song, { ignoreDuration }))
         .map((song, index) => ({ song, index, score: alternateUploadScore(seed, song) }))
         .sort((a, b) => b.score - a.score || a.index - b.index)
         .map(entry => entry.song);
@@ -396,6 +390,36 @@ class JioSaavnService {
         trimMap(resolvedStreamCache, 150);
         return { url: safeUrl, track: match };
       }
+      return null;
+    };
+
+    const searched: MediaTrack[] = [];
+    const seenIds = new Set<string>();
+    for (const query of queries) {
+      if (isSourceSimulatedDown('saavn')) break;
+      const songs = await withTimeout(
+        this.search(query, 12).catch(() => [] as MediaTrack[]),
+        RESOLVE_QUERY_TIMEOUT_MS,
+        [] as MediaTrack[],
+      );
+      for (const song of songs) {
+        if (song?.id && !seenIds.has(song.id)) {
+          seenIds.add(song.id);
+          searched.push(song);
+        }
+      }
+      const hit = await tryMatches(songs, false);
+      if (hit) return hit;
+    }
+
+    // Self-heal for libraries poisoned by an older build's duration bug: if
+    // this track's stored duration was overwritten by another song, every
+    // duration-checked candidate is rejected. Retry the exact same strict
+    // title / credited-artist / variant filter without the duration gate; the
+    // decoded stream then corrects the track's duration during playback.
+    if (seed.durationSeconds > 0 && searched.length > 0 && !isSourceSimulatedDown('saavn')) {
+      const relaxed = await tryMatches(searched, true);
+      if (relaxed) return relaxed;
     }
 
     streamMissCache.set(key, Date.now());

@@ -13,6 +13,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '4.2.5',
+    date: '2026-12-27',
+    title: 'Accurate studio matching, tighter Vibe Match autoplay & combined Android release',
+    items: [
+      'Stricter studio audio matching: JioSaavn and fallback matching now reject vocal-only, acapella, stem, relight, rework, refix, bootleg, unplugged, VIP, wedding, synthwave, binaural, 16D/3D, chipmunk, jukebox, nonstop, and compilation variants (fixes songs like Alfaaz matching a "- Vocals" upload instead of the original).',
+      'JioSaavn self-healing lookup: tracks whose saved duration was missing or drifted retry the same strict title, artist, and variant check without the duration gate so clean studio audio still resolves.',
+      'Tighter Vibe Match autoplay: YouTube Music watch-radio tracks lead Up Next, personal affinity stays bounded so unrelated library moods do not take over, distinctive non-Latin scripts only apply script bonuses, stop-words and bracketed metadata are ignored for title similarity, and remix/cover echoes of the current title are blocked.',
+      'Thumbnail & duration cleanup: normalized protocol-relative and HTTP artwork URLs to HTTPS, stopped inventing a fake 194-second fallback duration when track length is unknown, and preferred clean YouTube Music matches when seeding watch radios.',
+      'FreQ Android v4.2.5 ships in the same GitHub release (FreQ-Android-4.2.5.apk).',
+    ],
+  },
+  {
     version: '4.2.4',
     date: '2026-12-25',
     title: 'Theme Studio v2, Cherry Blossom, Avengers: Doomsday, Minecraft & Discord RPC toggle',

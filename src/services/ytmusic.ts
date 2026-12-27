@@ -16,7 +16,11 @@ const BASE_URL = 'https://freq-api.vercel.app';
 
 // Upgrades YouTube / Google thumbnails to 544x544 or maxres
 export function upgradeArtworkUrl(url: string | null | undefined, videoId?: string): string | null {
-  if (!url || url === 'null') {
+  let clean = typeof url === 'string' ? url.trim() : '';
+  if (clean.startsWith('//')) clean = `https:${clean}`;
+  else if (clean.startsWith('http://')) clean = `https://${clean.slice('http://'.length)}`;
+
+  if (!clean || clean === 'null') {
     if (videoId && /^[A-Za-z0-9_-]{11}$/.test(videoId)) {
       // mqdefault is bar-less 16:9 (hqdefault bakes black bars for widescreen).
       return `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`;
@@ -25,20 +29,18 @@ export function upgradeArtworkUrl(url: string | null | undefined, videoId?: stri
   }
 
   try {
-    if (url.includes('googleusercontent.com') || url.includes('ggpht.com')) {
-      const sizeRegex = /=(?:w\d+-h\d+|s\d+)(-[^=]+)?$/;
-      if (sizeRegex.test(url)) {
-        return url.replace(sizeRegex, '=w544-h544-l90-rj');
-      } else if (!url.includes('=')) {
-        return `${url}=w544-h544-l90-rj`;
+    if (clean.includes('googleusercontent.com') || clean.includes('ggpht.com')) {
+      const sizeRegex = /=(?:w\d+-h\d+|s\d+)(-[^=/?#]+)?$/;
+      if (sizeRegex.test(clean)) {
+        return clean.replace(sizeRegex, '=w544-h544-l90-rj');
+      } else if (!clean.includes('=')) {
+        return `${clean}=w544-h544-l90-rj`;
       }
     }
-    // NOTE: i.ytimg.com URLs are left untouched — rewriting hqdefault to
-    // hq720 breaks videos without an HD thumbnail (blank artwork).
   } catch (_e) {
-    // Keep original
+    // Keep normalized original
   }
-  return url;
+  return clean;
 }
 
 // Picks the most reliable thumbnail from a raw list: largest width when
@@ -127,7 +129,7 @@ export function normalizeTrack(raw: any): MediaTrack {
     parseDurationToSeconds(raw.length_seconds) ||
     parseDurationToSeconds(raw.approxDurationMs ? Math.round(raw.approxDurationMs / 1000) : null);
 
-  const durationSeconds = parsedDur > 0 ? parsedDur : 194;
+  const durationSeconds = parsedDur > 0 ? parsedDur : 0;
 
   const artworkUrl = upgradeArtworkUrl(
     raw.artworkUrl || raw.thumbnail || pickBestThumbnail(raw.thumbnails),
@@ -418,7 +420,7 @@ class YtMusicService {
             artistId: item.artistId || null,
             album: item.album || null,
             year: item.year || null,
-            durationSeconds: parseDurationToSeconds(item.durationSeconds ?? item.durationMs ?? item.duration) || 194,
+            durationSeconds: parseDurationToSeconds(item.durationSeconds ?? item.durationMs ?? item.duration) || 0,
             artworkUrl: upgradeArtworkUrl(item.artworkUrl, id),
           };
         }),
@@ -571,6 +573,9 @@ class YtMusicService {
     const seedKeys = new Set(artistKeysOf(seed));
     const matchesSeed = (candidate: MediaTrack): boolean => {
       if (!candidate || !isYtId(candidate.id)) return false;
+      if (hasUnrequestedVariant(seed.title || '', candidate.title || '', seed.artist || '', candidate.artist || '')) {
+        return false;
+      }
       if (isSameSong(seed, candidate)) return true;
       const sameArtist = artistKeysOf(candidate).some(key => seedKeys.has(key));
       if (!sameArtist) return false;
@@ -579,7 +584,9 @@ class YtMusicService {
       if (!a || !b) return false;
       return a === b || a.includes(b) || b.includes(a) || sharedTitleTokens(seed, candidate) >= 2;
     };
-    const match = candidates.find(matchesSeed);
+    const match =
+      candidates.find(c => c.provider === 'youtube_music' && matchesSeed(c)) ||
+      candidates.find(matchesSeed);
     if (!match || match.id === seed.id) return [];
     return this.getWatch(match.id, limit).catch(() => [] as MediaTrack[]);
   }

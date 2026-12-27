@@ -2,7 +2,9 @@ import { CatalogSection, MediaTrack, TrackFeedbackEntry, UserPlaylist } from '..
 import { ytMusicService } from './ytmusic';
 import {
   isSameAlbum,
+  isSameCoreTitle,
   isSameSong,
+  resolveSeedScript,
   scriptScore,
   sharedTitleTokens,
   isUnrequestedVariation,
@@ -79,9 +81,9 @@ interface ScoredCandidate {
 
 const FEEDBACK_HALF_LIFE_DAYS = 21;
 const FRESH_DISCOVERY_BONUS = 2;
-const SCRIPT_MATCH_BONUS = 4;
-const STYLE_MATCH_BONUS = 6;
-const STYLE_MISMATCH_PENALTY = 6;
+const SCRIPT_MATCH_BONUS = 5;
+const STYLE_MATCH_BONUS = 8;
+const STYLE_MISMATCH_PENALTY = 10;
 const MAX_PER_ARTIST = 2;
 const MAX_PER_ALBUM = 1;
 const MAX_FEEDBACK_ENTRIES = 800;
@@ -173,7 +175,7 @@ export function rankAutoplayTracks(
   const addCandidate = (track: MediaTrack, source: SourceKind, rank: number) => {
     if (!track || !track.id || track.unavailable) return;
     if (excludeIds.has(track.id)) return;
-    if (isSameSong(currentTrack, track)) return;
+    if (isSameSong(currentTrack, track) || isSameCoreTitle(currentTrack, track)) return;
     // Loops, covers, slowed edits and other variants the seed did not ask for
     // must never slip into autoplay.
     if (isUnrequestedVariation(currentTrack, track)) return;
@@ -242,6 +244,10 @@ export function rankAutoplayTracks(
   ];
   const seedArtistKeys = new Set(artistKeysOf(currentTrack));
   const seedStyleTags = styleTagsOf(currentTrack);
+  const resolvedSeedScript = resolveSeedScript(currentTrack, libraryContext);
+  // Only boost script match for distinctive non-Latin scripts; Latin matches
+  // English, Romanized Hindi, Punjabi, Spanish and Phonk equally (no signal).
+  const scriptIsDistinct = resolvedSeedScript !== 'NONE' && resolvedSeedScript !== 'LATIN';
 
   // --- Score each candidate ---
   const scored: ScoredCandidate[] = [];
@@ -260,24 +266,27 @@ export function rankAutoplayTracks(
       sharedStyleTags = trackStyleTags.filter(tag => seedStyleTags.includes(tag)).length;
     }
     const libraryRelevant =
-      sharedArtist || sameAlbum || sharedTokens > 0 || sharedStyleTags > 0;
+      sharedArtist || sameAlbum || sharedStyleTags > 0 || sharedTokens >= 2;
 
     let score = 0;
 
-    // Source priors: the watch radio is the seed's own station and leads.
-    // Artist/style discovery follows; catalog rails and unrelated library
-    // tracks get no prior because they only fill leftover slots.
-    if (entry.inWatch) score += 14 + Math.max(0, 8 - entry.watchRank * 0.3);
-    if (entry.inArtistPool) score += 8 - Math.min(entry.artistRank, 12) * 0.15;
-    if (entry.inExtra) score += 7 - Math.min(entry.extraRank, 12) * 0.15;
-    if (entry.inLibrary) score += libraryRelevant ? 3 : 1;
+    // Source priors: YouTube Music's watch radio reflects real co-listening
+    // vibe similarity and MUST lead autoplay. Artist pool and style discovery
+    // reinforce or fill thin radios; unrelated library tracks stay in Tier 1.
+    if (entry.inWatch) score += 36 + Math.max(0, 14 - entry.watchRank * 0.45);
+    if (entry.inArtistPool) score += 10 - Math.min(entry.artistRank, 12) * 0.25;
+    if (entry.inExtra) score += 9 - Math.min(entry.extraRank, 12) * 0.25;
+    if (entry.inLibrary) score += libraryRelevant ? 3 : 0;
 
-    // Similarity: same artist and album stay strong, script is a gentle nudge
-    // (it cannot tell phonk from a romanized Hindi song on its own).
-    if (sharedArtist) score += 22;
-    if (sameAlbum) score += 14;
-    if (scriptScore(currentTrack, track, libraryContext) > 0) score += SCRIPT_MATCH_BONUS;
-    score += sharedTokens * 3;
+    // Similarity bonuses: reinforce the seed's artist, album, distinctive
+    // script and explicit style tags without letting personal history hijack
+    // a completely different song's mood.
+    if (sharedArtist) score += 14;
+    if (sameAlbum) score += 10;
+    if (scriptIsDistinct && scriptScore(currentTrack, track, libraryContext) > 0) {
+      score += SCRIPT_MATCH_BONUS;
+    }
+    score += Math.min(sharedTokens, 2) * 3;
     if (sharedStyleTags > 0) {
       score += Math.min(sharedStyleTags, 2) * STYLE_MATCH_BONUS;
     } else if (seedStyleTags.length > 0 && trackStyleTags.length > 0) {
@@ -285,24 +294,25 @@ export function rankAutoplayTracks(
       score -= STYLE_MISMATCH_PENALTY;
     }
 
-    // Personal affinity (bounded so a big liked library cannot hijack queues).
+    // Personal affinity (tightly bounded so liked/played songs of another mood
+    // never drown out the current song's watch radio).
     let affinitySignal = 0;
     for (const key of keys) affinitySignal += artistAffinity.get(key) || 0;
-    score += clamp(affinitySignal * 2, 0, 12);
-    score += clamp(trackFeedback.get(track.id) || 0, -5, 6) * 8;
+    score += clamp(affinitySignal, 0, 6);
+    score += clamp(trackFeedback.get(track.id) || 0, -5, 4) * 5;
     if (keys.length > 0) {
       let artistSignal = 0;
       for (const key of keys) artistSignal += artistFeedback.get(key) || 0;
-      score += clamp(artistSignal, -8, 8) * 3;
+      score += clamp(artistSignal, -6, 5) * 1.8;
     }
     const stat = statById.get(track.id);
-    if (stat) score += Math.min(stat.count || 0, 10) * 1.2;
+    if (stat) score += Math.min(stat.count || 0, 8) * 0.6;
 
-    // Library membership: favourites can return, but very recent plays and
-    // skipped songs should not echo immediately. Fresh finds get a bonus.
-    if (likedIds.has(track.id)) score += 4;
+    // Library membership: favourites can return gently, very recent plays stay
+    // demoted so the queue stays fresh and faithful to the seed.
+    if (likedIds.has(track.id)) score += 3;
     if (playlistIds.has(track.id)) score += 1;
-    if (recentIds.has(track.id)) score -= 8;
+    if (recentIds.has(track.id)) score -= 10;
     if (!likedIds.has(track.id) && !recentIds.has(track.id) && !playlistIds.has(track.id)) {
       score += FRESH_DISCOVERY_BONUS;
     }
@@ -357,10 +367,10 @@ export function rankAutoplayTracks(
             : 0;
         if (strict && artists >= MAX_PER_ARTIST) continue;
         if (strict && albums >= MAX_PER_ALBUM) continue;
-        if (selected.some(t => isSameSong(t, candidate.track))) continue;
+        if (selected.some(t => isSameSong(t, candidate.track) || isSameCoreTitle(t, candidate.track))) continue;
         // A second track from the same artist only wins when it clearly beats
         // every alternative, and albums never repeat within the same queue.
-        const value = candidate.score - artists * 14 - albums * 8;
+        const value = candidate.score - artists * 16 - albums * 10;
         if (value > bestValue) {
           bestValue = value;
           bestIdx = i;

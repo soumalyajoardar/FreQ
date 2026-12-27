@@ -199,24 +199,46 @@ function foldVowels(s: string): string {
 const VARIANT_PATTERNS: RegExp[] = [
   /\bkaraoke\b/i,
   /\binstrumental\b/i,
+  /\ba\s*capp?ella\b/i,
+  /\bvocals?\s+only\b/i,
+  /\bonly\s+vocals?\b/i,
+  /\bvoice\s+only\b/i,
+  /\bwithout\s+music\b/i,
+  /\bno\s+music\b/i,
+  /\bno\s+vocals?\b/i,
+  /[-–—]\s*vocals?\b/i,
+  /\bvocals?\s+(?:version|edit|mix|stem|track|cut|edition|take)\b/i,
+  /\braw\s+(?:version|audio|vocals?|voice)\b/i,
+  /\bstripped\b/i,
+  /\bdemo\b/i,
   /\bcover(?:s|ed)?\b/i,
   /\bremix(?:ed|es)?\b/i,
+  /\brelight\b/i,
+  /\brework(?:ed|s)?\b/i,
+  /\brefix\b/i,
+  /\bbootleg\b/i,
   /\bmashup\b/i,
   /\blo-?fi\b/i,
   /\bslowed\b/i,
   /\breverb\b/i,
   /\breprise\b/i,
   /\bacoustic\b/i,
+  /\bunplugged\b/i,
   /\bnightcore\b/i,
   /\bsped[- ]?up\b/i,
   /\bspeed[- ]?up\b/i,
   /\b8d(?:\s+audio)?\b/i,
   /\bbass[- ]?boost(?:ed)?\b/i,
   /\bextended\b/i,
+  /\bvip(?:\s+(?:mix|edit|remix))?\b/i,
+  /\b(?:female|male|sad|happy|duet|solo|piano|guitar|flute|violin|sitar|orchestral|symphony|strip(?:ped)?|choir|a\s*cappella|wedding(?:\s+\w+)?|trending|dj|club|party|synthwave|binaural|chipmunk|slow\s*motion)\s+(?:version|cover|mix|edit|flip|remix)\b/i,
+  /[\(\[]\s*(?:guitar|piano|flute|violin|live|edit|mix|flip|relight|rework|refix|vip|unplugged|acoustic|female|male|sad|stripped|synthwave|phonk|binaural|chipmunk|wedding|dj|vocals?|acapella|a\s*cappella|stem|stems)\s*[\)\]]/i,
+  /\blive\s+(?:session|version|at|in|from|performance|concert|recording)\b/i,
   /\bloop(?:ed|ing|s)?\b/i,
+  /\b(?:16d|3d(?:\s+audio)?|binaural|chipmunk|jukebox|non[- ]?stop|full\s+album|compilation)\b/i,
   /\b(?:one|two|three|four|five|six|seven|eight|nine|ten|\d+)\s*(?:hours?|hrs?|minutes?|mins?)\b/i,
   // DJ / EDM / club edits are different recordings, not the same song.
-  /\b(?:edm|dj|club|dance|party|trap|hip[- ]?hop|bollywood|punjabi|bass|chill|summer|festival)\s+mix\b/i,
+  /\b(?:edm|dj|club|dance|party|trap|hip[- ]?hop|bollywood|punjabi|bass|chill|summer|festival)\s+(?:mix|edit|flip|rework|relight)\b/i,
   // Music videos often carry skits, dialogue or location noise; only pure
   // audio uploads are safe fallbacks for a song.
   /\bmusic\s+video\b/i,
@@ -336,7 +358,7 @@ function containsTokenPhrase(haystack: string[], needle: string[]): boolean {
 }
 
 // Extra words that signal a video/context clip rather than the song upload.
-const EXTRA_NOISE_TOKENS = /\b(?:street|streets|traffic|road|roads|car|cars|drive|driving|ride|vlog|noise|noises|sound|sounds|ambience|ambiance|sfx|status|ringtone|reaction|interview|podcast|gameplay|prank|skit|comedy|making|trailer|teaser|movie|film|cinema|scene|scenes|clip|clips|footage)\b/i;
+const EXTRA_NOISE_TOKENS = /\b(?:vocal|vocals|acapella|karaoke|instrumental|stem|stems|street|streets|traffic|road|roads|car|cars|drive|driving|ride|vlog|noise|noises|sound|sounds|ambience|ambiance|sfx|status|ringtone|reaction|interview|podcast|gameplay|prank|skit|comedy|making|trailer|teaser|movie|film|cinema|scene|scenes|clip|clips|footage)\b/i;
 
 /**
  * Strict alternate-upload matcher for dead-stream fallbacks.
@@ -345,10 +367,14 @@ const EXTRA_NOISE_TOKENS = /\b(?:street|streets|traffic|road|roads|car|cars|driv
  * non-video title. Music videos, noisy/story videos, remixes, covers, loops,
  * other artists' same-named songs and unrelated uploads are rejected.
  */
-export function isAlternateUploadMatch(seed: MediaTrack, cand: MediaTrack): boolean {
+export function isAlternateUploadMatch(
+  seed: MediaTrack,
+  cand: MediaTrack,
+  opts?: { ignoreDuration?: boolean },
+): boolean {
   if (!cand || !cand.id || cand.id === seed.id) return false;
   if (isUnrequestedVariation(seed, cand)) return false;
-  if (!isDurationCompatible(seed.durationSeconds, cand.durationSeconds)) return false;
+  if (!opts?.ignoreDuration && !isDurationCompatible(seed.durationSeconds, cand.durationSeconds)) return false;
 
   const seedTokens = matchTokens(cleanTitleForAlternateMatch(seed.title)).filter(w => w.length >= 2);
   const candTokens = matchTokens(cleanTitleForAlternateMatch(cand.title)).filter(w => w.length >= 2);
@@ -419,10 +445,37 @@ export function alternateUploadScore(seed: MediaTrack, cand: MediaTrack): number
   return score;
 }
 
+// Common filler/title words that must never count as vibe similarity
+// (otherwise "(From ...)" or "love" promotes unrelated library songs to Tier 0).
+const TITLE_STOP_WORDS = new Set([
+  'from', 'feat', 'with', 'song', 'songs', 'music', 'official', 'audio', 'video',
+  'lyric', 'lyrics', 'lyrical', 'full', 'version', 'edit', 'remix', 'mix', 'movie',
+  'film', 'part', 'original', 'soundtrack', 'theme', 'title', 'track', 'single',
+  'album', 'edition', 'bonus', 'explicit', 'clean', 'radio', 'live', 'hindi',
+  'english', 'punjabi', 'tamil', 'telugu', 'bengali', 'love', 'time', 'life',
+  'night', 'heart', 'baby', 'girl', 'mera', 'meri', 'mere', 'tera', 'teri', 'tere',
+  'main', 'mein', 'tumhe', 'tujhe', 'mujhe', 'kaise', 'kuch', 'yaar', 'pyaar',
+  'pyar', 'ishq', 'zindagi', 'duniya', 'nahi', 'nahin', 'hota', 'hote', 'wala',
+  'wali', 'wale', 'that', 'this', 'your', 'just', 'like', 'know', 'what', 'when',
+  'back', 'down', 'into', 'over', 'away', 'more', 'good', 'best', 'only',
+]);
+
 function titleTokens(title: string): Set<string> {
+  const cleaned = (title || '')
+    .toLowerCase()
+    .replace(/[([][^()\][\]]*[)\]]/g, ' ');
   return new Set(
-    (title || '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(w => w.length >= 4),
+    cleaned
+      .split(/[^\p{L}\p{N}]+/u)
+      .filter(w => w.length >= 4 && !TITLE_STOP_WORDS.has(w)),
   );
+}
+
+/** True when two tracks share the exact same cleaned core title (prevents remix/cover echoes). */
+export function isSameCoreTitle(a: MediaTrack, b: MediaTrack): boolean {
+  const ta = normTitle(a?.title || '');
+  const tb = normTitle(b?.title || '');
+  return ta.length >= 4 && ta === tb;
 }
 
 export function sharedTitleTokens(a: MediaTrack, b: MediaTrack): number {
