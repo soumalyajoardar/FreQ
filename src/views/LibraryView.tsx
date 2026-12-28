@@ -21,6 +21,7 @@ interface LibraryViewProps {
   onRemoveDownloaded: (trackId: string) => void;
   onImportLocalFiles?: () => void;
   onPlayTrack: (track: MediaTrack, queue?: MediaTrack[]) => void;
+  onPlayPlaylist?: (tracks: MediaTrack[]) => void;
   onOpenPlaylist: (playlistId: string) => void;
   onImportPlaylistLink: (url: string) => Promise<{ title: string; count: number } | null>;
   onOpenLiked: () => void;
@@ -44,6 +45,7 @@ const LibraryViewComponent: React.FC<LibraryViewProps> = ({
   onRemoveDownloaded,
   onImportLocalFiles,
   onPlayTrack,
+  onPlayPlaylist,
   onOpenPlaylist,
   onOpenLiked,
   onCreatePlaylist,
@@ -110,7 +112,8 @@ const LibraryViewComponent: React.FC<LibraryViewProps> = ({
               <button
                 onClick={e => {
                   e.stopPropagation();
-                  onPlayTrack(likedTracks[0], likedTracks);
+                  if (onPlayPlaylist) onPlayPlaylist(likedTracks);
+                  else onPlayTrack(likedTracks[0], likedTracks);
                 }}
                 className="fq-play-btn"
                 style={{ width: '40px', height: '40px' }}
@@ -293,7 +296,8 @@ const LibraryViewComponent: React.FC<LibraryViewProps> = ({
                   <button
                     onClick={e => {
                       e.stopPropagation();
-                      onPlayTrack(pl.tracks[0], pl.tracks);
+                      if (onPlayPlaylist) onPlayPlaylist(pl.tracks);
+                      else onPlayTrack(pl.tracks[0], pl.tracks);
                     }}
                     className="fq-card-play"
                     title="Play playlist"

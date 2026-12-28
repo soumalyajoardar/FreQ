@@ -666,3 +666,312 @@ export function styleSearchQueriesFor(track: MediaTrack, max = 2): string[] {
   }
   return queries;
 }
+
+export type TrackLanguage =
+  | 'hindi'
+  | 'urdu'
+  | 'punjabi'
+  | 'bengali'
+  | 'tamil'
+  | 'telugu'
+  | 'kannada'
+  | 'malayalam'
+  | 'gujarati'
+  | 'korean'
+  | 'japanese'
+  | 'english'
+  | 'unknown';
+
+const SCRIPT_TO_LANGUAGE: Partial<Record<TrackScript, TrackLanguage>> = {
+  DEVANAGARI: 'hindi',
+  ARABIC: 'urdu',
+  GURMUKHI: 'punjabi',
+  BENGALI: 'bengali',
+  TAMIL: 'tamil',
+  TELUGU: 'telugu',
+  KANNADA: 'kannada',
+  MALAYALAM: 'malayalam',
+  GUJARATI: 'gujarati',
+};
+
+const EXPLICIT_LANGUAGE_PATTERNS: Array<[TrackLanguage, RegExp]> = [
+  ['hindi', /\b(?:hindi|bollywood|hindustani|desipop|desi\s+pop|indipop)\b/i],
+  ['urdu', /\b(?:urdu|qawwali|ghazal|coke\s+studio\s+pakistan)\b/i],
+  ['punjabi', /\b(?:punjabi|bhangra|gurbani|shabad)\b/i],
+  ['bengali', /\b(?:bengali|bangla|rabindra\s+sangeet|tollywood)\b/i],
+  ['tamil', /\b(?:tamil|kollywood)\b/i],
+  ['telugu', /\b(?:telugu)\b/i],
+  ['kannada', /\b(?:kannada|sandalwood)\b/i],
+  ['malayalam', /\b(?:malayalam|mollywood)\b/i],
+  ['gujarati', /\b(?:gujarati|garba|dandiya)\b/i],
+  ['korean', /\b(?:k[-\s]?pop|korean|k[-\s]?drama)\b/i],
+  ['japanese', /\b(?:j[-\s]?pop|japanese|anime\s+ost)\b/i],
+  ['english', /\b(?:english\s+song|english\s+songs|hollywood\s+song)\b/i],
+];
+
+// High-precision Romanized vocabulary (excludes ambiguous short words like "hi", "sa", "pal", "hum", "me").
+const ROMANIZED_HINDI_WORDS = new Set([
+  'tum', 'tumhi', 'tumhara', 'tumhari', 'tumhare', 'tumse', 'tumko', 'tumhe',
+  'tera', 'teri', 'tere', 'tujhe', 'tujhse', 'tujhko',
+  'mera', 'meri', 'mere', 'mujhe', 'mujhse', 'mujhko', 'mein',
+  'hume', 'humein', 'humne', 'humko', 'humara', 'humari', 'humare', 'aap', 'aapka', 'aapki',
+  'dil', 'dilon', 'pyaar', 'pyar', 'ishq', 'mohabbat', 'zindagi', 'duniya', 'khuda',
+  'sanam', 'jaan', 'jaana', 'jaane', 'yaad', 'yaadein', 'khwab', 'khwaab', 'raat', 'raatein',
+  'subah', 'shaam', 'baatein', 'baat', 'lamhe', 'lamha', 'nazrein', 'nazar', 'nigahen',
+  'ankhein', 'aankhein', 'aankhon', 'khushi', 'gham', 'yaar', 'yaari', 'bewafa',
+  'deewana', 'deewani', 'diwana', 'diwani', 'junoon', 'suroor', 'fida', 'rab', 'rabba',
+  'maahi', 'mahi', 'sajna', 'sajni', 'heeriye', 'heer', 'ranjha', 'channa', 'mahia',
+  'kaise', 'kaisa', 'kaisi', 'kya', 'kyun', 'nahi', 'nahin', 'kabhi', 'abhi', 'yeh', 'woh',
+  'hoga', 'hogi', 'hote', 'hota', 'hua', 'hui', 'raha', 'rahi', 'rahe', 'gaya', 'gayi', 'gaye',
+  'chale', 'chalo', 'chal', 'karna', 'karo', 'dekha', 'dekho', 'suno', 'bolo', 'mile', 'milna',
+  'aana', 'aaja', 'aaj', 'bina', 'sang', 'saath', 'sath', 'paas', 'phir', 'bhi', 'sirf',
+  'bahut', 'thoda', 'thodi', 'hamesha', 'alfaaz', 'nadiyon', 'kesariya', 'chammak', 'balam',
+  'piya', 'saajan', 'sajan', 'dhadkan', 'saanson', 'saans', 'khamoshi', 'tamanna', 'armaan',
+  'ehsaas', 'barish', 'baarish', 'bheegi', 'hawa', 'hawaein', 'chaand', 'chand', 'sitare',
+  'aasmaan', 'asman', 'safar', 'manzil', 'raasta', 'rasta', 'khoya', 'khoyi', 'toota', 'tooti',
+  'hasna', 'rona', 'geet', 'sangeet', 'mehfil', 'shayar', 'shayari', 'wafa', 'jafa', 'dua',
+  'duaa', 'sukoon', 'qurban', 'kurbaan', 'mehboob', 'mehbooba', 'humdum', 'humsafar',
+  'banjara', 'musafir', 'rangeen', 'maharani', 'jhumka', 'bindiya', 'dupatta', 'payal',
+  'choodi', 'ghungroo', 'dildaara', 'dildar', 'tadap', 'fariyad', 'intezar', 'intezaar',
+  'aashiqui', 'aashiq', 'awaara', 'awara', 'parwana', 'muskaan', 'muskan', 'haseen',
+  'palkein', 'zulf', 'zulfein', 'adaa', 'sharaab', 'sharab', 'nasha', 'nashe', 'mausam',
+  'bahaar', 'bahar', 'fiza', 'waqt', 'zamaana', 'zamana', 'kismat', 'qismat', 'naseeb',
+  'taqdeer', 'faisla', 'vaada', 'waada', 'kasam', 'qasam', 'saza', 'sazaa', 'khata',
+  'galti', 'maafi', 'alvida', 'ruswa', 'tanha', 'tanhai', 'tanhayi', 'akela', 'akeli',
+  'judai', 'judaai', 'malaal', 'shiddat', 'ibadat', 'ibaadat', 'rehbar', 'malang', 'husn',
+  'apna', 'bana', 'choo', 'kaash', 'kuch', 'khwaish', 'khwahish', 'raaz', 'jaadu', 'jadu',
+  'bharosa', 'parwah', 'dhoka', 'arzoo', 'aarzu', 'kahaani', 'kahani', 'dastaan', 'dastan',
+  'sahiba', 'veere', 'chhod', 'chhodo', 'mohabbatein', 'raanjhana', 'raanjhanaa',
+]);
+
+const ROMANIZED_PUNJABI_WORDS = new Set([
+  'jatt', 'jatti', 'gabru', 'kudi', 'kudiye', 'munda', 'munde', 'mundey', 'sohneya',
+  'sohniye', 'soniye', 'yaaran', 'gaddi', 'patola', 'billo', 'pind', 'balle', 'shava',
+  'karke', 'karda', 'kardi', 'tenu', 'tainu', 'tusi', 'sadda', 'saddi', 'tuhada', 'tuhadi',
+  'vakhra', 'laung', 'gawacha', 'patiala', 'chandigarh', 'velly', 'yaariyan', 'bapu',
+  'mittran', 'mitran', 'gal', 'gallan', 'lagdi', 'lagda', 'vich', 'naal', 'horan',
+  'kinni', 'kinne', 'chann', 'dhol', 'lalkara', 'jind', 'jinde', 'vekh', 'vekhi',
+  'kidda', 'kiddan', 'aashiqaan', 'paranda', 'phulkari', 'chitta', 'chitti',
+]);
+
+const ROMANIZED_BENGALI_WORDS = new Set([
+  'ami', 'tumi', 'tomake', 'amake', 'bhalobashi', 'valobashi', 'moner', 'bhalobasha',
+  'valobasha', 'kotha', 'kothay', 'shomoy', 'jibon', 'shopno', 'swopno', 'brishti',
+  'akash', 'bondhu', 'hridoy', 'prithibi', 'roddur', 'ekla', 'chole', 'asbo', 'bikel',
+  'shondha', 'raatri', 'kemon', 'acho', 'ache', 'tomar', 'amar', 'amader', 'tomader',
+]);
+
+const HINDI_ARTIST_HINTS: RegExp[] = [
+  /\barijit\s+singh\b/i, /\bpritam\b/i, /\bshreya\s+ghoshal\b/i, /\batif\s+aslam\b/i,
+  /\bmitraz\b/i, /\banuv\s+jain\b/i, /\bprateek\s+kuhad\b/i, /\bjubin\s+nautiyal\b/i,
+  /\bsonu\s+nigam\b/i, /\bneha\s+kakkar\b/i, /\bbadshah\b/i,
+  /\barm[ae]an\s+malik\b/i, /\bamaal\s+mallik\b/i, /\bvishal[-\s]shekhar\b/i,
+  /\bvishal\s+mishra\b/i, /\bsachet[-\s]parampara\b/i, /\bsachin[-\s]jigar\b/i,
+  /\bamit\s+trivedi\b/i, /\ba\.?\s*r\.?\s*rahman\b/i, /\bdarshan\s+raval\b/i,
+  /\bmohit\s+chauhan\b/i, /\bsunidhi\s+chauhan\b/i, /\balka\s+yagnik\b/i,
+  /\budit\s+narayan\b/i, /\bkumar\s+sanu\b/i, /\brahat\s+fateh\b/i, /\bkishore\s+kumar\b/i,
+  /\bmohammed\s+rafi\b/i, /\blata\s+mangeshkar\b/i, /\basha\s+bhosle\b/i,
+  /\bthe\s+local\s+train\b/i, /\bwhen\s+chai\s+met\s+toast\b/i, /\byellow\s+diary\b/i,
+  /\bdikshant\b/i, /\bzaeden\b/i, /\bgajendra\s+verma\b/i, /\bmithoon\b/i,
+  /\bshankar[-\s]ehsaan[-\s]loy\b/i, /\btanishk\s+bagchi\b/i, /\bjasleen\s+royal\b/i,
+  /\bpalak\s+muchhal\b/i, /\bshalmali\s+kholgade\b/i, /\bash\s+king\b/i,
+  /\blucky\s+ali\b/i, /\bmohammed\s+irfan\b/i, /\bmustafa\s+zahid\b/i, /\bnakash\s+aziz\b/i,
+  /\banirudh\s+ravichander\b/i, /^kk$/i, /^king$/i, /\btalwiinder\b/i, /\bseedhe\s+maut\b/i,
+  /\bkr\$na\b/i, /\braftaar\b/i, /\bdivine\b/i, /\bmc\s+stan\b/i, /\byo\s+yo\s+honey\s+singh\b/i,
+  /\bhoney\s+singh\b/i, /\bpapon\b/i, /\bstebin\s+ben\b/i,
+  /\bkaavish\b/i, /\babdul\s+hannan\b/i, /\bhasan\s+raheem\b/i,
+  /\baditya\s+rikhari\b/i, /\btushar\s+joshi\b/i, /\bashutosh\s+ganguly\b/i,
+  /\bshilpa\s+rao\b/i, /\bbpraak\b|\bb\s+praak\b/i,
+  /\bjaani\b/i, /\bkailash\s+kher\b/i, /\bhimesh\s+reshammiya\b/i,
+  /\brochak\s+kohli\b/i, /\btulsi\s+kumar\b/i, /\bmeet\s+bros\b/i, /\byaser\s+desai\b/i,
+  /\bjaved\s+ali\b/i, /\bsukhwinder\s+singh\b/i, /\bsajid[-\s]wajid\b/i,
+  /\bt[-\s]?series\b/i, /\bzee\s+music\b/i, /\byrf\b/i, /\bsony\s+music\s+india\b/i,
+  /\btips\s+official\b/i, /\bsaregama\s+music\b/i, /\bdesi\s+music\s+factory\b/i,
+];
+
+const PUNJABI_ARTIST_HINTS: RegExp[] = [
+  /\bkaran\s+aujla\b/i, /\bdiljit\s+dosanjh\b/i, /\bap\s+dhillon\b/i, /\bgurinder\s+gill\b/i,
+  /\bsidhu\s+moose\s*wala\b/i, /\bshubh\b/i, /\bguru\s+randhawa\b/i, /\bharrdy\s+sandhu\b/i,
+  /\bhardy\s+sandhu\b/i, /\bjass\s+manak\b/i, /\bammy\s+virk\b/i, /\bparmish\s+verma\b/i,
+  /\bsharry\s+mann\b/i, /\bgarrysandhu\b|\bgarry\s+sandhu\b/i, /\bmankirt\s+aulakh\b/i,
+  /\bprem\s+dhillon\b/i, /\bcheema\s*y\b/i, /\bikka\b|\bikky\b/i, /\bnavaan\s+sandhu\b/i,
+  /\bjordan\s+sandhu\b/i, /\bsimran\s+kaur\b/i, /\bnimrat\s+khaira\b/i, /\bsunanda\s+sharma\b/i,
+  /\bbohemia\b/i, /\bprophec\b/i, /\bakhil\b/i, /\bharnoor\b/i, /\bdarshan\s+lakhewala\b/i,
+];
+
+const ENGLISH_ARTIST_HINTS: RegExp[] = [
+  /\bthe\s+weeknd\b/i, /\bed\s+sheeran\b/i, /\bjustin\s+bieber\b/i, /\bthe\s+kid\s+laroi\b/i,
+  /\btaylor\s+swift\b/i, /\bdua\s+lipa\b/i, /\bbillie\s+eilish\b/i, /\bariana\s+grande\b/i,
+  /\bbruno\s+mars\b/i, /\bdrake\b/i, /\bpost\s+malone\b/i, /\bcharlie\s+puth\b/i,
+  /\bshawn\s+mendes\b/i, /\bcoldplay\b/i, /\bimagine\s+dragons\b/i, /\bmaroon\s+5\b/i,
+  /\bthe\s+chainsmokers\b/i, /\balan\s+walker\b/i, /\bcalvin\s+harris\b/i, /\bharry\s+styles\b/i,
+  /\bsabrina\s+carpenter\b/i, /\bolivia\s+rodrigo\b/i, /\bsza\b/i, /\blana\s+del\s+rey\b/i,
+  /\bkendrick\s+lamar\b/i, /\beminem\b/i, /\btravis\s+scott\b/i, /\bfuture\b/i,
+  /\bdoja\s+cat\b/i, /\bsam\s+smith\b/i, /\badele\b/i, /\brihanna\b/i, /\bbeyonc[eé]\b/i,
+  /\bkhalid\b/i, /\bglass\s+animals\b/i, /\bone\s+direction\b/i, /\blukas\s+graham\b/i,
+  /\blinkin\s+park\b/i, /\bnirvana\b/i, /\barctic\s+monkeys\b/i, /\bthe\s+neighbourhood\b/i,
+  /\bfrank\s+ocean\b/i, /\bcigarettes\s+after\s+sex\b/i, /\bconan\s+gray\b/i,
+  /\bstephen\s+sanchez\b/i, /\benson\s+boone\b/i, /\bteddy\s+swims\b/i, /\bhozier\b/i,
+];
+
+const KOREAN_ARTIST_HINTS: RegExp[] = [
+  /\bbts\b/i, /\bblackpink\b/i, /\bjung\s+kook\b/i, /\bjungkook\b/i, /\bstray\s+kids\b/i,
+  /\bnewjeans\b/i, /\bseventeen\b/i, /\btwice\b/i, /\baespa\b/i, /\ble\s+sserafim\b/i,
+  /\benhypen\b/i, /^ive$/i, /^txt$/i,
+];
+
+// High-precision English words only inspected AFTER stripping metadata tags and confirming no Indic hints.
+const ENGLISH_TITLE_WORDS = new Set([
+  'the', 'and', 'you', 'your', 'with', 'for', 'from', 'that', 'this', 'what', 'when', 'where',
+  'why', 'who', 'how', 'dont', 'cant', 'wont', 'never', 'ever', 'always', 'forever', 'without',
+  'because', 'before', 'after', 'about', 'around', 'through', 'between', 'under', 'again',
+  'against', 'would', 'could', 'should', 'might', 'gonna', 'wanna', 'gotta', 'aint', 'heart',
+  'love', 'night', 'lights', 'light', 'shape', 'stay', 'someone', 'somebody', 'everyone',
+  'everything', 'nothing', 'something', 'anymore', 'tonight', 'tomorrow', 'yesterday',
+  'beautiful', 'lonely', 'broken', 'holding', 'falling', 'running', 'waiting', 'thinking',
+  'feeling', 'dreaming', 'dancing', 'singing', 'blinding', 'closer', 'better', 'harder',
+  'stronger', 'deeper', 'higher', 'little', 'other', 'another', 'still', 'just', 'only', 'like',
+  'know', 'feel', 'want', 'need', 'make', 'take', 'give', 'keep', 'leave', 'turn', 'back',
+  'down', 'away', 'here', 'there', 'over', 'into', 'onto', 'stars', 'heaven', 'angels', 'hell',
+  'fire', 'rain', 'water', 'ocean', 'dream', 'dreams', 'eyes', 'mind', 'soul', 'world', 'life',
+  'time', 'gone', 'home', 'alone', 'sorry', 'thank', 'happy', 'crazy', 'young', 'wild', 'free',
+  'good', 'bad', 'cold', 'warm', 'sweet', 'dark', 'deep', 'slow', 'fast', 'hard', 'soft',
+  'miss', 'kiss', 'save', 'stop', 'call', 'tell', 'show', 'look', 'wait', 'walk', 'talk',
+  'forget', 'remember', 'believe', 'goodbye', 'please', 'maybe', 'inside', 'outside', 'tonite',
+  'boy', 'girl', 'baby', 'honey', 'sugar', 'midnight', 'sunshine', 'summer', 'winter', 'morning',
+  'evening', 'reason', 'changes', 'memories', 'silence', 'shadow', 'shadows', 'ghost', 'demon',
+  'demons', 'secret', 'secrets', 'promise', 'stranger', 'strangers', 'lover', 'lovers',
+  'perfect', 'alive', 'awake', 'asleep', 'bleeding', 'breathing', 'burning', 'chasing',
+  'crying', 'dying', 'flying', 'hiding', 'losing', 'missing', 'playing', 'rising', 'shining',
+]);
+
+// Strip generic upload tags so "(Official Audio)" never fools English detection.
+const ENGLISH_NOISE_META = /\b(?:official|music|video|audio|lyric|lyrics|lyrical|full|song|songs|version|remaster(?:ed)?|original|motion|picture|soundtrack|ost|bonus|track|single|album|edition|feat|ft|featuring|visualizer|live|hd|4k|radio|edit|mix|explicit|clean)\b/gi;
+
+function latinTokens(text: string): string[] {
+  return (text || '')
+    .toLowerCase()
+    .replace(/['’]/g, '')
+    .split(/[^a-z]+/)
+    .filter(w => w.length >= 2);
+}
+
+/**
+ * Infers a track's primary language from script, explicit tags, artist/label hints,
+ * Romanized Indic vocabulary, and (last) English title grammar.
+ * Returns 'unknown' when metadata is too ambiguous so callers stay neutral.
+ */
+export function detectTrackLanguage(track: MediaTrack | null | undefined): TrackLanguage {
+  if (!track) return 'unknown';
+  const title = track.title || '';
+  const artist = track.artist || '';
+  const album = track.album || '';
+  const combined = `${title} ${artist} ${album}`;
+
+  // 1. Native non-Latin Unicode script in title (or combined metadata).
+  const script = trackScriptOf(track);
+  if (script === 'CJK') {
+    for (const ch of combined) {
+      const code = ch.codePointAt(0) || 0;
+      if (codeIn(code, 0xAC00, 0xD7AF)) return 'korean';
+      if (codeIn(code, 0x3040, 0x30FF)) return 'japanese';
+    }
+    if (KOREAN_ARTIST_HINTS.some(re => re.test(artist))) return 'korean';
+    return 'unknown';
+  }
+  const fromScript = SCRIPT_TO_LANGUAGE[script];
+  if (fromScript) return fromScript;
+
+  // 2. Explicit language/industry keywords.
+  for (const [lang, re] of EXPLICIT_LANGUAGE_PATTERNS) {
+    if (re.test(combined)) return lang;
+  }
+
+  // 3. Unmistakable artist / label hints (check Punjabi & Hindi before English so
+  //    songs like "For A Reason" by Karan Aujla stay Punjabi, not English).
+  if (PUNJABI_ARTIST_HINTS.some(re => re.test(artist))) return 'punjabi';
+  if (HINDI_ARTIST_HINTS.some(re => re.test(artist))) return 'hindi';
+  if (KOREAN_ARTIST_HINTS.some(re => re.test(artist))) return 'korean';
+  if (ENGLISH_ARTIST_HINTS.some(re => re.test(artist))) return 'english';
+
+  // 4. High-precision Romanized Indic vocabulary.
+  const coreTitle = title.replace(/[([][^()\][\]]*[)\]]/g, ' ');
+  const tokens = latinTokens(`${coreTitle} ${album}`);
+  let hindiHits = 0;
+  let punjabiHits = 0;
+  let bengaliHits = 0;
+  for (const tok of tokens) {
+    if (ROMANIZED_PUNJABI_WORDS.has(tok)) punjabiHits++;
+    if (ROMANIZED_HINDI_WORDS.has(tok)) hindiHits++;
+    if (ROMANIZED_BENGALI_WORDS.has(tok)) bengaliHits++;
+  }
+  if (punjabiHits > 0 && punjabiHits >= hindiHits && punjabiHits >= bengaliHits) return 'punjabi';
+  if (bengaliHits > 0 && bengaliHits > hindiHits && bengaliHits > punjabiHits) return 'bengali';
+  if (hindiHits > 0) return 'hindi';
+
+  // 5. English fallback only when no Indic / K-Pop cue matched.
+  if (/^the\s+[a-z]/i.test(artist.trim())) return 'english';
+  const cleanedTitle = coreTitle.replace(ENGLISH_NOISE_META, ' ');
+  const engTokens = latinTokens(cleanedTitle);
+  const engHits = engTokens.filter(t => ENGLISH_TITLE_WORDS.has(t)).length;
+  if (engHits >= 2 || (engHits >= 1 && engTokens.length <= 2)) return 'english';
+
+  return 'unknown';
+}
+
+function majorityLanguage(tracks: MediaTrack[]): TrackLanguage {
+  const counts = new Map<TrackLanguage, number>();
+  for (const t of tracks) {
+    const lang = detectTrackLanguage(t);
+    if (lang === 'unknown') continue;
+    counts.set(lang, (counts.get(lang) || 0) + 1);
+  }
+  let best: TrackLanguage = 'unknown';
+  let bestCount = 0;
+  let total = 0;
+  counts.forEach((n, lang) => {
+    total += n;
+    if (n > bestCount) { bestCount = n; best = lang; }
+  });
+  if (bestCount === 0 || (total >= 2 && bestCount / total < 0.5)) return 'unknown';
+  return best;
+}
+
+/**
+ * Resolves the seed song's language, falling back to same-artist tracks and then
+ * the seed's watch/context pool when a 1-word title like "Alfaaz" is ambiguous.
+ */
+export function resolveSeedLanguage(seed: MediaTrack, contextTracks: MediaTrack[] = []): TrackLanguage {
+  const direct = detectTrackLanguage(seed);
+  if (direct !== 'unknown') return direct;
+  if (!contextTracks.length) return 'unknown';
+  const byArtist = contextTracks.filter(t => isSameArtist(seed, t));
+  if (byArtist.length > 0) {
+    const artistLang = majorityLanguage(byArtist);
+    if (artistLang !== 'unknown') return artistLang;
+  }
+  return majorityLanguage(contextTracks);
+}
+
+/**
+ * True when a candidate track belongs in the same language tier as the seed.
+ * Unknown tracks stay neutral (compatible) so unlabelled songs are never starved.
+ * Hindi/Urdu and Hindi/Punjabi stay softly compatible (exact match still wins on score),
+ * while English is strictly separated from Indic languages at tier level.
+ */
+export function isLanguageCompatible(seedLang: TrackLanguage, candLang: TrackLanguage): boolean {
+  if (seedLang === 'unknown' || candLang === 'unknown') return true;
+  if (seedLang === candLang) return true;
+  if ((seedLang === 'hindi' && candLang === 'urdu') || (seedLang === 'urdu' && candLang === 'hindi')) return true;
+  if ((seedLang === 'hindi' && candLang === 'punjabi') || (seedLang === 'punjabi' && candLang === 'hindi')) return true;
+  return false;
+}
+
+/** Score bonus distinguishing exact language match from soft Indic-family match. */
+export function languageMatchBonus(seedLang: TrackLanguage, candLang: TrackLanguage): number {
+  if (seedLang === 'unknown' || candLang === 'unknown') return 0;
+  if (seedLang === candLang) return 12;
+  if ((seedLang === 'hindi' && candLang === 'urdu') || (seedLang === 'urdu' && candLang === 'hindi')) return 8;
+  if ((seedLang === 'hindi' && candLang === 'punjabi') || (seedLang === 'punjabi' && candLang === 'hindi')) return 2;
+  return 0;
+}

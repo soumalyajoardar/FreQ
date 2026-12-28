@@ -1,6 +1,7 @@
 import React from 'react';
 import { X, Sparkles, Trash2, Play, ChevronUp, ChevronDown, ListPlus } from 'lucide-react';
 import { MediaTrack } from '../types';
+import { AUTOPLAY_RADIO_MODES, AutoplayRadioMode } from '../services/autoplayEngine';
 import { formatTime } from './PlayerBar';
 import { useExitTransition } from './useExitTransition';
 import { SafeArtwork } from './SafeArtwork';
@@ -22,6 +23,8 @@ interface QueueDrawerProps {
   /** Number of songs actually listened to so far in the active autoplay run. */
   autoplayListenedCount?: number;
   onSaveAutoplayPlaylist?: () => void;
+  autoplayRadioMode?: AutoplayRadioMode;
+  onAutoplayRadioModeChange?: (mode: AutoplayRadioMode) => void;
 }
 
 export const QueueDrawer: React.FC<QueueDrawerProps> = ({
@@ -38,6 +41,8 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
   isPlaying = true,
   autoplayListenedCount = 0,
   onSaveAutoplayPlaylist,
+  autoplayRadioMode = 'all',
+  onAutoplayRadioModeChange,
 }) => {
   const { visible, closing } = useExitTransition(isOpen, 240);
   if (!visible) return null;
@@ -109,6 +114,35 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
 
       <div style={{ flex: 1, overflowY: 'auto', padding: '16px' }}>
         {/* Now Playing section */}
+        {autoplayListenedCount > 0 && onAutoplayRadioModeChange && (
+          <div
+            role="group"
+            aria-label="Autoplay radio tuner"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px',
+              flexWrap: 'wrap',
+              marginBottom: '14px',
+            }}
+          >
+            {AUTOPLAY_RADIO_MODES.map(m => {
+              const active = autoplayRadioMode === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => onAutoplayRadioModeChange(m.id)}
+                  className={active ? 'fq-btn fq-btn-primary' : 'fq-chip'}
+                  style={{ height: '26px', padding: '0 10px', fontSize: '11px', cursor: 'pointer', borderRadius: '999px' }}
+                >
+                  {m.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
         {currentTrack && (
           <div style={{ marginBottom: '20px' }}>
             <span className="fq-kicker" style={{ fontSize: '9px' }}>Now playing</span>

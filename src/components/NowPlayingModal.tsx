@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { LyricsIcon } from './LyricsIcon';
 import { AudioMode, MediaTrack, RepeatMode, TrackLyrics } from '../types';
+import { AUTOPLAY_RADIO_MODES, AutoplayRadioMode } from '../services/autoplayEngine';
 import { audioEngine } from '../services/audioEngine';
 import { usePlaybackPosition } from '../services/playbackPosition';
 import { fetchLyrics } from '../services/lyrics';
@@ -27,6 +28,7 @@ import { formatTime } from './PlayerBar';
 import { FlatScrubber } from './FlatScrubber';
 import { SquareArt } from './SquareArt';
 import { SafeArtwork } from './SafeArtwork';
+import { useDominantColor } from '../services/dominantColor';
 import freqIcon from '../assets/freq-icon.png';
 import { useExitTransition } from './useExitTransition';
 import { useHyperMode } from '../services/powerMode';
@@ -73,6 +75,8 @@ interface NowPlayingModalProps {
   onOpenArtist?: (artistName: string) => void;
   autoplayListenedCount?: number;
   onSaveAutoplayPlaylist?: () => void;
+  autoplayRadioMode?: AutoplayRadioMode;
+  onAutoplayRadioModeChange?: (mode: AutoplayRadioMode) => void;
 }
 
 const ModalTimeline: React.FC<{ duration: number; onSeek: (seconds: number) => void; loopRange?: { start: number; end: number } | null; loopPendingStart?: number | null }> = ({ duration, onSeek, loopRange = null, loopPendingStart = null }) => {
@@ -134,6 +138,8 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
   onOpenArtist,
   autoplayListenedCount = 0,
   onSaveAutoplayPlaylist,
+  autoplayRadioMode = 'all',
+  onAutoplayRadioModeChange,
 }) => {
   const hyperMode = useHyperMode();
   const [showLyrics, setShowLyrics] = useState(false);
@@ -201,9 +207,13 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
 
   const { visible: modalVisible, closing: modalClosing } = useExitTransition(isOpen, 220);
   const { visible: panelVisible, closing: panelClosing } = useExitTransition(showQueue, 240);
+  const artDominant = useDominantColor(currentTrack?.artworkUrl || null, currentTrack?.title || 'freq');
   if (!modalVisible || !currentTrack) return null;
 
   const upcoming = queue.slice(queueIndex + 1);
+  const contextLabel = autoplayListenedCount > 0
+    ? `Autoplay · ${autoplayRadioMode === 'all' ? 'All' : autoplayRadioMode === 'familiar' ? 'Familiar' : autoplayRadioMode === 'discover' ? 'Discover' : autoplayRadioMode === 'popular' ? 'Popular' : 'Deep cuts'}`
+    : (currentTrack.album && currentTrack.album !== 'Single' ? currentTrack.album : 'Up next');
 
   const flavors: { id: AudioMode; label: string }[] = [
     { id: 'SNR', label: 'SnR' },
@@ -313,9 +323,9 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
           </button>
 
           <div style={{ position: 'absolute', left: '50%', top: '50%', transform: 'translate(-50%, -50%)', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '3px', pointerEvents: 'none' }}>
-            <span className="fq-kicker" style={{ fontSize: '9px', color: 'var(--text-muted)' }}>Now playing</span>
-            <span style={{ fontSize: '12px', fontWeight: 560, letterSpacing: '-0.005em', color: 'var(--text-secondary)' }}>
-              FreQ · High fidelity
+            <span className="fq-kicker" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>Now playing</span>
+            <span style={{ fontSize: '12.5px', fontWeight: 560, letterSpacing: '-0.005em', color: 'var(--text-secondary)', maxWidth: '320px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {contextLabel}
             </span>
           </div>
 
@@ -373,17 +383,22 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
               key={currentTrack.id + (showLyrics ? '-lyrics' : '')}
               className={showLyrics ? 'np-lyrics' : 'np-art-frame'}
               style={showLyrics ? {
-                width: 'clamp(260px, 42vh, 400px)',
-                height: 'clamp(260px, 42vh, 400px)',
+                width: 'clamp(280px, 46vh, 440px)',
+                height: 'clamp(280px, 46vh, 440px)',
                 flexShrink: 0,
                 animation: 'freqFadeIn 0.25s ease',
               } : {
-                width: 'clamp(260px, 42vh, 400px)',
-                height: 'clamp(260px, 42vh, 400px)',
+                width: 'clamp(280px, 46vh, 440px)',
+                height: 'clamp(280px, 46vh, 440px)',
                 flexShrink: 0,
-                borderRadius: '18px',
+                borderRadius: '20px',
                 overflow: 'hidden',
                 position: 'relative',
+                transform: isPlaying ? 'scale(1)' : 'scale(0.94)',
+                transition: 'transform 0.42s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.42s ease',
+                boxShadow: isPlaying
+                  ? `0 28px 64px rgba(0, 0, 0, 0.56), 0 0 80px -24px ${artDominant}`
+                  : '0 16px 34px rgba(0, 0, 0, 0.42)',
                 animation: 'freqArtIn 0.35s cubic-bezier(0.16, 1, 0.3, 1)',
               }}
             >
@@ -670,6 +685,30 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
                 </button>
               )}
             </div>
+
+            {autoplayListenedCount > 0 && onAutoplayRadioModeChange && (
+              <div
+                role="group"
+                aria-label="Autoplay radio tuner"
+                style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', padding: '0 2px' }}
+              >
+                {AUTOPLAY_RADIO_MODES.map(m => {
+                  const active = autoplayRadioMode === m.id;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => onAutoplayRadioModeChange(m.id)}
+                      className={active ? 'fq-btn fq-btn-primary' : 'fq-chip'}
+                      style={{ height: '24px', padding: '0 9px', fontSize: '11px', cursor: 'pointer', borderRadius: '999px' }}
+                    >
+                      {m.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
             <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '2px', minHeight: 0, margin: '0 -4px', padding: '0 4px' }}>
               {upcoming.map((track, i) => {

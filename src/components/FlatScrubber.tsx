@@ -11,6 +11,7 @@ interface FlatScrubberProps {
   disabled?: boolean;
   loopRange?: { start: number; end: number } | null;
   loopPendingStart?: number | null;
+  formatTooltip?: (v: number) => string;
   onSeek: (v: number) => void;
   onScrub?: (v: number) => void;
   onScrubStart?: () => void;
@@ -28,6 +29,7 @@ export const FlatScrubber: React.FC<FlatScrubberProps> = ({
   disabled = false,
   loopRange = null,
   loopPendingStart = null,
+  formatTooltip,
   onSeek,
   onScrub,
   onScrubStart,
@@ -35,6 +37,7 @@ export const FlatScrubber: React.FC<FlatScrubberProps> = ({
 }) => {
   const [isHovered, setIsHovered] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
+  const [hoverPct, setHoverPct] = useState<number | null>(null);
   const safeMax = max > min ? max : min + 1;
   const clamped = Math.min(Math.max(value, min), safeMax);
   const pct = safeMax > min ? ((clamped - min) / (safeMax - min)) * 100 : 0;
@@ -66,13 +69,24 @@ export const FlatScrubber: React.FC<FlatScrubberProps> = ({
   const activeHeight = showThumb ? baseHeight + 2 : baseHeight;
   const customFill = fillColor && fillColor !== 'var(--accent-cyan, #a855f7)';
 
+  const hoverValue = hoverPct !== null ? min + (hoverPct / 100) * (safeMax - min) : null;
+
   return (
     <div
       ref={barRef}
       className={`fq-scrubber${showThumb ? ' is-active' : ''}`}
       onClick={e => !disabled && seekFromPointer(e.clientX)}
       onMouseEnter={() => !disabled && setIsHovered(true)}
-      onMouseLeave={() => !disabled && setIsHovered(false)}
+      onMouseMove={e => {
+        if (disabled || !formatTooltip || !barRef.current) return;
+        const rect = barRef.current.getBoundingClientRect();
+        if (rect.width <= 0) return;
+        setHoverPct(Math.min(100, Math.max(0, ((e.clientX - rect.left) / rect.width) * 100)));
+      }}
+      onMouseLeave={() => {
+        if (!disabled) setIsHovered(false);
+        setHoverPct(null);
+      }}
       style={{
         position: 'relative',
         flex: 1,
@@ -130,6 +144,16 @@ export const FlatScrubber: React.FC<FlatScrubberProps> = ({
       )}
       {pendingPct !== null && !loopRange && (
         <div style={{ position: 'absolute', top: '50%', transform: 'translateY(-50%)', left: `calc(${pendingPct}% - 1px)`, width: 2, height: 12, borderRadius: 2, background: '#f59e0b', boxShadow: '0 0 6px rgba(245,158,11,0.8)', pointerEvents: 'none' }} />
+      )}
+      {/* Live hover timestamp tooltip */}
+      {formatTooltip && showThumb && hoverPct !== null && hoverValue !== null && (
+        <span
+          className="fq-scrub-tooltip"
+          style={{ left: `clamp(22px, ${hoverPct}%, calc(100% - 22px))` }}
+          aria-hidden="true"
+        >
+          {formatTooltip(hoverValue)}
+        </span>
       )}
       {/* Specular Glass Thumb handle */}
       <div

@@ -63,12 +63,13 @@ import { SplashIntro } from './components/SplashIntro';
 import { partyService, PartyMember, PartyPrivacy } from './services/partyService';
 import { DownloadedTrack, FollowedArtist, libraryStore, LibraryStore, PlayStatEntry } from './services/libraryStore';
 import { formatBytes, probeAudioDurationSeconds, toFileUrl, withLocalFile } from './services/downloads';
-import { AutoplayEngine } from './services/autoplayEngine';
+import { AutoplayEngine, AutoplayRadioMode } from './services/autoplayEngine';
+import { computePlaylistNextIndex } from './services/playlistPlayback';
 import { ytMusicService } from './services/ytmusic';
 import { jioSaavnService } from './services/jiosaavn';
 import { buildArtistCatalog, getGlobalArtist, rememberGlobalArtist, searchGlobalArtists } from './services/artists';
 import { CONTINUATION_LIMIT } from './services/continuationQueue';
-import { alternateUploadScore, isAlternateUploadMatch, isDurationCompatible, isUnrequestedVariation, verifiedAudioFallbackId } from './services/vibeMatch';
+import { alternateUploadScore, artistKeysOf, isAlternateUploadMatch, isDurationCompatible, isUnrequestedVariation, primaryArtistKey, verifiedAudioFallbackId } from './services/vibeMatch';
 import { regionFromLocale } from './services/regions';
 import { playbackManager } from './services/playbackManager';
 import { fetchLyrics } from './services/lyrics';
@@ -634,13 +635,73 @@ export const App: React.FC = () => {
   const autoplaySeedTitleRef = useRef<string>('');
   const autoplayInflightRef = useRef<Promise<MediaTrack[]> | null>(null);
   const [autoplayListenedCount, setAutoplayListenedCount] = useState<number>(0);
+  // Playlist-only wrap/random-remaining completion state (never set for albums).
+  const isPlaylistRunRef = useRef<boolean>(false);
+  const playlistPlayedIdsRef = useRef<Set<string>>(new Set());
+  const playlistStartedAtLastRef = useRef<boolean>(false);
+
+  const AUTOPLAY_MODE_STORAGE_KEY = 'freq_autoplay_radio_mode_v1';
+  const readSavedAutoplayMode = (): AutoplayRadioMode => {
+    try {
+      const saved = localStorage.getItem(AUTOPLAY_MODE_STORAGE_KEY);
+      if (saved === 'all' || saved === 'familiar' || saved === 'discover' || saved === 'popular' || saved === 'deep_cuts') {
+        return saved;
+      }
+    } catch {}
+    return 'all';
+  };
+  const [autoplayRadioMode, setAutoplayRadioMode] = useState<AutoplayRadioMode>(readSavedAutoplayMode);
+  const autoplayRadioModeRef = useRef<AutoplayRadioMode>(autoplayRadioMode);
+  useEffect(() => { autoplayRadioModeRef.current = autoplayRadioMode; }, [autoplayRadioMode]);
+  const sessionSkippedIdsRef = useRef<Set<string>>(new Set());
+  const sessionSkippedArtistsRef = useRef<Record<string, number>>({});
+  const consecutiveEarlySkipsRef = useRef<number>(0);
+  const lastCompletedAutoplayTrackRef = useRef<MediaTrack | null>(null);
+  const recentAutoplayArtistsRef = useRef<string[]>([]);
+  const dynamicPivotTimerRef = useRef<number | null>(null);
+  const autoplayGenRef = useRef<number>(0);
+  const clearDynamicPivotTimer = () => {
+    if (dynamicPivotTimerRef.current !== null) {
+      window.clearTimeout(dynamicPivotTimerRef.current);
+      dynamicPivotTimerRef.current = null;
+    }
+  };
+  const resetAutoplaySessionSignals = () => {
+    clearDynamicPivotTimer();
+    sessionSkippedIdsRef.current = new Set();
+    sessionSkippedArtistsRef.current = {};
+    consecutiveEarlySkipsRef.current = 0;
+    lastCompletedAutoplayTrackRef.current = null;
+    recentAutoplayArtistsRef.current = [];
+  };
+  useEffect(() => () => clearDynamicPivotTimer(), []);
 
   const recordAutoplayListened = (track: MediaTrack) => {
     if (!isAutoplaySessionRef.current || !track?.id || track.unavailable) return;
     if (partyService.isInParty() && !partyService.getIsHost()) return;
+    const primary = primaryArtistKey(track);
+    if (primary && recentAutoplayArtistsRef.current[recentAutoplayArtistsRef.current.length - 1] !== primary) {
+      recentAutoplayArtistsRef.current = [...recentAutoplayArtistsRef.current, primary].slice(-4);
+    }
     if (autoplayListenedRef.current.some(t => t.id === track.id)) return;
     autoplayListenedRef.current = [...autoplayListenedRef.current, track].slice(-AUTOPLAY_LISTENED_MAX);
     setAutoplayListenedCount(autoplayListenedRef.current.length);
+  };
+
+  const handleChangeAutoplayRadioMode = (mode: AutoplayRadioMode) => {
+    if (mode === autoplayRadioModeRef.current) return;
+    autoplayRadioModeRef.current = mode;
+    setAutoplayRadioMode(mode);
+    try { localStorage.setItem(AUTOPLAY_MODE_STORAGE_KEY, mode); } catch {}
+    const label =
+      mode === 'all' ? 'All' :
+      mode === 'familiar' ? 'Familiar' :
+      mode === 'discover' ? 'Discover' :
+      mode === 'popular' ? 'Popular' : 'Deep cuts';
+    pushToast(`Autoplay: ${label}`, 'info');
+    if (isAutoplaySessionRef.current && currentTrackRef.current) {
+      void refillAutoplayQueue(currentTrackRef.current, loadTokenRef.current, true, { replaceTail: true });
+    }
   };
 
   const handleSaveAutoplayPlaylist = () => {
@@ -663,27 +724,46 @@ export const App: React.FC = () => {
     seedTrack: MediaTrack,
     myToken: number,
     force = false,
+    opts?: { replaceTail?: boolean; skipAnchor?: boolean },
   ): Promise<MediaTrack[]> => {
     if (!seedTrack?.id) return [];
     if (!force && !isAutoplaySessionRef.current) return [];
-    if (autoplayInflightRef.current) return autoplayInflightRef.current;
+    const replaceTail = !!opts?.replaceTail;
+    if (!replaceTail && autoplayInflightRef.current) return autoplayInflightRef.current;
 
+    const myGen = ++autoplayGenRef.current;
     let job: Promise<MediaTrack[]> | null = null;
     job = (async (): Promise<MediaTrack[]> => {
       try {
         const curQueue = queueRef.current;
-        const existingIds = new Set<string>([...curQueue.map(t => t.id), seedTrack.id]);
-        const tailSeed = curQueue.length > 1 ? curQueue[curQueue.length - 1] : null;
+        const curIdx = queueIndexRef.current;
+        const playedAndCurrentIds = replaceTail
+          ? curQueue.slice(0, Math.max(0, curIdx + 1)).map(t => t.id)
+          : curQueue.map(t => t.id);
+        const existingIds = new Set<string>([
+          ...playedAndCurrentIds,
+          seedTrack.id,
+          ...sessionSkippedIdsRef.current,
+        ]);
+        const anchorTrack = opts?.skipAnchor
+          ? null
+          : lastCompletedAutoplayTrackRef.current && lastCompletedAutoplayTrackRef.current.id !== seedTrack.id
+            ? lastCompletedAutoplayTrackRef.current
+            : null;
+        const tailSeed = !replaceTail && curQueue.length > 1 ? curQueue[curQueue.length - 1] : null;
         const secondarySeeds: MediaTrack[] = [];
         if (tailSeed && tailSeed.id !== seedTrack.id) secondarySeeds.push(tailSeed);
-        for (const t of [...autoplayListenedRef.current].reverse()) {
-          if (t?.id && t.id !== seedTrack.id && !secondarySeeds.some(s => s.id === t.id)) {
-            secondarySeeds.push(t);
-            if (secondarySeeds.length >= 2) break;
+        if (!opts?.skipAnchor) {
+          for (const t of [...autoplayListenedRef.current].reverse()) {
+            if (t?.id && t.id !== seedTrack.id && !secondarySeeds.some(s => s.id === t.id)) {
+              secondarySeeds.push(t);
+              if (secondarySeeds.length >= 2) break;
+            }
           }
         }
         const batch = await AutoplayEngine.fetchEndlessAutoplayBatch({
           seedTrack,
+          anchorTrack,
           secondarySeeds,
           existingIds,
           likedTracks: libraryStore.getLikedTracks(),
@@ -693,12 +773,24 @@ export const App: React.FC = () => {
           playStats: libraryStore.getPlayStats(),
           region: libraryStore.getRegion(),
           limit: CONTINUATION_LIMIT,
+          radioMode: autoplayRadioModeRef.current,
+          recentArtists: recentAutoplayArtistsRef.current,
+          sessionSkippedTrackIds: sessionSkippedIdsRef.current,
+          sessionSkippedArtists: sessionSkippedArtistsRef.current,
           allowRecycle: true,
           recyclePool: [...autoplayListenedRef.current, ...curQueue],
         });
+        if (myGen !== autoplayGenRef.current) return [];
         if (batch.length > 0 && (force || myToken === loadTokenRef.current)) {
           let added: MediaTrack[] = [];
           setQueue(prev => {
+            if (replaceTail) {
+              const idx = Math.min(Math.max(0, queueIndexRef.current), Math.max(0, prev.length - 1));
+              const head = prev.slice(0, idx + 1);
+              const headIds = new Set(head.map(t => t.id));
+              added = batch.filter(r => r.id && !headIds.has(r.id));
+              return added.length > 0 ? [...head, ...added] : prev;
+            }
             const ids = new Set(prev.map(t => t.id));
             added = batch.filter(r => r.id && !ids.has(r.id));
             if (added.length === 0) return prev;
@@ -1412,7 +1504,7 @@ export const App: React.FC = () => {
     isExplicit?: boolean,
     startAtSec: number = 0,
     fromPartySync: boolean = false,
-    playOpts?: { keepAutoplay?: boolean; startAutoplayRadio?: boolean },
+    playOpts?: { keepAutoplay?: boolean; startAutoplayRadio?: boolean; playlistMode?: boolean; keepPlaylistRun?: boolean },
   ) => {
     if (!track?.id) return;
 
@@ -1420,7 +1512,7 @@ export const App: React.FC = () => {
       const nextPlayable = playlist?.find(t => !t.unavailable || hasSearchableTrackMeta(t));
       if (nextPlayable && playlist && playlist.length > 1) {
         pushToast(`“${track.title}” is unavailable — skipping`, 'info');
-        handlePlayTrack(nextPlayable, playlist.filter(t => !t.unavailable || hasSearchableTrackMeta(t)), isExplicit, 0, fromPartySync);
+        handlePlayTrack(nextPlayable, playlist.filter(t => !t.unavailable || hasSearchableTrackMeta(t)), isExplicit, 0, fromPartySync, playOpts);
       } else {
         pushToast('Song unavailable', 'danger');
       }
@@ -1432,7 +1524,10 @@ export const App: React.FC = () => {
       pushToast('Only the host can choose songs in a party. Leave the party to play your own music.', 'info');
       return;
     }
-    // Behavioral feedback: leaving a song early counts as a skip.
+    clearDynamicPivotTimer();
+    let skippedArtistKeysForTail: Set<string> | null = null;
+    let shouldPivotTailAfterLoad = false;
+    // Behavioral feedback + YT Music Dynamic Queue skip reaction.
     const outgoing = currentTrackRef.current;
     if (
       outgoing &&
@@ -1444,8 +1539,28 @@ export const App: React.FC = () => {
     ) {
       const listened = positionRef.current;
       const total = durationRef.current > 0 ? durationRef.current : outgoing.durationSeconds || 0;
+      const ratio = total > 0 ? listened / total : 0;
       if (total > 0 && listened > 2) {
-        libraryStore.recordTrackSkip(outgoing, listened / total);
+        libraryStore.recordTrackSkip(outgoing, ratio);
+      }
+      if (isAutoplaySessionRef.current && playOpts?.keepAutoplay) {
+        if (total > 0 && listened > 0.5 && ratio < 0.35) {
+          sessionSkippedIdsRef.current.add(outgoing.id);
+          const keys = artistKeysOf(outgoing);
+          if (keys.length > 0) {
+            skippedArtistKeysForTail = new Set(keys);
+            for (const k of keys) {
+              sessionSkippedArtistsRef.current[k] = (sessionSkippedArtistsRef.current[k] || 0) + 1;
+            }
+          }
+          consecutiveEarlySkipsRef.current += 1;
+          if (consecutiveEarlySkipsRef.current >= 2) {
+            shouldPivotTailAfterLoad = true;
+          }
+        } else if (total > 0 && ratio >= 0.7) {
+          consecutiveEarlySkipsRef.current = 0;
+          lastCompletedAutoplayTrackRef.current = outgoing;
+        }
       }
     }
     lastCompletedTrackIdRef.current = null;
@@ -1489,12 +1604,15 @@ export const App: React.FC = () => {
       isAutoplaySessionRef.current = false;
       autoplayListenedRef.current = [];
       setAutoplayListenedCount(0);
+      resetAutoplaySessionSignals();
     } else if (startAutoplayRadio) {
       isAutoplaySessionRef.current = true;
       autoplaySeedTitleRef.current = track.title || '';
       autoplayListenedRef.current = [];
       setAutoplayListenedCount(0);
+      resetAutoplaySessionSignals();
     } else if (!keepAutoplay) {
+      resetAutoplaySessionSignals();
       if (!resolvedExplicit) {
         isAutoplaySessionRef.current = true;
         autoplaySeedTitleRef.current = track.title || '';
@@ -1516,6 +1634,33 @@ export const App: React.FC = () => {
     if (newIndex === -1) {
       newQueue = [track, ...newQueue];
       newIndex = 0;
+    }
+
+    // Immediate YT Music-style artist suppression inside the unplayed tail.
+    if (keepAutoplay && skippedArtistKeysForTail && skippedArtistKeysForTail.size > 0 && newIndex + 1 < newQueue.length) {
+      const head = newQueue.slice(0, newIndex + 1);
+      const tail = newQueue.slice(newIndex + 1);
+      const stay: MediaTrack[] = [];
+      const pushed: MediaTrack[] = [];
+      for (const item of tail) {
+        if (artistKeysOf(item).some(k => skippedArtistKeysForTail!.has(k))) pushed.push(item);
+        else stay.push(item);
+      }
+      if (pushed.length > 0) newQueue = [...head, ...stay, ...pushed];
+    }
+
+    const playlistMode = !!playOpts?.playlistMode;
+    const keepPlaylistRun = !!playOpts?.keepPlaylistRun;
+    if (fromPartySync || (!playlistMode && !keepPlaylistRun)) {
+      isPlaylistRunRef.current = false;
+      playlistPlayedIdsRef.current.clear();
+      playlistStartedAtLastRef.current = false;
+    } else if (playlistMode && !keepPlaylistRun) {
+      isPlaylistRunRef.current = newQueue.length > 1;
+      playlistPlayedIdsRef.current = new Set([track.id]);
+      playlistStartedAtLastRef.current = newQueue.length > 1 && newIndex === newQueue.length - 1;
+    } else if (keepPlaylistRun && isPlaylistRunRef.current) {
+      playlistPlayedIdsRef.current.add(track.id);
     }
 
     setQueue(newQueue);
@@ -1689,7 +1834,18 @@ export const App: React.FC = () => {
       }
       if (isAutoplaySessionRef.current) {
         const upcomingCount = Math.max(0, newQueue.length - 1 - newIndex);
-        if (upcomingCount <= AUTOPLAY_REFILL_THRESHOLD) {
+        if (shouldPivotTailAfterLoad) {
+          // Debounced Dynamic Queue pivot: after 2 consecutive early skips,
+          // rebuild the unplayed queue tail around the song the user lands on.
+          clearDynamicPivotTimer();
+          dynamicPivotTimerRef.current = window.setTimeout(() => {
+            dynamicPivotTimerRef.current = null;
+            if (token === loadTokenRef.current && isAutoplaySessionRef.current) {
+              consecutiveEarlySkipsRef.current = 0;
+              void refillAutoplayQueue(activeTrack, token, true, { replaceTail: true, skipAnchor: true });
+            }
+          }, 1800);
+        } else if (upcomingCount <= AUTOPLAY_REFILL_THRESHOLD) {
           void refillAutoplayQueue(activeTrack, token);
         }
       }
@@ -1887,7 +2043,7 @@ export const App: React.FC = () => {
     bankListenedMs();
     const prevIndex = qi > 0 ? qi - 1 : q.length - 1;
     setQueueIndex(prevIndex);
-    handlePlayTrack(q[prevIndex], q, true, 0, false, { keepAutoplay: isAutoplaySessionRef.current });
+    handlePlayTrack(q[prevIndex], q, true, 0, false, { keepAutoplay: isAutoplaySessionRef.current, keepPlaylistRun: isPlaylistRunRef.current });
   };
 
   const handleNext = () => {
@@ -1900,6 +2056,26 @@ export const App: React.FC = () => {
     if (q.length === 0) return;
     bankListenedMs();
     const shuffleOn = shuffleRef.current || isShuffle;
+    if (!shuffleOn && isPlaylistRunRef.current && repeatModeRef.current === 'OFF') {
+      const playlistNext = computePlaylistNextIndex(
+        q,
+        qi,
+        playlistPlayedIdsRef.current,
+        playlistStartedAtLastRef.current,
+      );
+      if (playlistNext >= 0 && q[playlistNext]) {
+        setQueueIndex(playlistNext);
+        handlePlayTrack(q[playlistNext], q, true, 0, false, { keepAutoplay: false, keepPlaylistRun: true });
+        return;
+      }
+      if (q[0]) {
+        playlistPlayedIdsRef.current = new Set([q[0].id]);
+        playlistStartedAtLastRef.current = false;
+        setQueueIndex(0);
+        handlePlayTrack(q[0], q, true, 0, false, { keepAutoplay: false, keepPlaylistRun: true });
+        return;
+      }
+    }
     if (!shuffleOn && qi + 1 >= q.length && isAutoplaySessionRef.current && currentTrackRef.current) {
       const seed = currentTrackRef.current;
       const myToken = loadTokenRef.current;
@@ -1923,7 +2099,7 @@ export const App: React.FC = () => {
       ? pickRandomIndex(q, qi)
       : (qi + 1 < q.length ? qi + 1 : 0);
     setQueueIndex(nextIndex);
-    handlePlayTrack(q[nextIndex], q, true, 0, false, { keepAutoplay: isAutoplaySessionRef.current });
+    handlePlayTrack(q[nextIndex], q, true, 0, false, { keepAutoplay: isAutoplaySessionRef.current, keepPlaylistRun: isPlaylistRunRef.current });
   };
 
   const handleSetSleep = (v: number | null | 'end') => {
@@ -1953,6 +2129,10 @@ export const App: React.FC = () => {
     if (endedTrack?.id) {
       lastCompletedTrackIdRef.current = endedTrack.id;
       libraryStore.recordTrackComplete(endedTrack);
+      if (isAutoplaySessionRef.current) {
+        consecutiveEarlySkipsRef.current = 0;
+        lastCompletedAutoplayTrackRef.current = endedTrack;
+      }
     }
     if (partyService.isInParty() && !partyService.getIsHost()) {
       // In party, guest must wait for the host's TRACK_CHANGE broadcast!
@@ -1980,14 +2160,34 @@ export const App: React.FC = () => {
     if (shuffleOn && q.length > 1) {
       const nextIndex = pickRandomIndex(q, qi);
       setQueueIndex(nextIndex);
-      handlePlayTrack(q[nextIndex], q, true, 0, false, { keepAutoplay: isAutoplaySessionRef.current });
+      handlePlayTrack(q[nextIndex], q, true, 0, false, { keepAutoplay: isAutoplaySessionRef.current, keepPlaylistRun: isPlaylistRunRef.current });
+      return;
+    }
+    if (rm === 'OFF' && isPlaylistRunRef.current) {
+      const playlistNext = computePlaylistNextIndex(
+        q,
+        qi,
+        playlistPlayedIdsRef.current,
+        playlistStartedAtLastRef.current,
+      );
+      if (playlistNext >= 0 && q[playlistNext]) {
+        setQueueIndex(playlistNext);
+        handlePlayTrack(q[playlistNext], q, true, 0, false, { keepAutoplay: false, keepPlaylistRun: true });
+      } else {
+        isTransitioningRef.current = false;
+        audioEngine.pause();
+      }
       return;
     }
     const isLast = qi >= q.length - 1;
     if (isLast) {
       if (rm === 'ALL') {
+        if (isPlaylistRunRef.current) {
+          playlistPlayedIdsRef.current = new Set(q[0]?.id ? [q[0].id] : []);
+          playlistStartedAtLastRef.current = false;
+        }
         setQueueIndex(0);
-        if (q[0]) handlePlayTrack(q[0], q, true, 0, false, { keepAutoplay: isAutoplaySessionRef.current });
+        if (q[0]) handlePlayTrack(q[0], q, true, 0, false, { keepAutoplay: isAutoplaySessionRef.current, keepPlaylistRun: isPlaylistRunRef.current });
       } else if (isAutoplaySessionRef.current && currentTrackRef.current) {
         const seed = currentTrackRef.current;
         const myToken = loadTokenRef.current;
@@ -3032,7 +3232,7 @@ export const App: React.FC = () => {
     const q = queueRef.current.length ? queueRef.current : queue;
     if (!q[idx]) return;
     setQueueIndex(idx);
-    handlePlayTrack(q[idx], q, true, 0, false, { keepAutoplay: isAutoplaySessionRef.current });
+    handlePlayTrack(q[idx], q, true, 0, false, { keepAutoplay: isAutoplaySessionRef.current, keepPlaylistRun: isPlaylistRunRef.current });
   };
 
   const handleQueueRemove = (idx: number) => {
@@ -3253,6 +3453,11 @@ export const App: React.FC = () => {
               onImportLocalFiles={handleImportLocalAudio}
               onImportPlaylistLink={handleImportPlaylistLink}
               onTrackContextMenu={(e, track) => { e.preventDefault(); setContextMenu({ x: e.clientX, y: e.clientY, track }); }} onPlayTrack={handlePlayTrack}
+              onPlayPlaylist={tracks => {
+                const playable = tracks.filter(t => !t.unavailable);
+                const list = playable.length > 0 ? playable : tracks;
+                if (list[0]) handlePlayTrack(list[0], list, true, 0, false, { playlistMode: true });
+              }}
               onOpenPlaylist={id => handleNavigate('playlist', id)}
               onOpenLiked={() => handleNavigate('liked')}
               onCreatePlaylist={() => setIsCreatePlaylistOpen(true)}
@@ -3302,10 +3507,10 @@ export const App: React.FC = () => {
               description="Your curated private favorites, stored strictly on-device."
               tracks={likedTracks}
               onBack={() => handleNavigate('library')}
-              onTrackContextMenu={(e, track) => { e.preventDefault(); setContextMenu({ x: e.clientX, y: e.clientY, track }); }} onPlayTrack={handlePlayTrack}
+              onTrackContextMenu={(e, track) => { e.preventDefault(); setContextMenu({ x: e.clientX, y: e.clientY, track }); }} onPlayTrack={(t, pl) => handlePlayTrack(t, pl, true, 0, false, { playlistMode: true })}
               onShufflePlay={tracks => {
                 const shuffled = shuffle(tracks);
-                handlePlayTrack(shuffled[0], shuffled);
+                if (shuffled[0]) handlePlayTrack(shuffled[0], shuffled, true, 0, false, { playlistMode: true });
               }}
               onToggleLike={handleToggleLike}
               isLiked={id => libraryStore.isLiked(id)}
@@ -3332,10 +3537,10 @@ export const App: React.FC = () => {
                   }}
                   tracks={pl.tracks}
                   onBack={() => handleNavigate('library')}
-                  onTrackContextMenu={(e, track) => { e.preventDefault(); setContextMenu({ x: e.clientX, y: e.clientY, track }); }} onPlayTrack={handlePlayTrack}
+                  onTrackContextMenu={(e, track) => { e.preventDefault(); setContextMenu({ x: e.clientX, y: e.clientY, track }); }} onPlayTrack={(t, list) => handlePlayTrack(t, list, true, 0, false, { playlistMode: true })}
                   onShufflePlay={tracks => {
                     const shuffled = shuffle(tracks);
-                    if (shuffled[0]) handlePlayTrack(shuffled[0], shuffled, true);
+                    if (shuffled[0]) handlePlayTrack(shuffled[0], shuffled, true, 0, false, { playlistMode: true });
                   }}
                   onToggleLike={handleToggleLike}
                   isLiked={id => libraryStore.isLiked(id)}
@@ -3553,11 +3758,13 @@ export const App: React.FC = () => {
         onSelectQueueTrack={idx => {
           if (queue[idx]) {
             setQueueIndex(idx);
-            handlePlayTrack(queue[idx], queue, true, 0, false, { keepAutoplay: isAutoplaySessionRef.current });
+            handlePlayTrack(queue[idx], queue, true, 0, false, { keepAutoplay: isAutoplaySessionRef.current, keepPlaylistRun: isPlaylistRunRef.current });
           }
         }}
         autoplayListenedCount={autoplayListenedCount}
         onSaveAutoplayPlaylist={handleSaveAutoplayPlaylist}
+        autoplayRadioMode={autoplayRadioMode}
+        onAutoplayRadioModeChange={handleChangeAutoplayRadioMode}
         onMoveQueueTrack={handleMoveQueueTrack}
         volume={volume}
         isMuted={isMuted}
@@ -3603,6 +3810,8 @@ export const App: React.FC = () => {
         isPlaying={isPlaying}
         autoplayListenedCount={autoplayListenedCount}
         onSaveAutoplayPlaylist={handleSaveAutoplayPlaylist}
+        autoplayRadioMode={autoplayRadioMode}
+        onAutoplayRadioModeChange={handleChangeAutoplayRadioMode}
       />
       </Suspense>
       )}

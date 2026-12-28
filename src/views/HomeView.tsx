@@ -23,6 +23,7 @@ import { SafeArtwork } from '../components/SafeArtwork';
 import { SquareArt } from '../components/SquareArt';
 import { shuffle } from '../utils/shuffle';
 import { useLowPowerMode } from '../services/powerMode';
+import { useDominantColor } from '../services/dominantColor';
 
 type Daypart = 'morning' | 'afternoon' | 'evening' | 'night';
 
@@ -324,7 +325,8 @@ const HomeViewComponent: React.FC<HomeViewProps> = ({
   }, [moodTracks, albumSource]);
 
   const heroSongs = useMemo(() => preparedSections.flatMap(s => s.songs), [preparedSections]);
-  const recentSlice = useMemo(() => recentlyPlayed.slice(0, 8), [recentlyPlayed]);
+  const recentSlice = useMemo(() => recentlyPlayed.slice(0, 10), [recentlyPlayed]);
+  const heroColor = useDominantColor(collage[0] || null, mood.query);
 
   const shuffleSomething = () => {
     const pool = recentlyPlayed.length > 0 ? recentlyPlayed : heroSongs;
@@ -340,6 +342,7 @@ const HomeViewComponent: React.FC<HomeViewProps> = ({
         className="fq-hero"
         onClick={() => onSearchSubmit(mood.query)}
         aria-label={`Made for you: ${mood.text}`}
+        style={{ '--hero-tint': heroColor } as React.CSSProperties}
       >
         <div
           className="fq-hero-bg"
@@ -348,7 +351,7 @@ const HomeViewComponent: React.FC<HomeViewProps> = ({
         <div className="fq-hero-scrim" />
 
         <div className="fq-hero-content">
-          <span className="fq-kicker" style={{ color: 'rgba(var(--ink-rgb), 0.55)' }}>
+          <span className="fq-kicker" style={{ color: 'rgba(var(--ink-rgb), 0.72)' }}>
             Made for you · {DAYPART_LABEL[part] || 'Today'}
           </span>
 
@@ -357,7 +360,7 @@ const HomeViewComponent: React.FC<HomeViewProps> = ({
           </h1>
 
           <p className="fq-hero-sub">
-            A live mix pulled from your region and tuned to right now — press play and let FreQ
+            A live mix pulled from your region and tuned to right now. Press play and let FreQ
             keep it going.
           </p>
 
@@ -410,7 +413,7 @@ const HomeViewComponent: React.FC<HomeViewProps> = ({
         )}
       </section>
 
-      {/* Recently played */}
+      {/* Recently played — compact 2-row quick-resume grid */}
       {recentSlice.length > 0 && (
         <section className="fq-section">
           <div className="fq-section-head">
@@ -423,20 +426,48 @@ const HomeViewComponent: React.FC<HomeViewProps> = ({
             <span className="fq-kicker">{recentSlice.length} tracks</span>
           </div>
 
-          <div className="fq-rail">
-            {recentSlice.map(track => (
-              <TrackCard
-                key={track.id}
-                track={track}
-                isCurrent={!!currentTrackId && track.id === currentTrackId}
-                isPlaying={isPlaying}
-                openPlayerOnCurrent
-                onPlayTrack={onPlayTrack}
-                onOpenPlayer={onOpenPlayer}
-                onOpenArtistByName={onOpenArtistByName}
-                onTrackContextMenu={onTrackContextMenu}
-              />
-            ))}
+          <div className="fq-quick-grid">
+            {recentSlice.map(track => {
+              const isCurrent = !!currentTrackId && track.id === currentTrackId;
+              return (
+                <button
+                  key={track.id}
+                  type="button"
+                  className={`fq-quick-tile${isCurrent ? ' is-current' : ''}`}
+                  onClick={() => {
+                    if (isCurrent) onOpenPlayer?.();
+                    else onPlayTrack(track);
+                  }}
+                  onContextMenu={onTrackContextMenu ? e => onTrackContextMenu(e, track) : undefined}
+                  onMouseEnter={() => playbackManager.scheduleHoverPrefetch(track)}
+                  onMouseLeave={() => playbackManager.cancelHoverPrefetch(track.id)}
+                >
+                  <span className="fq-quick-art">
+                    <SquareArt
+                      src={track.artworkUrl}
+                      videoId={track.id}
+                      alt={track.title}
+                      style={CARD_ART_STYLE}
+                    />
+                  </span>
+                  <span className="fq-quick-text">
+                    <span className="fq-quick-title">{track.title}</span>
+                    <span className="fq-quick-sub">{track.artist}</span>
+                  </span>
+                  <span className="fq-quick-play" aria-hidden="true">
+                    {isCurrent && isPlaying ? (
+                      <span style={EQ_WRAP_STYLE}>
+                        {EQ_BAR_STYLES.map((barStyle, i) => (
+                          <span key={i} style={barStyle} />
+                        ))}
+                      </span>
+                    ) : (
+                      <Play size={13} fill="currentColor" style={PLAY_ICON_STYLE} />
+                    )}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </section>
       )}
@@ -458,7 +489,7 @@ const HomeViewComponent: React.FC<HomeViewProps> = ({
             {albumGroups.map(alb => (
               <div
                 key={alb.title}
-                className="fq-card"
+                className="fq-card fq-album-card"
                 onClick={() => alb.tracks.length > 0 && onPlayTrack(alb.tracks[0], alb.tracks)}
                 onContextMenu={e => alb.tracks[0] && onTrackContextMenu?.(e, alb.tracks[0])}
                 onMouseEnter={() => alb.tracks.length > 0 && playbackManager.scheduleHoverPrefetch(alb.tracks[0])}
@@ -514,10 +545,10 @@ const HomeViewComponent: React.FC<HomeViewProps> = ({
             </div>
             <div className="fq-rail">
               {SKELETON_CARDS.map(cIdx => (
-                <div key={cIdx} className="fq-card" style={{ pointerEvents: 'none', opacity: 0.7 }}>
-                  <div className="fq-card-media" style={{ background: 'rgba(var(--ink-rgb), 0.05)' }} />
-                  <div style={{ width: '78%', height: '13px', borderRadius: '4px', background: 'rgba(var(--ink-rgb), 0.06)', marginTop: '4px' }} />
-                  <div style={{ width: '52%', height: '11px', borderRadius: '4px', background: 'rgba(var(--ink-rgb), 0.04)' }} />
+                <div key={cIdx} className="fq-card" style={{ pointerEvents: 'none' }}>
+                  <div className="fq-card-media fq-skel" />
+                  <div className="fq-skel" style={{ width: '78%', height: '13px', borderRadius: '4px', marginTop: '8px' }} />
+                  <div className="fq-skel" style={{ width: '52%', height: '11px', borderRadius: '4px', marginTop: '6px' }} />
                 </div>
               ))}
             </div>

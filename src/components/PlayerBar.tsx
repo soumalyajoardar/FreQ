@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Play,
   Pause,
@@ -12,9 +13,9 @@ import {
   Heart,
   Maximize2,
   PictureInPicture2,
-  Pin,
   X,
   Radio,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { LyricsIcon } from './LyricsIcon';
 import { MediaTrack, RepeatMode } from '../types';
@@ -115,6 +116,7 @@ const PlayerTimeline: React.FC<{
         loopRange={loopRange}
         loopPendingStart={loopPendingStart}
         ariaLabel="Seek track position"
+        formatTooltip={formatTime}
         onSeek={lock ? () => {} : onSeek}
         onScrub={lock ? undefined : v => setSeekVal(v)}
         onScrubStart={lock ? undefined : () => { setIsSeeking(true); setSeekVal(position); }}
@@ -166,6 +168,11 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(({
   onOpenArtist,
 }) => {
   const hyperMode = useHyperMode();
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const [toolsPos, setToolsPos] = useState<{ right: number; bottom: number }>({ right: 120, bottom: 94 });
+  const toolsRef = React.useRef<HTMLDivElement>(null);
+  const toolsBtnRef = React.useRef<HTMLButtonElement>(null);
+  const toolsMenuRef = React.useRef<HTMLDivElement>(null);
   const [isQhd, setIsQhd] = useState<boolean>(() => {
     try {
       return localStorage.getItem(QUALITY_KEY) === 'QHD';
@@ -173,6 +180,35 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(({
       return false;
     }
   });
+
+  React.useEffect(() => {
+    if (!toolsOpen) return;
+    const updatePos = () => {
+      const rect = toolsBtnRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      setToolsPos({
+        right: Math.max(12, window.innerWidth - rect.right - 20),
+        bottom: Math.max(12, window.innerHeight - rect.top + 12),
+      });
+    };
+    updatePos();
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (toolsRef.current?.contains(target) || toolsMenuRef.current?.contains(target)) return;
+      setToolsOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setToolsOpen(false);
+    };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('resize', updatePos);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', updatePos);
+    };
+  }, [toolsOpen]);
 
   // Apply the stored preset once on mount so the sliders and the chip agree
   // after a restart (HD 3D => untouched signal, QHD 4D => full enhancement).
@@ -197,15 +233,6 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(({
   const loopDisabled = lock || !!isInParty || !currentTrack || !onToggleLoopSection;
   const loopActive = !!loopRange;
   const loopArmed = !loopActive && loopPendingStart !== null && loopPendingStart !== undefined;
-  const loopTitle = loopDisabled
-    ? isInParty
-      ? 'Loop section is unavailable in Listen Together'
-      : 'Loop section'
-    : loopActive
-      ? `Looping ${formatTime(loopRange!.start)} to ${formatTime(loopRange!.end)}. Click to clear`
-      : loopArmed
-        ? `Loop start set at ${formatTime(loopPendingStart!)}. Click to set the end`
-        : 'Loop a section: click to set the start, click again to set the end';
 
   const art = currentTrack?.artworkUrl;
 
@@ -362,23 +389,6 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(({
               </button>
 
               <button
-                onClick={loopDisabled ? undefined : onToggleLoopSection}
-                disabled={loopDisabled}
-                title={loopTitle}
-                aria-pressed={loopActive}
-                aria-label={loopTitle}
-                className={`fq-ctrl${loopActive ? ' is-on' : ''}`}
-                style={{
-                  opacity: loopDisabled ? 0.35 : 1,
-                  cursor: loopDisabled ? 'not-allowed' : 'pointer',
-                  color: loopArmed && !loopDisabled ? '#f59e0b' : undefined,
-                  padding: '2px 3px',
-                }}
-              >
-                <span style={{ fontSize: '10px', fontWeight: 800, letterSpacing: '0.04em', fontVariantNumeric: 'tabular-nums' }}>A-B</span>
-              </button>
-
-              <button
                 onClick={lock ? undefined : onStop}
                 disabled={lock}
                 title={lock ? 'Controlled by the party host' : 'Stop'}
@@ -395,45 +405,6 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(({
 
         {/* Utilities */}
         <div className="fq-dock-extra">
-          <button
-            onClick={handleToggleQuality}
-            disabled={hyperMode}
-            className="fq-chip fq-hide-md"
-            title={
-              hyperMode
-                ? 'QHD/HD audio FX bypassed in Hyper Mode'
-                : isQhd
-                  ? 'QHD 4D — fully enhanced preset, clarity and spatializer at 100% (Click for HD 3D)'
-                  : 'HD 3D — untouched signal, clarity and spatializer at 0% (Click for QHD 4D)'}
-            style={{
-              height: '24px',
-              fontSize: '8.5px',
-              letterSpacing: '0.1em',
-              fontWeight: 700,
-              borderColor: !hyperMode && isQhd ? 'rgba(248, 113, 113, 0.4)' : 'var(--line)',
-              cursor: hyperMode ? 'not-allowed' : 'pointer',
-              opacity: hyperMode ? 0.42 : 1,
-              userSelect: 'none',
-              animation: hyperMode
-                ? 'none'
-                : isQhd
-                  ? 'textBlinkRed 1s steps(1, end) infinite'
-                  : isPlaying
-                    ? 'textBlinkGreen 1s steps(1, end) infinite'
-                    : 'none',
-              color: hyperMode ? 'var(--text-muted)' : isQhd ? 'var(--danger-text)' : isPlaying ? 'var(--accent-cyan)' : 'var(--text-muted)',
-              textShadow: hyperMode
-                ? 'none'
-                : isQhd
-                  ? '0 0 8px rgba(248, 113, 113, 0.9), 0 0 16px rgba(248, 113, 113, 0.45)'
-                  : isPlaying
-                    ? '0 0 8px rgba(var(--accent-rgb), 0.9), 0 0 16px rgba(var(--accent-rgb), 0.5)'
-                    : 'none',
-            }}
-          >
-            {hyperMode ? 'HYPER' : isQhd ? 'QHD 4D' : 'HD 3D'}
-          </button>
-
           <button
             onClick={() => (onToggleLyrics ? onToggleLyrics() : onOpenNowPlaying())}
             title="Synced lyrics"
@@ -460,6 +431,69 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(({
               {isInParty && <span style={{ fontSize: '10px', fontWeight: 800 }}>{partyMembersCount}/5</span>}
             </button>
           )}
+
+          <div ref={toolsRef} style={{ position: 'relative' }}>
+            <button
+              ref={toolsBtnRef}
+              type="button"
+              onClick={() => setToolsOpen(v => !v)}
+              title="Audio & player tools"
+              aria-expanded={toolsOpen}
+              aria-label="Audio and player tools"
+              className={`fq-ctrl${toolsOpen || isQhd || loopActive || alwaysOnTop ? ' is-on' : ''}`}
+            >
+              <SlidersHorizontal size={15} />
+            </button>
+            {toolsOpen && createPortal(
+              <div
+                ref={toolsMenuRef}
+                className="fq-tools-popover"
+                role="menu"
+                aria-label="Audio and player tools"
+                style={{ right: `${toolsPos.right}px`, bottom: `${toolsPos.bottom}px` }}
+              >
+                <div className="fq-tools-head">Audio & tools</div>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="fq-tools-item"
+                  disabled={hyperMode}
+                  onClick={handleToggleQuality}
+                >
+                  <span>Audio quality</span>
+                  <span className={`fq-tools-pill${!hyperMode && isQhd ? ' is-on' : ''}`}>
+                    {hyperMode ? 'HYPER' : isQhd ? 'QHD 4D' : 'HD 3D'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="fq-tools-item"
+                  disabled={loopDisabled}
+                  onClick={() => { if (!loopDisabled && onToggleLoopSection) onToggleLoopSection(); }}
+                >
+                  <span>A-B loop section</span>
+                  <span className={`fq-tools-pill${loopActive ? ' is-on' : ''}`}>
+                    {loopActive ? `${formatTime(loopRange!.start)}-${formatTime(loopRange!.end)}` : loopArmed ? 'Start set' : 'Off'}
+                  </span>
+                </button>
+                {onToggleAlwaysOnTop && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="fq-tools-item"
+                    onClick={() => { onToggleAlwaysOnTop(); }}
+                  >
+                    <span>Pin window on top</span>
+                    <span className={`fq-tools-pill${alwaysOnTop ? ' is-on' : ''}`}>
+                      {alwaysOnTop ? 'Pinned' : 'Off'}
+                    </span>
+                  </button>
+                )}
+              </div>,
+              document.body,
+            )}
+          </div>
 
           <div className="fq-hide-sm" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
             <button onClick={onToggleMute} title="Mute" className="fq-ctrl">
@@ -490,17 +524,6 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(({
           <button onClick={onOpenNowPlaying} title="Full screen player" className="fq-ctrl">
             <Maximize2 size={15} />
           </button>
-
-          {onToggleAlwaysOnTop && (
-            <button
-              onClick={onToggleAlwaysOnTop}
-              title={alwaysOnTop ? 'Unpin window' : 'Pin window on top'}
-              className="fq-ctrl"
-              style={{ color: alwaysOnTop ? 'var(--accent-cyan)' : 'var(--text-muted)' }}
-            >
-              <Pin size={15} fill={alwaysOnTop ? 'var(--accent-cyan)' : 'transparent'} />
-            </button>
-          )}
         </div>
       </footer>
     </div>

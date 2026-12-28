@@ -11,7 +11,6 @@ import {
   BarChart3,
   Radio,
   DownloadCloud,
-  Sparkles,
   Users,
   ChevronsLeft,
   ChevronsRight,
@@ -167,7 +166,7 @@ const SidebarComponent: React.FC<SidebarProps> = ({
           >
             <SidebarNavIcon navId="party" pack={themeIcons?.navPack} size={17} strokeWidth={isInParty ? 2.2 : 1.7} />
             <span className="fq-label">Listen Together</span>
-            {isInParty ? (
+            {isInParty && (
               <span
                 className="fq-count"
                 style={{
@@ -181,21 +180,6 @@ const SidebarComponent: React.FC<SidebarProps> = ({
               >
                 {partyMembersCount}/5
               </span>
-            ) : (
-              <span
-                className="fq-count"
-                style={{
-                  fontSize: '8.5px',
-                  fontWeight: 700,
-                  letterSpacing: '0.09em',
-                  padding: '2px 5px',
-                  borderRadius: '5px',
-                  border: '1px solid rgba(var(--accent-rgb), 0.28)',
-                  color: 'rgba(var(--accent-rgb), 0.85)',
-                }}
-              >
-                PARTY
-              </span>
             )}
           </button>
         )}
@@ -204,10 +188,9 @@ const SidebarComponent: React.FC<SidebarProps> = ({
       {/* Audio flavor */}
       <div className="fq-sidebar-section">
         <div className="fq-sidebar-section-head">
-          <span className="fq-kicker" style={{ fontSize: '9px' }}>
+          <span className="fq-kicker" style={{ fontSize: '10.5px' }}>
             {hyperMode ? 'Audio flavor · Off' : 'Audio flavor'}
           </span>
-          <Sparkles size={11} color="var(--text-muted)" />
         </div>
         <div className="fq-flavor" style={{ opacity: hyperMode ? 0.42 : 1 }}>
           {FLAVORS.map(f => (
@@ -244,18 +227,18 @@ const SidebarComponent: React.FC<SidebarProps> = ({
       {/* Library */}
       <div className="fq-sidebar-section" style={{ flex: 1, minHeight: 0 }}>
         <div className="fq-sidebar-section-head">
-          <span className="fq-kicker" style={{ fontSize: '9px' }}>Your library</span>
+          <span className="fq-kicker" style={{ fontSize: '10.5px' }}>Your library</span>
           <button
             onClick={onCreatePlaylist}
             title="New playlist"
             className="fq-icon-btn"
-            style={{ width: '22px', height: '22px', borderRadius: '6px' }}
+            style={{ width: '24px', height: '24px', borderRadius: '7px' }}
           >
             <Plus size={13} />
           </button>
         </div>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '1px', overflowY: 'auto', minHeight: 0 }}>
+        <div className="fq-sidebar-scroll" style={{ display: 'flex', flexDirection: 'column', gap: '2px', overflowY: 'auto', minHeight: 0 }}>
           <button
             onClick={() => onNavigate('liked')}
             className={`fq-playlist-row${currentView === 'liked' ? ' is-active' : ''}`}

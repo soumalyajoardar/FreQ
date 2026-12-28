@@ -13,6 +13,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '4.2.7',
+    date: '2026-12-28',
+    title: 'YouTube Music RDAMVM autoplay, language matching, playlist wrap & UI polish',
+    items: [
+      'YouTube Music RDAMVM autoplay engine: queries both the active seed and last completed track in parallel with co-listening consensus boosting, enforces a 3-track minimum artist gap so the same artist never plays back-to-back, and demotes extreme duration outliers.',
+      'Dynamic Queue & Radio Tuner: skipping early pushes that artist to the back of the tail, two consecutive early skips rebuild the unplayed queue around the track you land on, and new All / Familiar / Discover / Popular / Deep cuts pills retune Up Next live during autoplay.',
+      'Autoplay variation & language consistency: replaying a seed rotates out recently queued tracks while keeping the same vibe, and Hindi, Punjabi, Bengali, English, Korean, and Japanese tracks stay in same-language tiers (mixing only when candidates run thin).',
+      'Playlist-only wrap & random finish: starting from a middle track (e.g. #5 of 10) plays 5-10 then wraps 1-4; starting directly at the last track plays random unplayed tracks with zero repeats until all finish (albums stop normally at the end).',
+      'Desktop UI polish: lifted muted text contrast past WCAG AA in Dark and Light modes, switched Home mood headlines to italic Instrument Serif with dominant-color ambient tinting, turned Recently played into a compact quick-resume grid (up to 10 tracks), flattened secondary controls, calmed the sidebar, trimmed the dock to 84px with a portaled Audio & tools popover (no dot overlay on the slider icon), added scrubber hover timestamps, and upgraded Now Playing context and artwork scaling.',
+    ],
+  },
+  {
     version: '4.2.6',
     date: '2026-12-28',
     title: 'Exact JioSaavn matching, endless autoplay & one-click save playlist',
