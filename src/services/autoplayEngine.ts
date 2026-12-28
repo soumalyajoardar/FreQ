@@ -549,4 +549,113 @@ export class AutoplayEngine {
   public static isAutoplaySafeToGenerate(existingQueueSize: number, isExplicitQueue: boolean): boolean {
     return !isExplicitQueue && existingQueueSize <= 1;
   }
+
+  /**
+   * Endless autoplay batch builder:
+   *  1. Primary seed (current track) watch radio / artist pool / style discovery.
+   *  2. Secondary seeds (tail of queue or recent autoplay tracks) when the
+   *     primary seed yields fewer than 8 fresh tracks.
+   *  3. Broad regional discovery from Home if seed radios return zero new tracks.
+   *  4. Last-resort recycling of older tracks (skipping the last 4 played) so
+   *     listening never runs out even on tiny or offline catalogs.
+   */
+  public static async fetchEndlessAutoplayBatch(input: {
+    seedTrack: MediaTrack;
+    secondarySeeds?: MediaTrack[];
+    existingIds: Set<string>;
+    likedTracks: MediaTrack[];
+    recentlyPlayed: MediaTrack[];
+    userPlaylists: UserPlaylist[];
+    feedback?: TrackFeedbackEntry[];
+    playStats?: Array<{ track: MediaTrack; count: number; lastPlayedAt: number }>;
+    region?: string;
+    limit?: number;
+    allowRecycle?: boolean;
+    recyclePool?: MediaTrack[];
+  }): Promise<MediaTrack[]> {
+    const limit = Math.max(5, input.limit ?? 20);
+    const exclude = new Set<string>(input.existingIds);
+    const collected: MediaTrack[] = [];
+    const collectedIds = new Set<string>();
+
+    const pushUnique = (tracks: MediaTrack[]) => {
+      for (const t of tracks) {
+        if (!t?.id || exclude.has(t.id) || collectedIds.has(t.id) || t.unavailable) continue;
+        collectedIds.add(t.id);
+        exclude.add(t.id);
+        collected.push(t);
+        if (collected.length >= limit) break;
+      }
+    };
+
+    const runSeed = async (seed: MediaTrack, target: number) => {
+      if (!seed?.id || target <= 0) return;
+      const sources = await ytMusicService
+        .collectAutoplaySources(seed, { limit: Math.max(target, 25), region: input.region })
+        .catch(() => ({ watchTracks: [], artistPool: [], catalogSections: [], extraTracks: [] }));
+      const ranked = await this.generateAutoplayQueue(
+        seed,
+        input.likedTracks,
+        input.recentlyPlayed,
+        input.userPlaylists,
+        sources.catalogSections,
+        target,
+        {
+          watchTracks: sources.watchTracks,
+          artistPool: sources.artistPool,
+          extraTracks: sources.extraTracks,
+          feedback: input.feedback,
+          playStats: input.playStats,
+          excludeIds: exclude,
+        },
+      );
+      pushUnique(ranked);
+    };
+
+    await runSeed(input.seedTrack, limit);
+
+    if (collected.length < Math.min(8, limit) && input.secondarySeeds?.length) {
+      for (const sec of input.secondarySeeds) {
+        if (!sec?.id || sec.id === input.seedTrack.id) continue;
+        await runSeed(sec, limit - collected.length);
+        if (collected.length >= Math.min(8, limit)) break;
+      }
+    }
+
+    if (collected.length === 0) {
+      try {
+        const home = await ytMusicService.getHome().catch(() => ({ sections: [] }));
+        const homeTracks: MediaTrack[] = [];
+        for (const sec of home.sections || []) {
+          for (const item of sec?.items || []) {
+            if (item?.type !== 'song' || !item.id) continue;
+            homeTracks.push({
+              id: item.id,
+              title: item.title || 'Untitled',
+              artist: item.artist || 'Unknown Artist',
+              album: item.album || 'Single',
+              durationSeconds: item.durationSeconds || 0,
+              artworkUrl: item.artworkUrl || null,
+              provider: 'youtube_music',
+            });
+          }
+        }
+        pushUnique(homeTracks);
+      } catch {}
+    }
+
+    if (collected.length === 0 && input.allowRecycle && input.recyclePool?.length) {
+      const recentIds = new Set([input.seedTrack.id, ...input.recyclePool.slice(-4).map(t => t.id)]);
+      const older = input.recyclePool.filter(t => t?.id && !recentIds.has(t.id) && !t.unavailable);
+      const pool = older.length > 0 ? older : input.recyclePool;
+      for (const t of pool) {
+        if (!t?.id || t.id === input.seedTrack.id || collectedIds.has(t.id) || t.unavailable) continue;
+        collectedIds.add(t.id);
+        collected.push(t);
+        if (collected.length >= Math.min(10, limit)) break;
+      }
+    }
+
+    return collected;
+  }
 }

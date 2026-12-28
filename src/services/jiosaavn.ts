@@ -18,7 +18,7 @@
 // existing "unavailable" behaviour.
 
 import { MediaTrack } from '../types';
-import { alternateUploadScore, isAlternateUploadMatch } from './vibeMatch';
+import { alternateUploadScore, isExactSaavnMatch } from './vibeMatch';
 import { isSourceSimulatedDown, waitIfSourceDegraded } from './sourceHealth';
 import { isValidHttpsUrl } from './playbackSource';
 
@@ -363,9 +363,9 @@ class JioSaavnService {
       artworkUrl: null,
     };
 
-    const tryMatches = async (songs: MediaTrack[], ignoreDuration: boolean): Promise<SaavnStreamMatch | null> => {
+    const tryMatches = async (songs: MediaTrack[]): Promise<SaavnStreamMatch | null> => {
       const matches = songs
-        .filter(song => isAlternateUploadMatch(seed, song, { ignoreDuration }))
+        .filter(song => isExactSaavnMatch(seed, song))
         .map((song, index) => ({ song, index, score: alternateUploadScore(seed, song) }))
         .sort((a, b) => b.score - a.score || a.index - b.index)
         .map(entry => entry.song);
@@ -393,8 +393,6 @@ class JioSaavnService {
       return null;
     };
 
-    const searched: MediaTrack[] = [];
-    const seenIds = new Set<string>();
     for (const query of queries) {
       if (isSourceSimulatedDown('saavn')) break;
       const songs = await withTimeout(
@@ -402,24 +400,8 @@ class JioSaavnService {
         RESOLVE_QUERY_TIMEOUT_MS,
         [] as MediaTrack[],
       );
-      for (const song of songs) {
-        if (song?.id && !seenIds.has(song.id)) {
-          seenIds.add(song.id);
-          searched.push(song);
-        }
-      }
-      const hit = await tryMatches(songs, false);
+      const hit = await tryMatches(songs);
       if (hit) return hit;
-    }
-
-    // Self-heal for libraries poisoned by an older build's duration bug: if
-    // this track's stored duration was overwritten by another song, every
-    // duration-checked candidate is rejected. Retry the exact same strict
-    // title / credited-artist / variant filter without the duration gate; the
-    // decoded stream then corrects the track's duration during playback.
-    if (seed.durationSeconds > 0 && searched.length > 0 && !isSourceSimulatedDown('saavn')) {
-      const relaxed = await tryMatches(searched, true);
-      if (relaxed) return relaxed;
     }
 
     streamMissCache.set(key, Date.now());

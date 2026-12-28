@@ -1,5 +1,5 @@
 import React from 'react';
-import { Heart, Plus, Play, Trash2, Clock, Music, Pencil, Sparkles, Compass, HardDriveDownload, ListMusic, Link2, Upload, Save, X } from 'lucide-react';
+import { Heart, Plus, Play, Trash2, Clock, Music, Pencil, Sparkles, Compass, HardDriveDownload, ListMusic, Link2, Upload } from 'lucide-react';
 import { MediaTrack, SmartMix, UserPlaylist } from '../types';
 import { SquareArt } from '../components/SquareArt';
 import { PlaylistCover } from '../components/PlaylistCover';
@@ -19,9 +19,6 @@ interface LibraryViewProps {
   onPlayMix: (mix: SmartMix) => void;
   onPlayDiscoveryMix: () => void;
   onRemoveDownloaded: (trackId: string) => void;
-  sessionTracks?: MediaTrack[];
-  onSaveSessionAsPlaylist?: () => void;
-  onClearSession?: () => void;
   onImportLocalFiles?: () => void;
   onPlayTrack: (track: MediaTrack, queue?: MediaTrack[]) => void;
   onOpenPlaylist: (playlistId: string) => void;
@@ -45,9 +42,6 @@ const LibraryViewComponent: React.FC<LibraryViewProps> = ({
   onPlayMix,
   onPlayDiscoveryMix,
   onRemoveDownloaded,
-  sessionTracks = [],
-  onSaveSessionAsPlaylist,
-  onClearSession,
   onImportLocalFiles,
   onPlayTrack,
   onOpenPlaylist,
@@ -265,40 +259,6 @@ const LibraryViewComponent: React.FC<LibraryViewProps> = ({
           </div>
         )}
       </section>
-
-      {/* This session: songs played outside any playlist, savable in 1 click */}
-      {sessionTracks.length > 0 && (
-        <section className="fq-section">
-          <div className="fq-section-head">
-            <div className="fq-section-title-wrap">
-              <h2 className="fq-h2">This session</h2>
-              <span className="fq-muted" style={{ fontSize: '12px' }}>Songs you listened to one after another</span>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <button className="fq-btn fq-btn-ghost" onClick={onClearSession} title="Clear this session">
-                <X size={13} />
-                Clear
-              </button>
-              <button className="fq-btn fq-btn-primary" onClick={onSaveSessionAsPlaylist} title="Save these songs as a playlist">
-                <Save size={13} />
-                Save as playlist
-              </button>
-            </div>
-          </div>
-
-          <div className="fq-table">
-            {sessionTracks.map((track, i) => (
-              <div key={`${track.id}_${i}`} className="fq-trow" onClick={() => onPlayTrack(track, sessionTracks)} style={{ cursor: 'pointer' }}>
-                <SquareArt src={track.artworkUrl} videoId={track.id} alt={track.title} fit="cover" style={{ width: '38px', height: '38px', borderRadius: '8px', flexShrink: 0 }} />
-                <div className="fq-tmain" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: '2px' }}>
-                  <span className="fq-ttitle">{track.title}</span>
-                  <span className="fq-tsub">{track.artist}</span>
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
 
       {/* Playlists */}
       <section className="fq-section">

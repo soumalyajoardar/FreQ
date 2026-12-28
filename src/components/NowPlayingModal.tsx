@@ -11,6 +11,7 @@ import {
   Repeat1,
   Heart,
   ListMusic,
+  ListPlus,
   PlusCircle,
   X,
   PanelRight,
@@ -70,6 +71,8 @@ interface NowPlayingModalProps {
   onSetSleep?: (minutes: number | null | 'end') => void;
   onShare?: () => void;
   onOpenArtist?: (artistName: string) => void;
+  autoplayListenedCount?: number;
+  onSaveAutoplayPlaylist?: () => void;
 }
 
 const ModalTimeline: React.FC<{ duration: number; onSeek: (seconds: number) => void; loopRange?: { start: number; end: number } | null; loopPendingStart?: number | null }> = ({ duration, onSeek, loopRange = null, loopPendingStart = null }) => {
@@ -129,6 +132,8 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
   onSetSleep,
   onShare,
   onOpenArtist,
+  autoplayListenedCount = 0,
+  onSaveAutoplayPlaylist,
 }) => {
   const hyperMode = useHyperMode();
   const [showLyrics, setShowLyrics] = useState(false);
@@ -652,6 +657,18 @@ export const NowPlayingModal: React.FC<NowPlayingModalProps> = ({
                 <ListMusic size={14} color="var(--text-muted)" />
                 <span className="fq-h3" style={{ fontSize: '14px' }}>Up next</span>
               </div>
+              {autoplayListenedCount > 0 && onSaveAutoplayPlaylist && (
+                <button
+                  type="button"
+                  className="fq-btn fq-btn-primary"
+                  onClick={onSaveAutoplayPlaylist}
+                  title={`Save the ${autoplayListenedCount} ${autoplayListenedCount === 1 ? 'song' : 'songs'} you listened to in autoplay as a playlist`}
+                  style={{ height: '26px', padding: '0 9px', fontSize: '11px', gap: '5px' }}
+                >
+                  <ListPlus size={12} aria-hidden="true" />
+                  Save ({autoplayListenedCount})
+                </button>
+              )}
             </div>
 
             <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '2px', minHeight: 0, margin: '0 -4px', padding: '0 4px' }}>

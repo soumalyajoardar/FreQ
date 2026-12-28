@@ -19,6 +19,9 @@ interface QueueDrawerProps {
   onPlayNext?: (index: number) => void;
   /** Equalizer bars only animate while music is actually playing. */
   isPlaying?: boolean;
+  /** Number of songs actually listened to so far in the active autoplay run. */
+  autoplayListenedCount?: number;
+  onSaveAutoplayPlaylist?: () => void;
 }
 
 export const QueueDrawer: React.FC<QueueDrawerProps> = ({
@@ -33,6 +36,8 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
   onMoveTrack,
   onPlayNext,
   isPlaying = true,
+  autoplayListenedCount = 0,
+  onSaveAutoplayPlaylist,
 }) => {
   const { visible, closing } = useExitTransition(isOpen, 240);
   if (!visible) return null;
@@ -79,6 +84,18 @@ export const QueueDrawer: React.FC<QueueDrawerProps> = ({
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+          {autoplayListenedCount > 0 && onSaveAutoplayPlaylist && (
+            <button
+              type="button"
+              className="fq-btn fq-btn-primary"
+              onClick={onSaveAutoplayPlaylist}
+              title={`Save the ${autoplayListenedCount} ${autoplayListenedCount === 1 ? 'song' : 'songs'} you listened to in autoplay as a playlist`}
+              style={{ height: '28px', padding: '0 10px', fontSize: '11.5px', gap: '5px' }}
+            >
+              <ListPlus size={13} aria-hidden="true" />
+              Save ({autoplayListenedCount})
+            </button>
+          )}
           {upcomingTracks.length > 0 && (
             <button className="fq-btn fq-btn-ghost" onClick={onClearQueue} title="Clear Up Next" style={{ height: '28px' }}>
               Clear

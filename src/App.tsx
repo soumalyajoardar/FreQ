@@ -459,7 +459,6 @@ export const App: React.FC = () => {
   // Local Library State
   const [likedTracks, setLikedTracks] = useState<MediaTrack[]>(libraryStore.getLikedTracks());
   const [userPlaylists, setUserPlaylists] = useState<UserPlaylist[]>(libraryStore.getUserPlaylists());
-  const [sessionTracks, setSessionTracks] = useState<MediaTrack[]>(libraryStore.getSessionTracks());
   const [recentlyPlayed, setRecentlyPlayed] = useState<MediaTrack[]>(libraryStore.getRecentlyPlayed());
   const [searchHistory, setSearchHistory] = useState<string[]>(libraryStore.getSearchHistory());
   const [playStats, setPlayStats] = useState<PlayStatEntry[]>(libraryStore.getPlayStats());
@@ -491,7 +490,6 @@ export const App: React.FC = () => {
       setLikedTracks(libraryStore.getLikedTracks());
       setUserPlaylists(libraryStore.getUserPlaylists());
       setRecentlyPlayed(libraryStore.getRecentlyPlayed());
-      setSessionTracks(libraryStore.getSessionTracks());
       setSearchHistory(libraryStore.getSearchHistory());
       setPlayStats(libraryStore.getPlayStats());
       setDownloads(libraryStore.getDownloaded());
@@ -627,6 +625,104 @@ export const App: React.FC = () => {
   };
   const restoredPreloadRef = useRef<RestoredPreloadEntry | null>(null);
   const lastPersistAtRef = useRef<number>(0);
+  // Endless autoplay state + exact listened-so-far history for 1-click playlist saving.
+  const AUTOPLAY_REFILL_THRESHOLD = 6;
+  const AUTOPLAY_QUEUE_MAX = 250;
+  const AUTOPLAY_LISTENED_MAX = 500;
+  const isAutoplaySessionRef = useRef<boolean>(false);
+  const autoplayListenedRef = useRef<MediaTrack[]>([]);
+  const autoplaySeedTitleRef = useRef<string>('');
+  const autoplayInflightRef = useRef<Promise<MediaTrack[]> | null>(null);
+  const [autoplayListenedCount, setAutoplayListenedCount] = useState<number>(0);
+
+  const recordAutoplayListened = (track: MediaTrack) => {
+    if (!isAutoplaySessionRef.current || !track?.id || track.unavailable) return;
+    if (partyService.isInParty() && !partyService.getIsHost()) return;
+    if (autoplayListenedRef.current.some(t => t.id === track.id)) return;
+    autoplayListenedRef.current = [...autoplayListenedRef.current, track].slice(-AUTOPLAY_LISTENED_MAX);
+    setAutoplayListenedCount(autoplayListenedRef.current.length);
+  };
+
+  const handleSaveAutoplayPlaylist = () => {
+    const tracks = [...autoplayListenedRef.current];
+    if (tracks.length === 0) {
+      pushToast('Play a song in autoplay first', 'info');
+      return;
+    }
+    const rawBase = (autoplaySeedTitleRef.current || tracks[0].title || 'Mix').trim();
+    const base = rawBase.length > 42 ? rawBase.slice(0, 42).trim() : rawBase;
+    const saved = libraryStore.saveTracksAsPlaylist(`Autoplay: ${base}`, tracks);
+    if (!saved) {
+      pushToast('Nothing to save yet', 'info');
+      return;
+    }
+    pushToast(`Saved “${saved.playlist.title}” (${saved.count} ${saved.count === 1 ? 'song' : 'songs'})`, 'success');
+  };
+
+  const refillAutoplayQueue = async (
+    seedTrack: MediaTrack,
+    myToken: number,
+    force = false,
+  ): Promise<MediaTrack[]> => {
+    if (!seedTrack?.id) return [];
+    if (!force && !isAutoplaySessionRef.current) return [];
+    if (autoplayInflightRef.current) return autoplayInflightRef.current;
+
+    let job: Promise<MediaTrack[]> | null = null;
+    job = (async (): Promise<MediaTrack[]> => {
+      try {
+        const curQueue = queueRef.current;
+        const existingIds = new Set<string>([...curQueue.map(t => t.id), seedTrack.id]);
+        const tailSeed = curQueue.length > 1 ? curQueue[curQueue.length - 1] : null;
+        const secondarySeeds: MediaTrack[] = [];
+        if (tailSeed && tailSeed.id !== seedTrack.id) secondarySeeds.push(tailSeed);
+        for (const t of [...autoplayListenedRef.current].reverse()) {
+          if (t?.id && t.id !== seedTrack.id && !secondarySeeds.some(s => s.id === t.id)) {
+            secondarySeeds.push(t);
+            if (secondarySeeds.length >= 2) break;
+          }
+        }
+        const batch = await AutoplayEngine.fetchEndlessAutoplayBatch({
+          seedTrack,
+          secondarySeeds,
+          existingIds,
+          likedTracks: libraryStore.getLikedTracks(),
+          recentlyPlayed: libraryStore.getRecentlyPlayed(),
+          userPlaylists: libraryStore.getUserPlaylists(),
+          feedback: libraryStore.getFeedback(),
+          playStats: libraryStore.getPlayStats(),
+          region: libraryStore.getRegion(),
+          limit: CONTINUATION_LIMIT,
+          allowRecycle: true,
+          recyclePool: [...autoplayListenedRef.current, ...curQueue],
+        });
+        if (batch.length > 0 && (force || myToken === loadTokenRef.current)) {
+          let added: MediaTrack[] = [];
+          setQueue(prev => {
+            const ids = new Set(prev.map(t => t.id));
+            added = batch.filter(r => r.id && !ids.has(r.id));
+            if (added.length === 0) return prev;
+            const merged = [...prev, ...added];
+            if (merged.length <= AUTOPLAY_QUEUE_MAX) return merged;
+            const drop = Math.max(0, merged.length - AUTOPLAY_QUEUE_MAX);
+            const safeDrop = Math.min(drop, Math.max(0, queueIndexRef.current - 20));
+            if (safeDrop > 0) setQueueIndex(qi => Math.max(0, qi - safeDrop));
+            return merged.slice(safeDrop);
+          });
+          return added.length > 0 ? added : batch;
+        }
+        return [];
+      } catch (e) {
+        console.warn('Autoplay continuation failed:', e);
+        return [];
+      } finally {
+        if (job && autoplayInflightRef.current === job) autoplayInflightRef.current = null;
+      }
+    })();
+
+    autoplayInflightRef.current = job;
+    return job;
+  };
   useEffect(() => { shuffleRef.current = isShuffle; }, [isShuffle]);
   useEffect(() => { currentTrackRef.current = currentTrack; }, [currentTrack]);
   const partyPlaybackDesiredRef = useRef<boolean>(true);
@@ -1316,6 +1412,7 @@ export const App: React.FC = () => {
     isExplicit?: boolean,
     startAtSec: number = 0,
     fromPartySync: boolean = false,
+    playOpts?: { keepAutoplay?: boolean; startAutoplayRadio?: boolean },
   ) => {
     if (!track?.id) return;
 
@@ -1385,11 +1482,31 @@ export const App: React.FC = () => {
     setCurrentTrack(track);
     const originalTrackId = track.id;
     if (!track.unavailable) libraryStore.recordPlayed(track);
-    // Session list: only free listening (no playlist queue, not party sync),
-    // so "save session as playlist" captures exactly what was played freely.
-    if (!track.unavailable && !playlist && !fromPartySync) {
-      libraryStore.recordSessionTrack(track);
+    const keepAutoplay = !!playOpts?.keepAutoplay;
+    const startAutoplayRadio = !!playOpts?.startAutoplayRadio;
+    const resolvedExplicit = isExplicit ?? (playlist ? playlist.length > 1 : false);
+    if (fromPartySync) {
+      isAutoplaySessionRef.current = false;
+      autoplayListenedRef.current = [];
+      setAutoplayListenedCount(0);
+    } else if (startAutoplayRadio) {
+      isAutoplaySessionRef.current = true;
+      autoplaySeedTitleRef.current = track.title || '';
+      autoplayListenedRef.current = [];
+      setAutoplayListenedCount(0);
+    } else if (!keepAutoplay) {
+      if (!resolvedExplicit) {
+        isAutoplaySessionRef.current = true;
+        autoplaySeedTitleRef.current = track.title || '';
+        autoplayListenedRef.current = [];
+        setAutoplayListenedCount(0);
+      } else {
+        isAutoplaySessionRef.current = false;
+        autoplayListenedRef.current = [];
+        setAutoplayListenedCount(0);
+      }
     }
+    recordAutoplayListened(track);
     // Warm dynamic lyrics immediately in the background so opening Lyrics is instant.
     void fetchLyrics(track.id, track.title, track.artist, track.album, track.durationSeconds).catch(() => {});
 
@@ -1566,55 +1683,16 @@ export const App: React.FC = () => {
         partyService.broadcastTrackChange(activeTrack, startAtSec, true);
       }
 
-      // Autoplay only for single-track taps (parity: isAutoplaySafeToGenerate).
-      // Explicit album/playlist queues stay verbatim.
-      const explicit = isExplicit ?? (playlist ? playlist.length > 1 : false);
       if (token === loadTokenRef.current) {
         loadingRef.current = false;
         setIsTrackLoading(false);
       }
-      if (explicit) return;
-      // Seed-faithful continuation: the YouTube watch radio, seed artist
-      // catalogue, explicit/style discovery and matching library songs are
-      // ranked together. Regional Home rails are never mixed in, so every
-      // song gets Up Next in its own style. It only ever appends after the
-      // seed; explicit queues are left untouched.
-      const myToken = token;
-      const seedTrack = activeTrack;
-      (async () => {
-        try {
-          const existingIds = new Set([...newQueue.map(t => t.id), seedTrack.id]);
-          const sources = await ytMusicService.collectAutoplaySources(seedTrack, {
-            limit: CONTINUATION_LIMIT,
-            region: libraryStore.getRegion(),
-          });
-          const upNext = await AutoplayEngine.generateAutoplayQueue(
-            seedTrack,
-            likedTracks,
-            recentlyPlayed,
-            userPlaylists,
-            sources.catalogSections,
-            CONTINUATION_LIMIT,
-            {
-              watchTracks: sources.watchTracks,
-              artistPool: sources.artistPool,
-              extraTracks: sources.extraTracks,
-              feedback: libraryStore.getFeedback(),
-              playStats: libraryStore.getPlayStats(),
-              excludeIds: existingIds,
-            },
-          );
-          if (upNext.length > 0 && myToken === loadTokenRef.current) {
-            setQueue(prev => {
-              const ids = new Set(prev.map(t => t.id));
-              const toAdd = upNext.filter(r => r.id && !ids.has(r.id));
-              return [...prev, ...toAdd].slice(0, prev.length + CONTINUATION_LIMIT);
-            });
-          }
-        } catch (e) {
-          console.warn('Autoplay continuation failed:', e);
+      if (isAutoplaySessionRef.current) {
+        const upcomingCount = Math.max(0, newQueue.length - 1 - newIndex);
+        if (upcomingCount <= AUTOPLAY_REFILL_THRESHOLD) {
+          void refillAutoplayQueue(activeTrack, token);
         }
-      })();
+      }
     } catch (err: any) {
       console.error('Audio playback failed for track:', track.title, err);
       if (token !== loadTokenRef.current) return;
@@ -1809,7 +1887,7 @@ export const App: React.FC = () => {
     bankListenedMs();
     const prevIndex = qi > 0 ? qi - 1 : q.length - 1;
     setQueueIndex(prevIndex);
-    handlePlayTrack(q[prevIndex], q, true);
+    handlePlayTrack(q[prevIndex], q, true, 0, false, { keepAutoplay: isAutoplaySessionRef.current });
   };
 
   const handleNext = () => {
@@ -1822,11 +1900,30 @@ export const App: React.FC = () => {
     if (q.length === 0) return;
     bankListenedMs();
     const shuffleOn = shuffleRef.current || isShuffle;
+    if (!shuffleOn && qi + 1 >= q.length && isAutoplaySessionRef.current && currentTrackRef.current) {
+      const seed = currentTrackRef.current;
+      const myToken = loadTokenRef.current;
+      void refillAutoplayQueue(seed, myToken, true).then(added => {
+        if (myToken !== loadTokenRef.current) return;
+        const nextTrack = added[0] ?? q[0];
+        if (nextTrack) {
+          const baseQ = queueRef.current.length ? queueRef.current : q;
+          const mergedQ = baseQ.some(t => t.id === nextTrack.id)
+            ? baseQ
+            : [...baseQ, ...added.filter(a => !baseQ.some(b => b.id === a.id))];
+          const idx = Math.max(0, mergedQ.findIndex(t => t.id === nextTrack.id));
+          setQueue(mergedQ);
+          setQueueIndex(idx);
+          void handlePlayTrack(nextTrack, mergedQ, true, 0, false, { keepAutoplay: true });
+        }
+      });
+      return;
+    }
     const nextIndex = shuffleOn
       ? pickRandomIndex(q, qi)
       : (qi + 1 < q.length ? qi + 1 : 0);
     setQueueIndex(nextIndex);
-    handlePlayTrack(q[nextIndex], q, true);
+    handlePlayTrack(q[nextIndex], q, true, 0, false, { keepAutoplay: isAutoplaySessionRef.current });
   };
 
   const handleSetSleep = (v: number | null | 'end') => {
@@ -1883,14 +1980,34 @@ export const App: React.FC = () => {
     if (shuffleOn && q.length > 1) {
       const nextIndex = pickRandomIndex(q, qi);
       setQueueIndex(nextIndex);
-      handlePlayTrack(q[nextIndex], q, true);
+      handlePlayTrack(q[nextIndex], q, true, 0, false, { keepAutoplay: isAutoplaySessionRef.current });
       return;
     }
     const isLast = qi >= q.length - 1;
     if (isLast) {
       if (rm === 'ALL') {
         setQueueIndex(0);
-        if (q[0]) handlePlayTrack(q[0], q, true);
+        if (q[0]) handlePlayTrack(q[0], q, true, 0, false, { keepAutoplay: isAutoplaySessionRef.current });
+      } else if (isAutoplaySessionRef.current && currentTrackRef.current) {
+        const seed = currentTrackRef.current;
+        const myToken = loadTokenRef.current;
+        void refillAutoplayQueue(seed, myToken, true).then(added => {
+          if (myToken !== loadTokenRef.current) return;
+          const nextTrack = added[0];
+          if (nextTrack) {
+            const baseQ = queueRef.current.length ? queueRef.current : q;
+            const mergedQ = baseQ.some(t => t.id === nextTrack.id)
+              ? baseQ
+              : [...baseQ, ...added.filter(a => !baseQ.some(b => b.id === a.id))];
+            const idx = Math.max(0, mergedQ.findIndex(t => t.id === nextTrack.id));
+            setQueue(mergedQ);
+            setQueueIndex(idx);
+            void handlePlayTrack(nextTrack, mergedQ, true, 0, false, { keepAutoplay: true });
+          } else {
+            isTransitioningRef.current = false;
+            audioEngine.pause();
+          }
+        });
       } else {
         // OFF: stop at end (parity with Android repeat Off)
         isTransitioningRef.current = false;
@@ -1899,7 +2016,7 @@ export const App: React.FC = () => {
     } else {
       const nextIndex = qi + 1;
       setQueueIndex(nextIndex);
-      if (q[nextIndex]) handlePlayTrack(q[nextIndex], q, true);
+      if (q[nextIndex]) handlePlayTrack(q[nextIndex], q, true, 0, false, { keepAutoplay: isAutoplaySessionRef.current });
     }
   };
 
@@ -2178,7 +2295,7 @@ export const App: React.FC = () => {
         return;
       }
       pushToast(`Radio started from “${seed.title}”`, 'info');
-      await handlePlayTrack(seed, [seed, ...tracks.filter(t => t.id && t.id !== seed.id)], true);
+      await handlePlayTrack(seed, [seed, ...tracks.filter(t => t.id && t.id !== seed.id)], true, 0, false, { keepAutoplay: true, startAutoplayRadio: true });
     } catch {
       pushToast('Could not start radio', 'danger');
     }
@@ -2228,21 +2345,6 @@ export const App: React.FC = () => {
       }
     }
     pushToast('Download removed', 'info');
-  };
-
-  // One-click: turn this session's freely-played songs into a playlist.
-  const handleSaveSessionAsPlaylist = () => {
-    const saved = libraryStore.saveSessionAsPlaylist();
-    if (!saved) {
-      pushToast('No free-listened songs to save yet', 'info');
-      return;
-    }
-    pushToast(`Saved “${saved.playlist.title}” (${saved.count} ${saved.count === 1 ? 'song' : 'songs'})`, 'success');
-  };
-
-  const handleClearSession = () => {
-    libraryStore.clearSession();
-    pushToast('Session cleared', 'info');
   };
 
   // Import MP3/audio files from disk so they play offline in the player.
@@ -2930,7 +3032,7 @@ export const App: React.FC = () => {
     const q = queueRef.current.length ? queueRef.current : queue;
     if (!q[idx]) return;
     setQueueIndex(idx);
-    handlePlayTrack(q[idx], q, true);
+    handlePlayTrack(q[idx], q, true, 0, false, { keepAutoplay: isAutoplaySessionRef.current });
   };
 
   const handleQueueRemove = (idx: number) => {
@@ -3148,9 +3250,6 @@ export const App: React.FC = () => {
               onPlayMix={handlePlayMix}
               onPlayDiscoveryMix={handlePlayDiscoveryMix}
               onRemoveDownloaded={handleRemoveDownload}
-              sessionTracks={sessionTracks}
-              onSaveSessionAsPlaylist={handleSaveSessionAsPlaylist}
-              onClearSession={handleClearSession}
               onImportLocalFiles={handleImportLocalAudio}
               onImportPlaylistLink={handleImportPlaylistLink}
               onTrackContextMenu={(e, track) => { e.preventDefault(); setContextMenu({ x: e.clientX, y: e.clientY, track }); }} onPlayTrack={handlePlayTrack}
@@ -3454,9 +3553,11 @@ export const App: React.FC = () => {
         onSelectQueueTrack={idx => {
           if (queue[idx]) {
             setQueueIndex(idx);
-            handlePlayTrack(queue[idx], queue, true);
+            handlePlayTrack(queue[idx], queue, true, 0, false, { keepAutoplay: isAutoplaySessionRef.current });
           }
         }}
+        autoplayListenedCount={autoplayListenedCount}
+        onSaveAutoplayPlaylist={handleSaveAutoplayPlaylist}
         onMoveQueueTrack={handleMoveQueueTrack}
         volume={volume}
         isMuted={isMuted}
@@ -3500,6 +3601,8 @@ export const App: React.FC = () => {
         onMoveTrack={handleMoveQueueTrack}
         onPlayNext={handlePlayNextInQueue}
         isPlaying={isPlaying}
+        autoplayListenedCount={autoplayListenedCount}
+        onSaveAutoplayPlaylist={handleSaveAutoplayPlaylist}
       />
       </Suspense>
       )}

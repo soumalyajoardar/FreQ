@@ -766,43 +766,22 @@ export class LibraryStore {
     this.notify();
   }
 
-  // --- Listening session (songs played outside any playlist, in order) ---
-  private sessionTracks: MediaTrack[] = [];
-  private sessionIds: Set<string> = new Set();
-
-  public getSessionTracks(): MediaTrack[] {
-    return [...this.sessionTracks];
-  }
-
-  /** Records a play into the session list. Callers gate this to non-playlist,
-   *  non-party, non-private plays so the list matches "songs I listened to
-   *  one after another". Order is first-play order; repeats do not duplicate. */
-  public recordSessionTrack(track: MediaTrack) {
-    if (!track?.id || this.privateMode) return;
-    if (this.sessionIds.has(track.id)) return;
-    this.sessionTracks.push(track);
-    this.sessionIds.add(track.id);
-    this.notify();
-  }
-
-  public clearSession() {
-    if (this.sessionTracks.length === 0) return;
-    this.sessionTracks = [];
-    this.sessionIds.clear();
-    this.notify();
-  }
-
-  /** Turns the current session into a saved playlist. Returns the playlist
-   *  (and how many tracks it got), or null when there is nothing to save. */
-  public saveSessionAsPlaylist(title?: string): { playlist: UserPlaylist; count: number } | null {
-    if (this.sessionTracks.length === 0) return null;
-    const tracks = [...this.sessionTracks];
-    const playlist = this.createPlaylist(title?.trim() || 'Listening session', '', null);
-    playlist.tracks = tracks;
-    playlist.artworkUrl = tracks.find(t => t.artworkUrl)?.artworkUrl || null;
+  /** Saves a snapshot of tracks (e.g. listened autoplay songs) into a new playlist. */
+  public saveTracksAsPlaylist(title: string, tracks: MediaTrack[]): { playlist: UserPlaylist; count: number } | null {
+    const clean: MediaTrack[] = [];
+    const seen = new Set<string>();
+    for (const t of tracks) {
+      if (!t?.id || t.unavailable || seen.has(t.id)) continue;
+      seen.add(t.id);
+      clean.push(t);
+    }
+    if (clean.length === 0) return null;
+    const playlist = this.createPlaylist(title.trim() || 'Autoplay Mix', '', null);
+    playlist.tracks = clean;
+    playlist.artworkUrl = clean.find(t => t.artworkUrl)?.artworkUrl || null;
     this.persist();
     this.notify();
-    return { playlist, count: tracks.length };
+    return { playlist, count: clean.length };
   }
 
   // --- Search History ---

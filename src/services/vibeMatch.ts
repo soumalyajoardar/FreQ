@@ -414,6 +414,71 @@ export function isAlternateUploadMatch(
   return true;
 }
 
+// Bracketed annotations allowed on an exact JioSaavn studio match even when
+// absent from the thumbnail title (soundtrack credit, featured artist, audio
+// release metadata). Everything else in brackets (e.g. "(Slow)", "(Sad)",
+// "(Special)", "(Tribute)") signals a different recording or edit.
+const ALLOWED_BRACKET_NOTE = /^(?:from\b|feat\.?\b|ft\.?\b|featuring\b|with\b|official\b|audio\b|lyric|visuali[sz]er\b|original\s+motion\s+picture|motion\s+picture|soundtrack\b|ost\b|movie\b|film\b|bonus\s+track\b|explicit\b|clean\b|remaster(?:ed)?\b|title\s+track\b|full\s+song\b|radio\s+edit\b|album\s+version\b|single\b|\d{4}\b)/i;
+
+function hasUnmatchedBracketDescriptor(seedTitle: string, candTitle: string): boolean {
+  const seedNotes = new Set<string>();
+  for (const m of (seedTitle || '').matchAll(/[([]([^()\][\]]+)[)\]]/g)) {
+    const k = matchTokens(m[1]).join(' ');
+    if (k) seedNotes.add(k);
+  }
+  for (const m of (candTitle || '').matchAll(/[([]([^()\][\]]+)[)\]]/g)) {
+    const raw = m[1].trim();
+    const k = matchTokens(raw).join(' ');
+    if (!k || seedNotes.has(k)) continue;
+    if (ALLOWED_BRACKET_NOTE.test(raw)) continue;
+    return true;
+  }
+  return false;
+}
+
+function artistMatchesList(key: string, candArtistTokens: string[], candArtistCompact: string): boolean {
+  const keyTokens = key.split(' ').filter(Boolean);
+  if (keyTokens.length === 0) return true;
+  if (containsTokenPhrase(candArtistTokens, keyTokens)) return true;
+  const compactKey = keyTokens.join('');
+  return compactKey.length >= 4 && candArtistCompact.includes(compactKey);
+}
+
+/**
+ * Exact JioSaavn studio matcher for Windows playback:
+ * only accepts a JioSaavn entry that matches the thumbnail's exact core title,
+ * credited artists (checked strictly against `cand.artist`, never `cand.title`),
+ * compatible duration, and carries no unrequested variant or descriptor.
+ * When no JioSaavn song matches this bar, Windows falls back to yt-dlp for the
+ * exact YouTube videoId on the thumbnail.
+ */
+export function isExactSaavnMatch(seed: MediaTrack, cand: MediaTrack): boolean {
+  if (!cand || !cand.id || cand.id === seed.id) return false;
+  if (isUnrequestedVariation(seed, cand)) return false;
+  if (!isDurationCompatible(seed.durationSeconds, cand.durationSeconds)) return false;
+  if (hasUnmatchedBracketDescriptor(seed.title || '', cand.title || '')) return false;
+
+  const seedTokens = matchTokens(cleanTitleForAlternateMatch(seed.title)).filter(w => w.length >= 1);
+  const candTokens = matchTokens(cleanTitleForAlternateMatch(cand.title)).filter(w => w.length >= 1);
+  if (seedTokens.length === 0 || candTokens.length === 0) return false;
+  if (seedTokens.join(' ') !== candTokens.join(' ')) return false;
+
+  const seedArtistKeys = alternateArtistKeys(seed.artist || '').filter(k => k !== 'various artists');
+  if (seedArtistKeys.length > 0) {
+    const candArtistKeys = alternateArtistKeys(cand.artist || '').filter(k => k !== 'various artists');
+    if (candArtistKeys.length === 0) return false;
+    const candArtistTokens = matchTokens(candArtistKeys.join(' '));
+    const candArtistCompact = candArtistTokens.join('');
+    // Primary artist and every credited artist from the thumbnail must appear
+    // in the JioSaavn artist credits (order-independent, spacing-tolerant).
+    if (!seedArtistKeys.every(key => artistMatchesList(key, candArtistTokens, candArtistCompact))) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
 /** Returns a hidden fallback id only when the current matcher verified it. */
 export function verifiedAudioFallbackId(track: MediaTrack | null | undefined): string | null {
   if (!track?.audioFallbackId || track.audioFallbackId === track.id) return null;

@@ -13,6 +13,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '4.2.6',
+    date: '2026-12-28',
+    title: 'Exact JioSaavn matching, endless autoplay & one-click save playlist',
+    items: [
+      'Exact title and artist matching on JioSaavn: playback now requires an exact cleaned core title, matching credited artists (checked strictly against artist metadata, never title text), compatible duration, and no unmatched bracket descriptors or unrequested variants.',
+      'Removed the relaxed duration retry bypass on Windows: whenever JioSaavn does not carry the exact song shown on the thumbnail, FreQ fetches the exact YouTube video ID via local yt-dlp without altering existing fallback behavior.',
+      'Endless autoplay: Up Next now refills automatically before running low (multi-seed watch-radio chain, regional discovery fallback, and last-resort older-track recycling) and continues even with Repeat Off.',
+      'One-click Save listened autoplay as playlist: click Save (N) in Up Next or the Now Playing queue panel to save only the songs you have actually listened to up to the current track.',
+      'Removed the "This session" section from Library.',
+    ],
+  },
+  {
     version: '4.2.5',
     date: '2026-12-27',
     title: 'Accurate studio matching, tighter Vibe Match autoplay & combined Android release',
