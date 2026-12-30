@@ -497,15 +497,26 @@ export const SeasonalOverlay: React.FC<SeasonalOverlayProps> = React.memo(({ onG
   if (!showing || !activeOverlay) return null;
 
   return (
-    <div className="fq-season-layer" data-season={activeOverlay.id} aria-hidden="true">
-      <style>{`
-        .fq-season-layer { position: fixed; inset: 0; pointer-events: none; z-index: 42; overflow: hidden; }
-      `}</style>
-      {particlesOn && <canvas ref={canvasRef} style={{ display: 'block', width: '100%', height: '100%' }} />}
-      {activeOverlay.decor === 'christmas' && <ChristmasDecor isLight={isLight} />}
-      {typeof activeOverlay.decor === 'object' && activeOverlay.decor && (
-        <SakuraDecor isLight={isLight} decor={activeOverlay.decor} />
+    <>
+      {(activeOverlay.decor === 'christmas' || (typeof activeOverlay.decor === 'object' && activeOverlay.decor)) && (
+        <div className="fq-season-props" data-season={activeOverlay.id} aria-hidden="true">
+          <style>{`
+            .fq-season-props { position: fixed; inset: 0; pointer-events: none; z-index: 0; overflow: hidden; opacity: 0.12; }
+          `}</style>
+          {activeOverlay.decor === 'christmas' && <ChristmasDecor isLight={isLight} />}
+          {typeof activeOverlay.decor === 'object' && activeOverlay.decor && (
+            <SakuraDecor isLight={isLight} decor={activeOverlay.decor} />
+          )}
+        </div>
       )}
-    </div>
+      {particlesOn && (
+        <div className="fq-season-layer" data-season={activeOverlay.id} aria-hidden="true">
+          <style>{`
+            .fq-season-layer { position: fixed; inset: 0; pointer-events: none; z-index: 42; overflow: hidden; }
+          `}</style>
+          <canvas ref={canvasRef} style={{ display: 'block', width: '100%', height: '100%' }} />
+        </div>
+      )}
+    </>
   );
 });

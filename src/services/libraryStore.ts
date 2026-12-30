@@ -1142,6 +1142,135 @@ export class LibraryStore {
     );
   }
 
+  /** Builds a sync payload for Google Drive appDataFolder (no audio files or secrets). */
+  public getCloudSyncPayload() {
+    return {
+      app: 'freq',
+      version: 2,
+      updatedAt: Date.now(),
+      likedTracks: this.likedTracks,
+      userPlaylists: this.userPlaylists,
+      followedArtists: this.followedArtists,
+    };
+  }
+
+  /** Non-destructively merges a remote Google Drive backup into the local library without duplicating playlists. */
+  public mergeCloudSyncPayload(remote: any): {
+    likedCount: number;
+    playlistCount: number;
+    artistCount: number;
+    addedLiked: number;
+    addedPlaylists: number;
+    addedTracks: number;
+    addedArtists: number;
+    mergedPayload: ReturnType<LibraryStore['getCloudSyncPayload']>;
+  } {
+    const validTrack = (t: any): MediaTrack | null => {
+      if (!t || typeof t.id !== 'string' || !t.id.trim()) return null;
+      return {
+        id: t.id,
+        title: typeof t.title === 'string' && t.title ? t.title : 'Unknown Title',
+        artist: typeof t.artist === 'string' && t.artist ? t.artist : 'Unknown Artist',
+        album: typeof t.album === 'string' && t.album ? t.album : 'Single',
+        durationSeconds: typeof t.durationSeconds === 'number' && t.durationSeconds > 0 ? t.durationSeconds : 194,
+        artworkUrl: typeof t.artworkUrl === 'string' ? t.artworkUrl : null,
+        provider: t.provider || 'youtube_music',
+      };
+    };
+
+    let addedLiked = 0;
+    let addedPlaylists = 0;
+    let addedTracks = 0;
+    let addedArtists = 0;
+
+    if (Array.isArray(remote?.likedTracks)) {
+      for (const raw of remote.likedTracks) {
+        const vt = validTrack(raw);
+        if (vt && !this.likedIdSet.has(vt.id)) {
+          this.likedTracks.push(vt);
+          this.likedIdSet.add(vt.id);
+          addedLiked += 1;
+        }
+      }
+    }
+
+    const remotePlaylists: any[] = Array.isArray(remote?.userPlaylists)
+      ? remote.userPlaylists
+      : Array.isArray(remote?.playlists)
+        ? remote.playlists
+        : [];
+    for (const rpl of remotePlaylists) {
+      if (!rpl || typeof rpl.title !== 'string' || !Array.isArray(rpl.tracks)) continue;
+      const normTitle = rpl.title.trim().toLowerCase();
+      let target = this.userPlaylists.find(
+        p => (rpl.id && p.id === rpl.id) || p.title.trim().toLowerCase() === normTitle,
+      );
+      if (!target) {
+        const newPl: UserPlaylist = {
+          id: typeof rpl.id === 'string' && rpl.id.trim() ? rpl.id : `pl_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          title: rpl.title.trim(),
+          description: typeof rpl.description === 'string' ? rpl.description : '',
+          artworkUrl: typeof rpl.artworkUrl === 'string' ? rpl.artworkUrl : null,
+          tracks: [],
+          createdAt: typeof rpl.createdAt === 'number' ? rpl.createdAt : Date.now(),
+        };
+        this.userPlaylists.push(newPl);
+        target = newPl;
+        addedPlaylists += 1;
+      }
+      const existingIds = new Set(target.tracks.map(t => t.id));
+      for (const rt of rpl.tracks) {
+        const vt = validTrack(rt);
+        if (vt && !existingIds.has(vt.id)) {
+          target.tracks.push(vt);
+          existingIds.add(vt.id);
+          addedTracks += 1;
+        }
+      }
+      if (!target.artworkUrl) {
+        target.artworkUrl = target.tracks.find(t => t.artworkUrl)?.artworkUrl || null;
+      }
+    }
+
+    if (Array.isArray(remote?.followedArtists)) {
+      for (const ra of remote.followedArtists) {
+        if (!ra || typeof ra.name !== 'string' || !ra.name.trim()) continue;
+        const nameKey = ra.name.trim().toLowerCase();
+        const id = typeof ra.id === 'string' && ra.id.trim() ? ra.id : nameKey;
+        const exists = this.followedArtists.some(
+          a => a.id.toLowerCase() === id.toLowerCase() || a.name.trim().toLowerCase() === nameKey,
+        );
+        if (!exists) {
+          this.followedArtists.push({
+            id,
+            name: ra.name.trim(),
+            artworkUrl: typeof ra.artworkUrl === 'string' ? ra.artworkUrl : null,
+            verified: !!ra.verified,
+            handle: typeof ra.handle === 'string' ? ra.handle : null,
+            followedAt: typeof ra.followedAt === 'number' ? ra.followedAt : Date.now(),
+          });
+          addedArtists += 1;
+        }
+      }
+    }
+
+    if (addedLiked > 0 || addedPlaylists > 0 || addedTracks > 0 || addedArtists > 0) {
+      this.persist();
+      this.notify();
+    }
+
+    return {
+      likedCount: this.likedTracks.length,
+      playlistCount: this.userPlaylists.length,
+      artistCount: this.followedArtists.length,
+      addedLiked,
+      addedPlaylists,
+      addedTracks,
+      addedArtists,
+      mergedPayload: this.getCloudSyncPayload(),
+    };
+  }
+
   // --- Followed Artists ---
   public getFollowedArtists(): FollowedArtist[] {
     return [...this.followedArtists];

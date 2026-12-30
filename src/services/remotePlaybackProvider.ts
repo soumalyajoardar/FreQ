@@ -48,6 +48,57 @@ function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T
   });
 }
 
+export function describeExtractionError(
+  err: unknown,
+  source: 'JioSaavn' | 'yt-dlp' | 'Cloud' | 'Player',
+): string {
+  const raw = String((err as any)?.message ?? err ?? '').trim();
+  const s = raw.toLowerCase();
+  if (!raw) return 'could not get a playable stream';
+  if (s.includes('no internet') || s.includes('enotfound') || s.includes('err_internet') || s.includes('econnrefused') || s.includes('failed to fetch') || s.includes('networkerror') || s.includes('network error')) {
+    return 'no internet connection';
+  }
+  if (s.includes('timeout') || s.includes('timed out') || s.includes('aborted') || s.includes('etimedout')) {
+    return 'took too long to respond';
+  }
+  if (s.includes('sign in to confirm') || s.includes('not a bot') || s.includes('captcha') || s.includes('cookies')) {
+    return 'YouTube asked for a bot/sign-in check';
+  }
+  if (s.includes('403') || s.includes('forbidden')) {
+    return source === 'JioSaavn' ? 'blocked by JioSaavn (403)' : 'blocked by YouTube (403)';
+  }
+  if (s.includes('429') || s.includes('too many requests') || s.includes('rate limit')) {
+    return 'too many requests right now (429)';
+  }
+  if (s.includes('age') && (s.includes('restrict') || s.includes('confirm'))) {
+    return 'age-restricted on YouTube';
+  }
+  if (s.includes('country') || s.includes('region') || s.includes('geo') || s.includes('not made this video available')) {
+    return 'blocked in your country';
+  }
+  if (s.includes('private')) {
+    return 'marked private on YouTube';
+  }
+  if (s.includes('removed') || s.includes('deleted') || s.includes('copyright') || s.includes('video unavailable') || s.includes('has been blocked')) {
+    return 'removed or copyright-blocked on YouTube';
+  }
+  if (s.includes('requested format') || s.includes('no audio') || s.includes('no format') || s.includes('no stream') || s.includes('no playable')) {
+    return 'no playable audio stream found';
+  }
+  if (s.includes('enoent') || s.includes('not installed')) {
+    return 'yt-dlp is missing or could not run';
+  }
+  if (s.includes('media_element_error') || s.includes('format error') || s.includes('not supported') || s.includes('decode')) {
+    return 'audio file failed to decode or play';
+  }
+  if (raw.length <= 64 && !raw.includes('\n')) return raw;
+  return source === 'JioSaavn'
+    ? 'stream failed from JioSaavn'
+    : source === 'Player'
+      ? 'audio stream failed to start'
+      : 'could not extract audio';
+}
+
 export interface RemoteResolveOptions {
   background?: boolean;
 }
@@ -75,10 +126,13 @@ class YtMusicRemoteProvider implements RemotePlaybackProvider {
    * metadata match (exact title, credited artist, compatible duration) so a
    * wrong song, cover or remix is never returned.
    */
-  private async resolveFromSaavn(track: MediaTrack): Promise<PlaybackSource | null> {
-    if (isSourceSimulatedDown('saavn')) return null;
+  private async resolveFromSaavn(track: MediaTrack): Promise<{ source: PlaybackSource | null; reason: string }> {
+    if (isSourceSimulatedDown('saavn')) {
+      return { source: null, reason: 'turned off in test mode' };
+    }
     try {
       let url: string | null = null;
+      let directIdFailed = false;
 
       // Tracks that came from JioSaavn already carry a song id.
       if (track.id.startsWith(SAAVN_PREFIX)) {
@@ -87,6 +141,7 @@ class YtMusicRemoteProvider implements RemotePlaybackProvider {
           SAAVN_ID_TIMEOUT_MS,
           null,
         );
+        if (!url) directIdFailed = true;
       }
 
       // Every track (YouTube / YouTube Music ids included): match on JioSaavn.
@@ -96,22 +151,33 @@ class YtMusicRemoteProvider implements RemotePlaybackProvider {
       }
 
       if (url && isValidHttpsUrl(url)) {
-        return { kind: 'remote', url, mimeType: 'audio/mp4', expiresAtMs: null };
+        return {
+          source: { kind: 'remote', url, mimeType: 'audio/mp4', expiresAtMs: null },
+          reason: '',
+        };
       }
-    } catch {
-      // Fall back to YouTube below.
+      const saavnReason =
+        jioSaavnService.getLastFailureReason(track) ||
+        (directIdFailed ? 'direct stream link failed or expired' : 'not found on JioSaavn');
+      return { source: null, reason: saavnReason };
+    } catch (err) {
+      return { source: null, reason: describeExtractionError(err, 'JioSaavn') };
     }
-    return null;
   }
 
   private async resolveInternal(track: MediaTrack, opts?: RemoteResolveOptions): Promise<PlaybackSource> {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return { kind: 'unavailable', reason: 'No internet connection.' };
+    }
     const isYtId = /^[A-Za-z0-9_-]{11}$/.test(track.id);
     const cloudDown = isSourceSimulatedDown('cloud');
     const ytdlpDown = isSourceSimulatedDown('ytdlp');
 
     // 1. JioSaavn music API - clean studio audio whenever the song exists.
     const saavn = await this.resolveFromSaavn(track);
-    if (saavn) return saavn;
+    if (saavn.source) return saavn.source;
+    const saavnReason = saavn.reason;
+    let ytReason = !isYtId ? 'skipped (not a YouTube track)' : '';
 
     // 2. Local yt-dlp bridge (own network first) for valid YouTube IDs.
     if (isYtId && !ytdlpDown) {
@@ -129,10 +195,15 @@ class YtMusicRemoteProvider implements RemotePlaybackProvider {
               expiresAtMs: s.expiresAtMs ?? parseExpiryFromUrl(s.streamUrl),
             };
           }
+          ytReason = 'no playable stream link returned';
+        } else {
+          ytReason = 'yt-dlp bridge is unavailable';
         }
-      } catch {
-        // Fall through to cloud.
+      } catch (err) {
+        ytReason = describeExtractionError(err, 'yt-dlp');
       }
+    } else if (isYtId && ytdlpDown) {
+      ytReason = 'turned off in test mode';
     }
 
     // Browser preview has no bridge — stream straight from the cloud endpoint.
@@ -141,6 +212,7 @@ class YtMusicRemoteProvider implements RemotePlaybackProvider {
         await waitIfSourceDegraded('cloud');
         return { kind: 'remote', url: `${CLOUD_BASE}/api/stream/${encodeURIComponent(track.id)}` };
       }
+      ytReason = 'cloud backup turned off';
     } else if (isYtId && !cloudDown && (!window.electronAPI?.getStreamUrl || ytdlpDown)) {
       // 3. Cloud yt-dlp fallback when main-process bridge is unavailable or yt-dlp is simulated down.
       //    (When `getStreamUrl` runs normally, `main.ts` already races Cloud alongside local yt-dlp.)
@@ -164,13 +236,24 @@ class YtMusicRemoteProvider implements RemotePlaybackProvider {
               expiresAtMs: expiresIn ?? parseExpiryFromUrl(url),
             };
           }
+          if (data?.error) {
+            ytReason = describeExtractionError(data.error, 'Cloud');
+          }
+        } else {
+          ytReason = describeExtractionError(`HTTP ${res.status}`, 'Cloud');
         }
-      } catch {
-        // Fall through below.
+      } catch (err) {
+        ytReason = describeExtractionError(err, 'Cloud');
       }
     }
 
-    return { kind: 'unavailable' };
+    const parts: string[] = [];
+    if (saavnReason) parts.push(`JioSaavn: ${saavnReason}.`);
+    if (ytReason) parts.push(`yt-dlp: ${ytReason}.`);
+    return {
+      kind: 'unavailable',
+      reason: parts.length > 0 ? parts.join(' ') : 'No playable stream found on JioSaavn or YouTube.',
+    };
   }
 }
 

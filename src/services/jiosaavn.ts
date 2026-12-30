@@ -266,6 +266,7 @@ interface ResolvedStreamEntry extends SaavnStreamMatch {
 const searchCache = new Map<string, { songs: MediaTrack[]; at: number }>();
 const resolvedStreamCache = new Map<string, ResolvedStreamEntry>();
 const streamMissCache = new Map<string, number>();
+const lastFailureReasons = new Map<string, string>();
 // Track ids whose stream failed and must fetch a fresh URL by song id on
 // retry, even when the search result itself is still cached.
 const streamRefreshIds = new Set<string>();
@@ -325,6 +326,20 @@ class JioSaavnService {
     return normalizeSaavnMediaUrl(bestAudioLink(song?.downloadUrl) || (typeof song?.downloadUrl === 'string' ? song.downloadUrl : null));
   }
 
+  /** Plain-English reason why the most recent JioSaavn lookup failed for this track. */
+  getLastFailureReason(track: MediaTrack): string | null {
+    if (!track) return null;
+    if (track.id && lastFailureReasons.has(track.id)) return lastFailureReasons.get(track.id)!;
+    const key = streamCacheKey(track);
+    return lastFailureReasons.get(key) ?? null;
+  }
+
+  private rememberFailure(track: MediaTrack, key: string, reason: string) {
+    lastFailureReasons.set(key, reason);
+    if (track.id) lastFailureReasons.set(track.id, reason);
+    trimMap(lastFailureReasons, 200);
+  }
+
   /**
    * Finds the same song on JioSaavn for any track (YouTube/YouTube Music ids
    * included) and returns a verified direct stream. Matching is audio-strict:
@@ -332,23 +347,42 @@ class JioSaavnService {
    * remix, cover or loop variants.
    */
   async resolveTrackStream(track: MediaTrack): Promise<SaavnStreamMatch | null> {
-    if (!track || isSourceSimulatedDown('saavn')) return null;
-    const rawTitle = (track.title || '').trim();
-    if (rawTitle.length < 2) return null;
-
+    if (!track) return null;
     const key = streamCacheKey(track);
+    if (isSourceSimulatedDown('saavn')) {
+      this.rememberFailure(track, key, 'turned off in test mode');
+      return null;
+    }
+    const rawTitle = (track.title || '').trim();
+    if (rawTitle.length < 2) {
+      this.rememberFailure(track, key, 'song title is missing');
+      return null;
+    }
+
     const cached = resolvedStreamCache.get(key);
     if (cached && Date.now() - cached.resolvedAt < STREAM_CACHE_TTL_MS) {
-      if (isValidHttpsUrl(cached.url)) return { url: cached.url, track: cached.track };
+      if (isValidHttpsUrl(cached.url)) {
+        lastFailureReasons.delete(key);
+        if (track.id) lastFailureReasons.delete(track.id);
+        return { url: cached.url, track: cached.track };
+      }
       resolvedStreamCache.delete(key);
     }
     const missingAt = streamMissCache.get(key);
-    if (missingAt && Date.now() - missingAt < MISS_CACHE_TTL_MS) return null;
+    if (missingAt && Date.now() - missingAt < MISS_CACHE_TTL_MS) {
+      if (!lastFailureReasons.has(key)) {
+        this.rememberFailure(track, key, 'no exact original match found earlier');
+      }
+      return null;
+    }
     const refreshId = track.id || '__saavn__';
     const forceRefresh = streamRefreshIds.has(refreshId);
 
     const cleanTitle = cleanSaavnTitle(rawTitle);
-    if (cleanTitle.length < 2) return null;
+    if (cleanTitle.length < 2) {
+      this.rememberFailure(track, key, 'song title is missing');
+      return null;
+    }
     const primaryArtist = primaryArtistName(track.artist);
     const queries: string[] = [];
     if (primaryArtist) queries.push(`${cleanTitle} ${primaryArtist}`);
@@ -363,6 +397,10 @@ class JioSaavnService {
       artworkUrl: null,
     };
 
+    let sawSearchResults = false;
+    let sawStreamFailure = false;
+    let sawSearchError = false;
+
     const tryMatches = async (songs: MediaTrack[]): Promise<SaavnStreamMatch | null> => {
       const matches = songs
         .filter(song => isExactSaavnMatch(seed, song))
@@ -371,8 +409,6 @@ class JioSaavnService {
         .map(entry => entry.song);
 
       for (const match of matches.slice(0, 3)) {
-        // After a failed stream, ignore the cached search mediaUri and ask
-        // JioSaavn for a fresh link by song id.
         let url = forceRefresh ? null : match.mediaUri || null;
         if (!url) {
           url = await withTimeout(
@@ -382,10 +418,15 @@ class JioSaavnService {
           );
         }
         const safeUrl = normalizeSaavnMediaUrl(url);
-        if (!safeUrl || !isValidHttpsUrl(safeUrl)) continue;
+        if (!safeUrl || !isValidHttpsUrl(safeUrl)) {
+          sawStreamFailure = true;
+          continue;
+        }
         const entry: ResolvedStreamEntry = { url: safeUrl, track: match, resolvedAt: Date.now() };
         resolvedStreamCache.set(key, entry);
         streamMissCache.delete(key);
+        lastFailureReasons.delete(key);
+        if (track.id) lastFailureReasons.delete(track.id);
         streamRefreshIds.delete(refreshId);
         trimMap(resolvedStreamCache, 150);
         return { url: safeUrl, track: match };
@@ -396,14 +437,26 @@ class JioSaavnService {
     for (const query of queries) {
       if (isSourceSimulatedDown('saavn')) break;
       const songs = await withTimeout(
-        this.search(query, 12).catch(() => [] as MediaTrack[]),
+        this.search(query, 12).catch(() => {
+          sawSearchError = true;
+          return [] as MediaTrack[];
+        }),
         RESOLVE_QUERY_TIMEOUT_MS,
         [] as MediaTrack[],
       );
+      if (songs.length > 0) sawSearchResults = true;
       const hit = await tryMatches(songs);
       if (hit) return hit;
     }
 
+    const reason = sawStreamFailure
+      ? 'matched the song, but its stream link failed'
+      : sawSearchError && !sawSearchResults
+        ? 'could not reach JioSaavn (network or timeout)'
+        : !sawSearchResults
+          ? 'not found on JioSaavn'
+          : 'no exact original match (only remixes, covers, or different length)';
+    this.rememberFailure(track, key, reason);
     streamMissCache.set(key, Date.now());
     trimMap(streamMissCache, 300);
     return null;

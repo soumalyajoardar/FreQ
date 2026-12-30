@@ -1,6 +1,7 @@
 import React from 'react';
 import { Sun, Moon, Laptop2, Snowflake, Volume2, HardDrive, ShieldCheck, DownloadCloud, RefreshCw, FileUp, FileDown, Copy, Globe2, Keyboard, Check, Palette, Sparkles, AlertTriangle, Terminal, Code2, RotateCcw, Lock, Unlock, Key, Monitor, Bell, Activity, Trash2, Wand2, Pencil, Download } from 'lucide-react';
 import { ThemeStudioPanel, triggerThemeDownload } from '../components/ThemeStudioPanel';
+import { GoogleSyncCard } from '../components/GoogleSyncCard';
 import type { DesktopHotkeyAction } from '../../electron/preload';
 import { AudioMode, UserPlaylist, DuplicateGroup } from '../types';
 import { REGIONS, regionDef } from '../services/regions';
@@ -1198,6 +1199,9 @@ const SettingsViewComponent: React.FC<SettingsViewProps> = ({
             </select>
           </div>
         </section>
+
+        {/* Google Account & Drive Sync */}
+        <GoogleSyncCard />
 
         {/* Data & privacy */}
         <section className="fq-set-section">

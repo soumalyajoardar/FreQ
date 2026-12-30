@@ -42,7 +42,12 @@ button:focus:not(:focus-visible) { outline: none; }
 .fq-sidebar-section:has(.fq-playlist-row) > * { flex-shrink: 0; }
 .fq-playlist-row { flex-shrink: 0; }
 .fq-playlist-row { height: 48px; border-radius: 12px; }
-@media (max-height: 700px) { .fq-playlist-row { height: 42px; } .fq-nav { height: 36px; } }
+@media (max-height: 780px) {
+  .fq-sidebar { padding: 10px 12px; gap: 8px; }
+  .fq-playlist-row { height: 42px; }
+  .fq-nav { height: 33px; }
+  .fq-flavor-btn { height: 26px; }
+}
 .fq-flavor-btn.is-active { background: linear-gradient(180deg, #fff, #e9e4f5); }
 
 /* ---- Top bar: align to the same centred column as the page ----------- */

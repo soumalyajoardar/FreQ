@@ -7,7 +7,7 @@
 export type PlaybackSource =
   | { kind: 'local'; url: string }
   | { kind: 'remote'; url: string; mimeType?: string; expiresAtMs?: number | null }
-  | { kind: 'unavailable' };
+  | { kind: 'unavailable'; reason?: string };
 
 export const isPlayableSource = (s: PlaybackSource): boolean => s.kind !== 'unavailable';
 

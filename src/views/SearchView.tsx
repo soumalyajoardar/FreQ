@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Search, X, Play, Heart, PlusCircle, Clock, Music, Disc, User } from 'lucide-react';
+import { Search, X, Play, Heart, PlusCircle, Clock, Music, Disc, User, Mic } from 'lucide-react';
 import { MediaTrack } from '../types';
 import { ytMusicService } from '../services/ytmusic';
 import { playbackManager } from '../services/playbackManager';
+import { startVoiceSearch, VoiceSearchSession } from '../services/voiceSearch';
 import { formatTime } from '../components/PlayerBar';
 import { SquareArt } from '../components/SquareArt';
 
@@ -49,7 +50,27 @@ const SearchViewComponent: React.FC<SearchViewProps> = ({
   const [activeFilter, setActiveFilter] = useState<'ALL' | 'SONGS' | 'ARTISTS' | 'ALBUMS'>(
     () => (canRestoreLast ? lastSearchSnapshot!.filter : 'ALL'),
   );
+  const [isListening, setIsListening] = useState(false);
+  const [voiceNote, setVoiceNote] = useState<string | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const voiceSessionRef = useRef<VoiceSearchSession | null>(null);
+  const voiceNoteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      voiceSessionRef.current?.cancel();
+      if (voiceNoteTimerRef.current) clearTimeout(voiceNoteTimerRef.current);
+    };
+  }, []);
+
+  const showVoiceNote = (msg: string) => {
+    setVoiceNote(msg);
+    if (voiceNoteTimerRef.current) clearTimeout(voiceNoteTimerRef.current);
+    voiceNoteTimerRef.current = setTimeout(() => {
+      setVoiceNote(null);
+      voiceNoteTimerRef.current = null;
+    }, 4000);
+  };
 
   // The chrome command bar is hidden on this view, so keep the same
   // "/" and Ctrl/Cmd+K focus shortcut working against this input.
@@ -118,6 +139,30 @@ const SearchViewComponent: React.FC<SearchViewProps> = ({
     if (!trimmed) return;
     onAddSearchHistory(trimmed);
     executeSearch(trimmed);
+  };
+
+  const handleVoiceSearch = async () => {
+    if (isListening) {
+      voiceSessionRef.current?.cancel();
+      voiceSessionRef.current = null;
+      setIsListening(false);
+      return;
+    }
+    setVoiceNote(null);
+    setIsListening(true);
+    const session = startVoiceSearch({
+      onInterim: text => setQuery(text),
+    });
+    voiceSessionRef.current = session;
+    const res = await session.done;
+    if (voiceSessionRef.current === session) voiceSessionRef.current = null;
+    setIsListening(false);
+    if (res.text) {
+      setQuery(res.text);
+      submitSearch(res.text);
+    } else if (!res.cancelled && res.error) {
+      showVoiceNote(res.error);
+    }
   };
 
   // Song taps play single (not the results list) so Up Next is built
@@ -283,66 +328,93 @@ const SearchViewComponent: React.FC<SearchViewProps> = ({
       </header>
 
       {/* Search input */}
-      <div style={{ position: 'relative', width: '100%', maxWidth: '720px' }}>
-        <span style={{ position: 'absolute', left: '16px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', display: 'flex', pointerEvents: 'none' }}>
-          <Search size={17} strokeWidth={2.2} />
-        </span>
-        <input
-          ref={searchInputRef}
-          type="text"
-          placeholder="Search songs, artists, albums, or lyrics…"
-          value={query}
-          onChange={e => setQuery(e.target.value)}
-          onKeyDown={e => {
-            if (e.key === 'Enter') submitSearch(query);
-          }}
-          autoFocus
-          spellCheck={false}
-          style={{
-            width: '100%',
-            height: '46px',
-            padding: '0 210px 0 46px',
-            borderRadius: '14px',
-            background: 'rgba(var(--ink-rgb), 0.045)',
-            border: '1px solid var(--line)',
-            color: 'var(--text-primary)',
-            fontSize: '13.5px',
-            fontWeight: 450,
-            letterSpacing: '-0.005em',
-            transition: 'background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease',
-          }}
-          onFocus={e => {
-            e.currentTarget.style.borderColor = 'rgba(var(--accent-rgb), 0.4)';
-            e.currentTarget.style.boxShadow = '0 0 0 4px rgba(var(--accent-rgb), 0.07)';
-            e.currentTarget.style.background = 'rgba(var(--ink-rgb), 0.06)';
-          }}
-          onBlur={e => {
-            e.currentTarget.style.borderColor = 'var(--line)';
-            e.currentTarget.style.boxShadow = 'none';
-            e.currentTarget.style.background = 'rgba(var(--ink-rgb), 0.045)';
-          }}
-        />
-
-        <div
-          className="fq-atmos-badge"
-          style={{ position: 'absolute', right: query ? '46px' : '12px', top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }}
-          title="POWERED BY ORIGIN SOUNDS"
-        >
-          <span>POWERED BY ORIGIN SOUNDS</span>
-        </div>
-
-        {query && (
-          <button
-            onClick={() => {
-              setQuery('');
-              setResults([]);
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', width: '100%', maxWidth: '720px' }}>
+        <div style={{ position: 'relative', width: '100%' }}>
+          <span style={{ position: 'absolute', left: '16px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', display: 'flex', pointerEvents: 'none' }}>
+            <Search size={17} strokeWidth={2.2} />
+          </span>
+          <input
+            ref={searchInputRef}
+            type="text"
+            placeholder={isListening ? 'Listening… speak a song or artist' : 'Search songs, artists, albums, or lyrics…'}
+            value={query}
+            onChange={e => setQuery(e.target.value)}
+            onKeyDown={e => {
+              if (e.key === 'Enter') {
+                submitSearch(query);
+              } else if (e.key === 'Escape' && isListening) {
+                voiceSessionRef.current?.cancel();
+                setIsListening(false);
+              }
             }}
-            className="fq-icon-btn"
-            style={{ position: 'absolute', right: '8px', top: '50%', transform: 'translateY(-50%)', width: '30px', height: '30px' }}
-            title="Clear search"
-          >
-            <X size={15} />
-          </button>
+            autoFocus
+            spellCheck={false}
+            style={{
+              width: '100%',
+              height: '46px',
+              padding: `0 ${query ? '266px' : '232px'} 0 46px`,
+              borderRadius: '14px',
+              background: 'rgba(var(--ink-rgb), 0.045)',
+              border: '1px solid var(--line)',
+              color: 'var(--text-primary)',
+              fontSize: '13.5px',
+              fontWeight: 450,
+              letterSpacing: '-0.005em',
+              transition: 'background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease',
+            }}
+            onFocus={e => {
+              e.currentTarget.style.borderColor = 'rgba(var(--accent-rgb), 0.4)';
+              e.currentTarget.style.boxShadow = '0 0 0 4px rgba(var(--accent-rgb), 0.07)';
+              e.currentTarget.style.background = 'rgba(var(--ink-rgb), 0.06)';
+            }}
+            onBlur={e => {
+              e.currentTarget.style.borderColor = 'var(--line)';
+              e.currentTarget.style.boxShadow = 'none';
+              e.currentTarget.style.background = 'rgba(var(--ink-rgb), 0.045)';
+            }}
+          />
+
+          <div className="fq-search-tail">
+            <div
+              className="fq-atmos-badge"
+              style={{ pointerEvents: 'none' }}
+              title="POWERED BY ORIGIN SOUNDS"
+            >
+              <span>POWERED BY ORIGIN SOUNDS</span>
+            </div>
+
+            <button
+              type="button"
+              className={`fq-search-mic${isListening ? ' is-listening' : ''}`}
+              onClick={() => void handleVoiceSearch()}
+              title={isListening ? 'Stop voice search' : 'Search by voice'}
+              aria-label={isListening ? 'Stop voice search' : 'Search by voice'}
+              aria-pressed={isListening}
+            >
+              <Mic size={15} strokeWidth={2.2} />
+            </button>
+
+            {query && (
+              <button
+                type="button"
+                onClick={() => {
+                  setQuery('');
+                  setResults([]);
+                }}
+                className="fq-icon-btn"
+                style={{ width: '30px', height: '30px' }}
+                title="Clear search"
+                aria-label="Clear search"
+              >
+                <X size={15} />
+              </button>
+            )}
+          </div>
+        </div>
+        {voiceNote && (
+          <div className="fq-voice-note" role="status" aria-live="polite">
+            {voiceNote}
+          </div>
         )}
       </div>
 
@@ -507,9 +579,9 @@ const SearchViewComponent: React.FC<SearchViewProps> = ({
         ) : null
       ) : activeFilter === 'ALL' && topResult ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '26px' }}>
-          <div className="search-grid-hero" style={{ display: 'grid', gridTemplateColumns: 'minmax(260px, 320px) 1fr', gap: '26px', alignItems: 'start' }}>
+          <div className="search-grid-hero" style={{ display: 'grid', gridTemplateColumns: 'minmax(240px, 300px) minmax(0, 1fr)', gap: '26px', alignItems: 'start' }}>
             {/* Top result */}
-            <section style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <section style={{ display: 'flex', flexDirection: 'column', gap: '12px', minWidth: 0 }}>
               <h2 className="fq-kicker" style={{ color: 'var(--text-muted)' }}>Top result</h2>
               <div
                 onClick={() => handlePlayFromSearch(topResult)}
@@ -569,7 +641,7 @@ const SearchViewComponent: React.FC<SearchViewProps> = ({
             </section>
 
             {/* Quick songs */}
-            <section style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <section style={{ display: 'flex', flexDirection: 'column', gap: '12px', minWidth: 0 }}>
               <h2 className="fq-kicker" style={{ color: 'var(--text-muted)' }}>Songs</h2>
               <div className="fq-table">
                 {results.slice(0, 4).map((track, idx) => renderTrackItem(track, idx, results))}

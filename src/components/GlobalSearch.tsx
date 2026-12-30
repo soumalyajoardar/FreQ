@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Search, ArrowRight, Play, User, Headphones, Volume2, Tv, ChevronDown, Check } from 'lucide-react';
+import { Search, ArrowRight, Play, User, Headphones, Volume2, Tv, ChevronDown, Check, Mic } from 'lucide-react';
 import { MediaTrack } from '../types';
 import { ytMusicService } from '../services/ytmusic';
 import { audioEngine } from '../services/audioEngine';
+import { startVoiceSearch, VoiceSearchSession } from '../services/voiceSearch';
 import { SquareArt } from './SquareArt';
 import { VirtualCableSetup } from './VirtualCableSetup';
 import { useExitTransition } from './useExitTransition';
@@ -30,9 +31,29 @@ export const GlobalSearch: React.FC<GlobalSearchProps> = React.memo(({
   const [outputDevices, setOutputDevices] = useState<MediaDeviceInfo[]>([]);
   const [outputId, setOutputId] = useState(() => audioEngine.getOutputDeviceId());
   const [dualOutput, setDualOutput] = useState(() => audioEngine.isDualOutputEnabled());
+  const [isListening, setIsListening] = useState(false);
+  const [voiceNote, setVoiceNote] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const searchFormRef = useRef<HTMLFormElement>(null);
   const outputRef = useRef<HTMLDivElement>(null);
+  const voiceSessionRef = useRef<VoiceSearchSession | null>(null);
+  const voiceNoteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      voiceSessionRef.current?.cancel();
+      if (voiceNoteTimerRef.current) clearTimeout(voiceNoteTimerRef.current);
+    };
+  }, []);
+
+  const showVoiceNote = (msg: string) => {
+    setVoiceNote(msg);
+    if (voiceNoteTimerRef.current) clearTimeout(voiceNoteTimerRef.current);
+    voiceNoteTimerRef.current = setTimeout(() => {
+      setVoiceNote(null);
+      voiceNoteTimerRef.current = null;
+    }, 4000);
+  };
 
   const refreshOutputs = async () => {
     const devices = await audioEngine.listOutputDevices();
@@ -176,6 +197,30 @@ export const GlobalSearch: React.FC<GlobalSearchProps> = React.memo(({
     onSearchSubmit(q);
   };
 
+  const handleVoiceSearch = async () => {
+    if (isListening) {
+      voiceSessionRef.current?.cancel();
+      voiceSessionRef.current = null;
+      setIsListening(false);
+      return;
+    }
+    setOpen(false);
+    setVoiceNote(null);
+    setIsListening(true);
+    const session = startVoiceSearch({
+      onInterim: text => setQuery(text),
+    });
+    voiceSessionRef.current = session;
+    const res = await session.done;
+    if (voiceSessionRef.current === session) voiceSessionRef.current = null;
+    setIsListening(false);
+    if (res.text) {
+      submit(res.text);
+    } else if (!res.cancelled && res.error) {
+      showVoiceNote(res.error);
+    }
+  };
+
   const artists = Array.from(
     tracks.reduce((map, t) => {
       const name = (t.artist || '').trim();
@@ -204,7 +249,7 @@ export const GlobalSearch: React.FC<GlobalSearchProps> = React.memo(({
           ref={inputRef}
           type="text"
           value={query}
-          placeholder={placeholder}
+          placeholder={isListening ? 'Listening… speak a song or artist' : placeholder}
           onChange={e => {
             setQuery(e.target.value);
             setOpen(true);
@@ -212,6 +257,11 @@ export const GlobalSearch: React.FC<GlobalSearchProps> = React.memo(({
           onFocus={() => setOpen(true)}
           onKeyDown={e => {
             if (e.key === 'Escape') {
+              if (isListening) {
+                voiceSessionRef.current?.cancel();
+                setIsListening(false);
+                return;
+              }
               setOpen(false);
               (e.target as HTMLInputElement).blur();
             }
@@ -224,10 +274,26 @@ export const GlobalSearch: React.FC<GlobalSearchProps> = React.memo(({
           <span className="fq-atmos-badge" style={{ height: '24px', pointerEvents: 'none' }} title="POWERED BY ORIGIN SOUNDS">
             <span>POWERED BY ORIGIN SOUNDS</span>
           </span>
+          <button
+            type="button"
+            className={`fq-search-mic${isListening ? ' is-listening' : ''}`}
+            onClick={() => void handleVoiceSearch()}
+            title={isListening ? 'Stop voice search' : 'Search by voice'}
+            aria-label={isListening ? 'Stop voice search' : 'Search by voice'}
+            aria-pressed={isListening}
+          >
+            <Mic size={15} strokeWidth={2.2} />
+          </button>
           <button type="submit" className="fq-search-go" title="Search">
             <ArrowRight size={16} strokeWidth={2.4} />
           </button>
         </div>
+
+        {voiceNote && (
+          <div className="fq-voice-note fq-voice-note-float" role="status" aria-live="polite">
+            {voiceNote}
+          </div>
+        )}
 
         {anim.visible && (
           <div

@@ -111,10 +111,6 @@ class AudioEngine {
   private eqGains: number[] = [0, 0, 0, 0, 0];
   // Stereo balance (-1 left … +1 right). Center-forced in Normal.
   private balance: number = 0;
-  // Speaker group channel (party devices acting as stereo speakers).
-  // Overrides balance entirely: 'left'/'right' hard-pan via the panner,
-  // 'full' leaves the normal balance behavior untouched.
-  private speakerChannelOverride: 'left' | 'right' | 'full' | null = null;
   // Auto volume leveling on/off. Bypassed in Normal.
   private autoLevel: boolean = false;
   // Per-track volume trim in dB (normalization). Ignored in Normal.
@@ -140,10 +136,6 @@ class AudioEngine {
   // Smooth timeline clock (~4-5 Hz) — smooth enough for scrubber and timers
   // while cutting React reconciliation passes and main thread work by 60%.
   private clockId: number | null = null;
-  private syncRateMultiplier: number = 1.0;
-  private syncRateTarget: number = 1.0;
-  private outputLatencySmoothed: number = 0;
-  private targetSyncTime: { hostSec: number; timestamp: number } | null = null;
 
   private emitTime() {
     // Never publish time/duration while a stream is still being preloaded or
@@ -156,19 +148,6 @@ class AudioEngine {
     const dur = isFiniteDur ? rawDur : (this.currentTrack?.durationSeconds || 0);
     if (isFiniteDur && this.currentTrack && Math.abs((this.currentTrack.durationSeconds || 0) - rawDur) >= 1) {
       this.currentTrack.durationSeconds = Math.round(rawDur);
-    }
-
-    // Phase lock check: when nudging playback rate for Listen Together,
-    // smoothly revert to 1.0x as soon as guest reaches phase sync (within 20ms)
-    this.stepSyncRate();
-    if (this.syncRateMultiplier !== 1.0 && this.targetSyncTime) {
-      const elapsed = (Date.now() - this.targetSyncTime.timestamp) / 1000;
-      const expectedHostPos = this.targetSyncTime.hostSec + elapsed;
-      const curDiff = expectedHostPos - pos;
-      if (Math.abs(curDiff) <= 0.02) {
-        this.setSyncRateMultiplier(1.0);
-        this.targetSyncTime = null;
-      }
     }
 
     this.onTimeUpdateListeners.forEach(cb => cb(pos, dur));
@@ -684,10 +663,6 @@ class AudioEngine {
     const expectedDurationSec = track?.durationSeconds;
     const audio = this.audio;
     this.currentTrack = track;
-    this.targetSyncTime = null;
-    this.syncRateMultiplier = 1.0;
-    this.syncRateTarget = 1.0;
-    this.applySyncPitchHandling();
     this.preloadHoldingSource = true;
 
     return new Promise<void>((resolve, reject) => {
@@ -811,9 +786,6 @@ class AudioEngine {
 
     try {
       this.currentTrack = track;
-      this.targetSyncTime = null;
-      this.syncRateMultiplier = 1.0;
-      this.syncRateTarget = 1.0;
       this.preloadHoldingSource = false;
       this.audio.preload = 'auto';
       this.audio.src = streamUrl;
@@ -857,77 +829,6 @@ class AudioEngine {
     }
   }
 
-  public setSyncRateMultiplier(multiplier: number) {
-    const clamped = Math.max(0.85, Math.min(1.15, multiplier));
-    this.syncRateTarget = Math.abs(clamped - 1.0) < 0.0005 ? 1.0 : clamped;
-    this.applySyncPitchHandling();
-    if (this.syncRateTarget === 1.0) {
-      // Stop, pause, snap or explicit seek: return to natural 1.0x at once.
-      this.syncRateMultiplier = 1.0;
-      this.targetSyncTime = null;
-      this.applySyncPitchHandling();
-      this.updateEffectivePlaybackRate();
-      return;
-    }
-    // Ease toward the new tempo on clock ticks instead of jumping.
-    this.stepSyncRate();
-  }
-
-  /** Smoothly slew the active sync rate toward its target. */
-  private stepSyncRate() {
-    if (this.syncRateMultiplier === this.syncRateTarget) return;
-    const delta = this.syncRateTarget - this.syncRateMultiplier;
-    const maxStep = 0.0011;
-    this.syncRateMultiplier += Math.max(-maxStep, Math.min(maxStep, delta));
-    if (Math.abs(this.syncRateTarget - this.syncRateMultiplier) < 0.00015) {
-      this.syncRateMultiplier = this.syncRateTarget;
-    }
-    this.applySyncPitchHandling();
-    this.updateEffectivePlaybackRate();
-  }
-
-  /**
-   * Pitch-preserving time-stretch is what made sync trims sound warbly on
-   * guests. While a small sync trim is active use plain resampling instead
-   * (max ±1%, imperceptible pitch movement); restore the mode's normal pitch
-   * handling as soon as the trim returns to 1.0x.
-   */
-  private applySyncPitchHandling() {
-    const audioEl = this.audio as any;
-    const trimming =
-      Math.abs(this.syncRateMultiplier - 1.0) > 0.0005 ||
-      Math.abs(this.syncRateTarget - 1.0) > 0.0005;
-    const effectiveMode: AudioMode = this.hyperBypass ? 'NORMAL' : this.audioMode;
-    const preserve = effectiveMode === 'NORMAL' && !trimming;
-    if ('preservesPitch' in audioEl && audioEl.preservesPitch !== preserve) audioEl.preservesPitch = preserve;
-    if ('mozPreservesPitch' in audioEl && audioEl.mozPreservesPitch !== preserve) audioEl.mozPreservesPitch = preserve;
-  }
-
-  public getSyncRateMultiplier(): number {
-    return this.syncRateMultiplier;
-  }
-
-  /** Estimated audio output latency (seconds) for aligning audible sound. */
-  public getOutputLatencySec(): number {
-    try {
-      const ctx: any = this.audioCtx;
-      if (ctx) {
-        const out =
-          typeof ctx.outputLatency === 'number' && Number.isFinite(ctx.outputLatency) && ctx.outputLatency > 0
-            ? ctx.outputLatency
-            : typeof ctx.baseLatency === 'number' && Number.isFinite(ctx.baseLatency)
-              ? ctx.baseLatency
-              : 0;
-        const clamped = Math.max(0, Math.min(0.25, out));
-        this.outputLatencySmoothed = this.outputLatencySmoothed > 0
-          ? this.outputLatencySmoothed * 0.8 + clamped * 0.2
-          : clamped;
-        return this.outputLatencySmoothed;
-      }
-    } catch {}
-    return 0;
-  }
-
   public updateEffectivePlaybackRate() {
     let base = 1.0;
     if (!this.hyperBypass) {
@@ -935,63 +836,22 @@ class AudioEngine {
       else if (this.audioMode === 'NIGHTCORE') base = this.nightcoreRate;
     }
 
-    const targetRate = base * this.syncRateMultiplier;
-    if (Math.abs(this.audio.playbackRate - targetRate) > 0.0003) {
-      this.audio.playbackRate = targetRate;
+    if (Math.abs(this.audio.playbackRate - base) > 0.0003) {
+      this.audio.playbackRate = base;
     }
   }
 
-  // Smooth, glitch-free drift correction for Listen Together parties (clock-synced).
-  // Two policies:
-  //  - tight (speaker group): snap only past 0.4 s, then hold alignment with a
-  //    gently slewed, pitch-safe resampling trim (max ±1%) using hysteresis so
-  //    the rate never chatters. Pitch preservation is bypassed while trimming so
-  //    Chromium never runs its time-stretch (the source of the warbly artifacts).
-  //  - loose (normal Listen Together): never touch tempo; tolerate up to 2.5 s
-  //    of drift and only re-align with a soft seek when further apart than that.
-  public syncDrift(targetSec: number, isExplicitSeek: boolean = false, tight: boolean = false) {
+  // Glitch-free drift correction for Listen Together parties (clock-synced).
+  // Never touches tempo; tolerates up to 2.5 s of drift and only re-aligns with
+  // a soft seek when further apart than that (or on an explicit host event).
+  public syncDrift(targetSec: number, isExplicitSeek: boolean = false) {
     if (isNaN(targetSec) || !this.audio.src) return;
     const current = this.audio.currentTime || 0;
     const diff = targetSec - current; // positive: this device is behind the host
 
-    if (!tight) {
-      if (this.syncRateMultiplier !== 1.0 || this.syncRateTarget !== 1.0) {
-        this.setSyncRateMultiplier(1.0);
-      }
-      this.targetSyncTime = null;
-      if (isExplicitSeek || Math.abs(diff) > 2.5) {
-        this.syncSoftSeek(targetSec);
-      }
-      return;
-    }
-
-    // Battery/network hiccup-sized offset: snap once (softened by a micro-fade),
-    // then hold natural 1.0x tempo.
-    if (isExplicitSeek || Math.abs(diff) > 0.4) {
+    if (isExplicitSeek || Math.abs(diff) > 2.5) {
       this.syncSoftSeek(targetSec);
-      this.setSyncRateMultiplier(1.0);
-      this.targetSyncTime = null;
-      return;
     }
-
-    // Hysteresis deadband: only start trimming past 35 ms, and release once
-    // within 12 ms of the host. Prevents constant rate toggling from jitter.
-    const absDiff = Math.abs(diff);
-    const trimming = this.syncRateTarget !== 1.0;
-    if (absDiff <= (trimming ? 0.012 : 0.035)) {
-      if (trimming) this.setSyncRateMultiplier(1.0);
-      this.targetSyncTime = null;
-      return;
-    }
-
-    // Keep tracking the moving host clock so the correction stays accurate
-    // between sync ticks.
-    this.targetSyncTime = { hostSec: targetSec, timestamp: Date.now() };
-
-    // Gentle proportional trim capped at ±1%: enough to erase typical speaker
-    // clock drift smoothly without an audible tempo or pitch change.
-    const trim = Math.max(-0.01, Math.min(0.01, diff * 0.25));
-    this.setSyncRateMultiplier(1.0 + trim);
   }
 
   /** Seek for sync corrections with a short gain fade so it never clicks. */
@@ -1039,7 +899,6 @@ class AudioEngine {
   }
 
   public pause() {
-    this.targetSyncTime = null;
     this.audio.pause();
   }
 
@@ -1499,14 +1358,6 @@ class AudioEngine {
     return this.balance;
   }
 
-  /** Party speaker assignment: hard L/R pan (overrides balance) or null to clear. */
-  public setSpeakerChannel(channel: 'left' | 'right' | 'full' | null) {
-    const next = channel === 'left' || channel === 'right' ? channel : null;
-    if (this.speakerChannelOverride === next) return;
-    this.speakerChannelOverride = next;
-    this.applyBalance();
-  }
-
   // Auto volume leveling. Bypassed in Normal.
   public setAutoLevel(on: boolean) {
     const next = !!on;
@@ -1625,7 +1476,7 @@ class AudioEngine {
   // Stereo balance. Normal forces center (pure).
   private applyBalance() {
     if (!this.audioCtx || !this.panNode) return;
-    const pan = this.speakerChannelOverride === 'left' ? -1 : this.speakerChannelOverride === 'right' ? 1 : (this.hyperBypass || this.audioMode === 'NORMAL') ? 0 : Math.min(1, Math.max(-1, this.balance));
+    const pan = (this.hyperBypass || this.audioMode === 'NORMAL') ? 0 : Math.min(1, Math.max(-1, this.balance));
     this.panNode.pan.setTargetAtTime(pan, this.audioCtx.currentTime, 0.05);
   }
 
@@ -1742,9 +1593,6 @@ class AudioEngine {
       if (this.wetGainNode) this.wetGainNode.gain.value = 0.0;
       this.applyBass();
     }
-    // An active listen-together trim overrides pitch preservation so trims
-    // stay clean resampling rather than time-stretch.
-    this.applySyncPitchHandling();
     // Tone stack and studio enhancements
     this.applyStereoAndHd();
     this.applyEq();
@@ -1849,6 +1697,25 @@ class AudioEngine {
 
   public isPaused(): boolean {
     return this.audio.paused;
+  }
+
+  public isBuffering(): boolean {
+    const a = this.audio;
+    if (a.paused) return false;
+    if (a.seeking) return true;
+    if (a.readyState >= 3) return false;
+    // readyState 2 (HAVE_CURRENT_DATA) is normal while streaming and playing;
+    // only report buffering when playback is actually about to stall.
+    try {
+      const t = a.currentTime || 0;
+      const ranges = a.buffered;
+      for (let i = 0; i < ranges.length; i++) {
+        if (t >= ranges.start(i) && t <= ranges.end(i)) {
+          return ranges.end(i) - t < 1.0;
+        }
+      }
+    } catch {}
+    return a.readyState < 2;
   }
 }
 

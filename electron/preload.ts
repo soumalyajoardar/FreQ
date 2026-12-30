@@ -27,6 +27,14 @@ export interface JumpListTrack {
   artist: string;
 }
 
+export interface DiscoveredLanRoom {
+  code: string;
+  hostName: string;
+  ip: string;
+  port: number;
+  lanOnly?: boolean;
+}
+
 export interface DesktopLaunchAction {
   type: 'mini' | 'palette' | 'view' | 'play';
   view?: string;
@@ -92,6 +100,8 @@ export interface ElectronAPI {
   invalidateStreamUrl: (videoId: string) => Promise<void>;
   downloadTrack: (videoId: string) => Promise<{ path: string; sizeBytes: number; fromCache: boolean }>;
   pickLocalAudio: () => Promise<Array<{ path: string; sizeBytes: number; originalName: string; title?: string; artist?: string; durationMs?: number }>>;
+  startVoiceSearch: () => Promise<{ text: string; cancelled?: boolean; error?: string }>;
+  cancelVoiceSearch: () => Promise<{ ok: boolean }>;
   routeAppToDevice?: (deviceName: string) => Promise<{ ok: boolean; error?: string }>;
   installVbCable?: () => Promise<{ ok: boolean; error?: string }>;
   onVbCableProgress?: (callback: (data: { phase: string; pct?: number }) => void) => () => void;
@@ -132,9 +142,15 @@ export interface ElectronAPI {
   setColorMode: (mode: 'dark' | 'light' | 'auto') => Promise<'dark' | 'light'>;
   onSystemThemeChange: (callback: (resolved: 'dark' | 'light') => void) => () => void;
   openDevTools: () => Promise<boolean>;
-  lanHostStart: () => Promise<{ ok: boolean; port: number; addresses: string[] }>;
+  lanHostStart: (meta?: { code?: string; hostName?: string; lanOnly?: boolean }) => Promise<{ ok: boolean; port: number; addresses: string[] }>;
+  lanHostUpdateMeta: (meta: { code?: string; hostName?: string; lanOnly?: boolean }) => Promise<{ ok: boolean }>;
   lanHostSend: (json: string) => Promise<void>;
   lanHostStop: () => Promise<void>;
+  lanDiscover: (timeoutMs?: number) => Promise<DiscoveredLanRoom[]>;
+  googleAuthStatus?: () => Promise<{ signedIn: boolean; profile: { email: string; name: string; picture?: string | null } | null; clientId?: string; error?: string }>;
+  googleAuthSignIn?: (opts: { clientId: string; clientSecret?: string }) => Promise<{ signedIn: boolean; profile?: { email: string; name: string; picture?: string | null } | null; error?: string }>;
+  googleAuthGetToken?: () => Promise<{ accessToken: string | null; error?: string }>;
+  googleAuthSignOut?: () => Promise<{ ok: boolean }>;
   onLanHostMessage: (callback: (json: string) => void) => () => void;
   onLanHostClients: (callback: (count: number) => void) => () => void;
 }
@@ -210,6 +226,8 @@ const api: ElectronAPI = {
   invalidateStreamUrl: (videoId: string) => ipcRenderer.invoke('invalidate-stream', videoId),
   downloadTrack: (videoId: string) => ipcRenderer.invoke('download-track', videoId),
   pickLocalAudio: () => ipcRenderer.invoke('pick-local-audio'),
+  startVoiceSearch: () => ipcRenderer.invoke('voice-search-start'),
+  cancelVoiceSearch: () => ipcRenderer.invoke('voice-search-cancel'),
   routeAppToDevice: (deviceName: string) => ipcRenderer.invoke('route-app-to-device', deviceName),
   installVbCable: () => ipcRenderer.invoke('install-vbcable'),
   onVbCableProgress: (callback: (data: { phase: string; pct?: number }) => void) => {
@@ -276,9 +294,15 @@ const api: ElectronAPI = {
     };
   },
   openDevTools: () => ipcRenderer.invoke('open-dev-tools'),
-  lanHostStart: () => ipcRenderer.invoke('lan-host-start'),
+  lanHostStart: (meta?: { code?: string; hostName?: string; lanOnly?: boolean }) => ipcRenderer.invoke('lan-host-start', meta),
+  lanHostUpdateMeta: (meta: { code?: string; hostName?: string; lanOnly?: boolean }) => ipcRenderer.invoke('lan-host-update-meta', meta),
   lanHostSend: (json: string) => ipcRenderer.invoke('lan-host-send', json),
   lanHostStop: () => ipcRenderer.invoke('lan-host-stop'),
+  lanDiscover: (timeoutMs = 1400) => ipcRenderer.invoke('lan-discover', timeoutMs),
+  googleAuthStatus: () => ipcRenderer.invoke('google-auth-status'),
+  googleAuthSignIn: (opts: { clientId: string; clientSecret?: string }) => ipcRenderer.invoke('google-auth-sign-in', opts),
+  googleAuthGetToken: () => ipcRenderer.invoke('google-auth-get-token'),
+  googleAuthSignOut: () => ipcRenderer.invoke('google-auth-sign-out'),
   onLanHostMessage: (callback: (json: string) => void) => {
     const subscription = (_event: any, json: string) => callback(json);
     ipcRenderer.on('lan-host-message', subscription);

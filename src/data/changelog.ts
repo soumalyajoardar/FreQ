@@ -13,6 +13,18 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    version: '4.2.8',
+    date: '2026-12-30',
+    title: 'Voice search, Google Drive sync, unavailable-song reasons & multi-resolution UI polish',
+    items: [
+      'Voice recognition search: speak a song or artist right from the top bar or Search page using built-in offline Windows Speech Recognition (with Web Speech fallback).',
+      'Plain-English unavailable song reasons: when a track cannot play, FreQ explains why JioSaavn or yt-dlp extraction failed in simple words instead of showing a generic error.',
+      'Optional Google Account & Drive sync: sign in via PKCE loopback OAuth in Settings -> Google Account & Sync to merge liked songs, playlists, and followed artists into a hidden freq_library.json file in your own Google Drive app folder ($0 server storage; bring your own Google Cloud Desktop OAuth Client ID).',
+      'Multi-resolution layout & overlap fixes across 1024x700, 1280x720, and 1440x900: softened corner seasonal props behind glass/dock controls so nothing is obscured, refactored the Home hero banner to prevent text-collage collision, fixed Search row overflow at 1024px, replaced the duplicate select dropdown arrow with a single SVG chevron, widened Custom themes cards to stop title truncation, boosted Light-mode top-bar output pill contrast, and removed the unnecessary YOUR LIBRARY sidebar scrollbar.',
+      'FreQ Android v4.2.8 ships in the same GitHub release (FreQ-Android-4.2.8.apk).',
+    ],
+  },
+  {
     version: '4.2.7',
     date: '2026-12-28',
     title: 'YouTube Music RDAMVM autoplay, language matching, playlist wrap & UI polish',

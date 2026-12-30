@@ -86,8 +86,23 @@ class PlaybackManager {
       this.sourceCache.delete(track.id);
     }
     const resolved = await this.resolver.resolve(track, opts);
-    if (resolved.kind !== 'unavailable') this.writeCache(track.id, resolved);
+    if (resolved.kind !== 'unavailable') {
+      this.unavailableReasons.delete(track.id);
+      this.writeCache(track.id, resolved);
+    } else if (resolved.reason) {
+      this.unavailableReasons.set(track.id, resolved.reason);
+      if (this.unavailableReasons.size > 120) {
+        const oldest = this.unavailableReasons.keys().next().value;
+        if (oldest) this.unavailableReasons.delete(oldest);
+      }
+    }
     return resolved;
+  }
+
+  private unavailableReasons = new Map<string, string>();
+
+  getLastUnavailableReason(trackId: string): string | null {
+    return trackId ? this.unavailableReasons.get(trackId) ?? null : null;
   }
 
   /** Evicts a poisoned URL (expired/blocked) so the next attempt re-extracts. */

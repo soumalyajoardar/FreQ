@@ -18,11 +18,13 @@ import { autoUpdater } from 'electron-updater';
 import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
-import { execFile, spawn } from 'child_process';
+import { ChildProcess, execFile, spawn } from 'child_process';
 import { pathToFileURL } from 'url';
 import { promisify } from 'util';
 import { discordRpcManager, DiscordActivityPayload } from './discordRpc';
 import os from 'os';
+import http from 'http';
+import dgram from 'dgram';
 import { WebSocketServer } from 'ws';
 
 const execFileAsync = promisify(execFile);
@@ -1600,6 +1602,8 @@ app.on('before-quit', event => {
 
 app.on('will-quit', () => {
   log('app will-quit fired');
+  killActiveVoiceProc();
+  stopLanBeacon();
   try {
     globalShortcut.unregisterAll();
   } catch {}
@@ -1771,8 +1775,119 @@ ipcMain.handle('open-dev-tools', (event) => {
 // Listen Together normally relays through a public MQTT broker. When this PC
 // hosts the party, the renderer starts this tiny WebSocket relay on the LAN so
 // phones on the same Wi-Fi get sub-10 ms sync ticks instead of internet RTT.
+const LAN_DISCOVERY_PORT = 38769;
+const LAN_DISCOVER_PROBE = 'FREQ_DISCOVER_V1';
 let lanPartyServer: any = null;
 let lanPartyPort = 0;
+let lanBeaconSocket: dgram.Socket | null = null;
+let lanBeaconTimer: ReturnType<typeof setInterval> | null = null;
+let lanHostMeta: { code: string; hostName: string; lanOnly: boolean } = {
+  code: '',
+  hostName: 'FreQ Host',
+  lanOnly: false,
+};
+
+function lanBroadcastTargets(): string[] {
+  const targets = new Set<string>();
+  try {
+    const nets = os.networkInterfaces();
+    for (const addrs of Object.values(nets)) {
+      for (const info of addrs || []) {
+        const fam = (info as any).family;
+        if (fam !== 'IPv4' && fam !== 4) continue;
+        if ((info as any).internal) continue;
+        const ip = String((info as any).address || '');
+        const mask = String((info as any).netmask || '');
+        if (!ip || ip.startsWith('169.254.')) continue;
+        const ipParts = ip.split('.').map(Number);
+        const maskParts = mask.split('.').map(Number);
+        if (ipParts.length === 4 && maskParts.length === 4 && ipParts.every(Number.isFinite) && maskParts.every(Number.isFinite)) {
+          const bcast = ipParts.map((p, i) => (p | (~maskParts[i] & 255))).join('.');
+          targets.add(bcast);
+        }
+      }
+    }
+  } catch {}
+  targets.add('255.255.255.255');
+  return Array.from(targets);
+}
+
+function buildLanBeaconPayload(): Buffer {
+  const addrs = lanPartyAddresses();
+  return Buffer.from(
+    JSON.stringify({
+      type: 'FREQ_HOST',
+      code: lanHostMeta.code || '',
+      hostName: lanHostMeta.hostName || 'FreQ Host',
+      ip: addrs[0] || '',
+      port: lanPartyPort,
+      lanOnly: !!lanHostMeta.lanOnly,
+    }),
+    'utf8',
+  );
+}
+
+function stopLanBeacon() {
+  if (lanBeaconTimer) {
+    clearInterval(lanBeaconTimer);
+    lanBeaconTimer = null;
+  }
+  const sock = lanBeaconSocket;
+  lanBeaconSocket = null;
+  if (sock) {
+    try { sock.close(); } catch {}
+  }
+}
+
+function startLanBeacon() {
+  stopLanBeacon();
+  if (!lanPartyPort) return;
+  let sock: dgram.Socket;
+  try {
+    sock = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+  } catch {
+    return;
+  }
+  lanBeaconSocket = sock;
+
+  const sendBeacon = () => {
+    if (!lanPartyServer || !lanPartyPort || lanBeaconSocket !== sock) return;
+    const data = buildLanBeaconPayload();
+    for (const target of lanBroadcastTargets()) {
+      try {
+        sock.send(data, 0, data.length, LAN_DISCOVERY_PORT, target);
+      } catch {}
+    }
+  };
+
+  sock.on('message', (msg, rinfo) => {
+    if (!lanPartyServer || !lanPartyPort) return;
+    const text = msg.toString('utf8').trim();
+    if (text.startsWith(LAN_DISCOVER_PROBE)) {
+      const reply = buildLanBeaconPayload();
+      try {
+        sock.send(reply, 0, reply.length, rinfo.port, rinfo.address);
+      } catch {}
+    }
+  });
+  sock.on('error', () => {});
+
+  const begin = () => {
+    try { sock.setBroadcast(true); } catch {}
+    sendBeacon();
+    lanBeaconTimer = setInterval(sendBeacon, 1500);
+  };
+
+  try {
+    sock.bind(LAN_DISCOVERY_PORT, () => begin());
+  } catch {
+    try {
+      sock.bind(0, () => begin());
+    } catch {
+      stopLanBeacon();
+    }
+  }
+}
 
 function lanPartyAddresses(): string[] {
   const found: Array<{ ip: string; score: number }> = [];
@@ -1790,6 +1905,8 @@ function lanPartyAddresses(): string[] {
         else if (ip.startsWith('10.')) score = 10;
         else if (/^172\.(1[6-9]|2\d|3[01])\./.test(ip)) score = 20;
         if (/vethernet|wsl|hyper-v|virtualbox|vmware|docker|tailscale|zerotier|loopback/i.test(name || '')) score += 40;
+        // On a dual-homed PC, guests almost always arrive over Wi-Fi/hotspot.
+        if (/wi-fi|wifi|wlan|wireless/i.test(name || '')) score -= 15;
         found.push({ ip, score });
       }
     }
@@ -1813,8 +1930,16 @@ function lanNotifyClients() {
   } catch {}
 }
 
-ipcMain.handle('lan-host-start', async () => {
+ipcMain.handle('lan-host-start', async (_event, meta?: { code?: string; hostName?: string; lanOnly?: boolean }) => {
+  if (meta && typeof meta === 'object') {
+    lanHostMeta = {
+      code: String(meta.code || '').trim(),
+      hostName: String(meta.hostName || 'FreQ Host').trim() || 'FreQ Host',
+      lanOnly: !!meta.lanOnly,
+    };
+  }
   if (lanPartyServer) {
+    startLanBeacon();
     return { ok: true, port: lanPartyPort, addresses: lanPartyAddresses() };
   }
   const tryPort = (port: number) =>
@@ -1833,21 +1958,56 @@ ipcMain.handle('lan-host-start', async () => {
         lanPartyServer = wss;
         const addr = wss.address?.();
         lanPartyPort = addr && typeof addr === 'object' ? addr.port : port;
-        wss.on('connection', (ws: any) => {
+        wss.on('connection', (ws: any, req: any) => {
+          // Disable Nagle's algorithm so sub-10 ms sync ticks go out immediately.
+          try { req?.socket?.setNoDelay?.(true); } catch {}
+          try { ws?._socket?.setNoDelay?.(true); } catch {}
           ws.isAlive = true;
           ws.on('pong', () => { ws.isAlive = true; });
+          // Reap half-open zombie clients (sleeping phone, closed lid) that
+          // would otherwise inflate the client count gating fast ticks.
+          const hbTimer = setInterval(() => {
+            if (ws.readyState !== 1) return;
+            if (!ws.isAlive) {
+              try { ws.terminate(); } catch {}
+              return;
+            }
+            ws.isAlive = false;
+            try { ws.ping(); } catch {}
+          }, 20000);
           ws.on('message', (data: any) => {
             try {
               const text = typeof data === 'string' ? data : data.toString('utf8');
               if (!text || text.length > 256 * 1024) return;
+              // Answer clock pings right here with t1/t2 stamped at the socket:
+              // no renderer IPC hops polluting the guest's RTT/offset estimate,
+              // and the pong goes only to the asker (publish() broadcasts).
+              try {
+                const obj = JSON.parse(text);
+                if (obj?.type === 'TIME_PING' && typeof obj.pingId === 'string') {
+                  const t1 = Date.now();
+                  const t2 = Date.now();
+                  ws.send(JSON.stringify({
+                    type: 'TIME_PONG',
+                    pingId: obj.pingId,
+                    t0: obj.t0,
+                    t1,
+                    t2,
+                    timestamp: t2,
+                    senderId: 'lan-host',
+                  }));
+                  return;
+                }
+              } catch {}
               if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('lan-host-message', text);
             } catch {}
           });
-          ws.on('close', () => lanNotifyClients());
+          ws.on('close', () => { clearInterval(hbTimer); lanNotifyClients(); });
           ws.on('error', () => {});
           lanNotifyClients();
         });
         wss.on('error', () => {});
+        startLanBeacon();
         resolve({ ok: true });
       });
       wss.once('error', () => {
@@ -1862,6 +2022,124 @@ ipcMain.handle('lan-host-start', async () => {
     if (res.ok) return { ok: true, port: lanPartyPort, addresses: lanPartyAddresses() };
   }
   return { ok: false, addresses: [] };
+});
+
+ipcMain.handle('lan-host-update-meta', (_event, meta?: { code?: string; hostName?: string; lanOnly?: boolean }) => {
+  if (meta && typeof meta === 'object') {
+    if (typeof meta.code === 'string' && meta.code.trim()) lanHostMeta.code = meta.code.trim();
+    if (typeof meta.hostName === 'string' && meta.hostName.trim()) lanHostMeta.hostName = meta.hostName.trim();
+    if (typeof meta.lanOnly === 'boolean') lanHostMeta.lanOnly = meta.lanOnly;
+  }
+  return { ok: true };
+});
+
+ipcMain.handle('lan-discover', async (_event, timeoutMs = 1400) => {
+  const waitMs = Math.max(500, Math.min(4000, Number(timeoutMs) || 1400));
+  const myAddrs = new Set(lanPartyAddresses());
+  const seen = new Set<string>();
+  const rooms: Array<{ code: string; hostName: string; ip: string; port: number; lanOnly: boolean }> = [];
+
+  await new Promise<void>((resolve) => {
+    let sock: dgram.Socket;
+    try {
+      sock = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+    } catch {
+      resolve();
+      return;
+    }
+    let finished = false;
+    let probeTimer: ReturnType<typeof setInterval> | null = null;
+    let sweepTimer: ReturnType<typeof setTimeout> | null = null;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      if (probeTimer) clearInterval(probeTimer);
+      if (sweepTimer) clearTimeout(sweepTimer);
+      try { sock.close(); } catch {}
+      resolve();
+    };
+    const timer = setTimeout(finish, waitMs);
+
+    sock.on('message', (msg, rinfo) => {
+      try {
+        const text = msg.toString('utf8').trim();
+        if (!text.startsWith('{')) return;
+        const obj = JSON.parse(text);
+        if (obj?.type !== 'FREQ_HOST') return;
+        const port = Number(obj?.port) || 0;
+        if (port <= 0) return;
+        // Prefer the packet source: reachable by definition, unlike a payload
+        // IP the host picked from a possibly-different interface.
+        const ip = (typeof rinfo.address === 'string' && rinfo.address) ? rinfo.address : (typeof obj?.ip === 'string' && obj.ip.trim()) ? obj.ip.trim() : '';
+        if (!ip) return;
+        if (lanPartyServer && port === lanPartyPort && myAddrs.has(ip)) return;
+        const code = String(obj?.code || '').trim();
+        const key = `${code}@${ip}:${port}`;
+        if (seen.has(key)) return;
+        seen.add(key);
+        rooms.push({
+          code,
+          hostName: String(obj?.hostName || 'FreQ Host').trim() || 'FreQ Host',
+          ip,
+          port,
+          lanOnly: !!obj?.lanOnly,
+        });
+      } catch {}
+    });
+    sock.on('error', finish);
+
+    const probe = () => {
+      try { sock.setBroadcast(true); } catch {}
+      const data = Buffer.from(LAN_DISCOVER_PROBE, 'utf8');
+      for (const target of lanBroadcastTargets()) {
+        try { sock.send(data, 0, data.length, LAN_DISCOVERY_PORT, target); } catch {}
+      }
+    };
+
+    // Unicast fallback for broadcast-swallowing networks (AP isolation, some
+    // hotspots): probe every host address on our local /24 subnets directly.
+    const sweepUnicast = () => {
+      const data = Buffer.from(LAN_DISCOVER_PROBE, 'utf8');
+      const bases = new Set<string>();
+      try {
+        const nets = os.networkInterfaces();
+        for (const addrs of Object.values(nets)) {
+          for (const info of addrs || []) {
+            const fam = (info as any).family;
+            if (fam !== 'IPv4' && fam !== 4) continue;
+            if ((info as any).internal) continue;
+            const parts = String((info as any).address || '').split('.');
+            if (parts.length === 4) bases.add(`${parts[0]}.${parts[1]}.${parts[2]}`);
+          }
+        }
+      } catch {}
+      let sent = 0;
+      for (const base of bases) {
+        for (let h = 1; h <= 254 && sent < 600; h++) {
+          try { sock.send(data, 0, data.length, LAN_DISCOVERY_PORT, `${base}.${h}`); sent++; } catch {}
+        }
+      }
+    };
+
+    const startProbing = () => {
+      probe();
+      // A single broadcast probe is easily lost (power-save/DTIM): repeat it.
+      probeTimer = setInterval(probe, 250);
+      sweepTimer = setTimeout(() => { if (rooms.length === 0) sweepUnicast(); }, Math.min(1200, Math.floor(waitMs / 2)));
+    };
+
+    try {
+      sock.bind(LAN_DISCOVERY_PORT, startProbing);
+    } catch {
+      try {
+        sock.bind(0, startProbing);
+      } catch {
+        finish();
+      }
+    }
+  });
+  return rooms;
 });
 
 ipcMain.handle('lan-host-send', (_event, json: string) => {
@@ -1879,6 +2157,7 @@ ipcMain.handle('lan-host-send', (_event, json: string) => {
 });
 
 ipcMain.handle('lan-host-stop', () => {
+  stopLanBeacon();
   const srv = lanPartyServer;
   lanPartyServer = null;
   lanPartyPort = 0;
@@ -2382,6 +2661,348 @@ ipcMain.handle('file-exists', async (_event, filePath: string) => {
   } catch {
     return false;
   }
+});
+
+let activeVoiceProc: ChildProcess | null = null;
+let activeVoiceCancelled = false;
+
+function killActiveVoiceProc() {
+  const proc = activeVoiceProc;
+  activeVoiceProc = null;
+  if (!proc) return;
+  try {
+    proc.kill();
+  } catch {}
+}
+
+ipcMain.handle('voice-search-cancel', () => {
+  activeVoiceCancelled = true;
+  killActiveVoiceProc();
+  return { ok: true };
+});
+
+ipcMain.handle('voice-search-start', async () => {
+  if (process.platform !== 'win32') {
+    return { text: '', error: 'Native voice search is only available on Windows.' };
+  }
+  activeVoiceCancelled = false;
+  killActiveVoiceProc();
+  // Local Windows System.Speech works offline without Chromium's Google Speech API key.
+  const psScript = [
+    '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8',
+    'try {',
+    '  Add-Type -AssemblyName System.Speech',
+    '  $rec = New-Object System.Speech.Recognition.SpeechRecognitionEngine',
+    '  $rec.LoadGrammar((New-Object System.Speech.Recognition.DictationGrammar))',
+    '  $rec.InitialSilenceTimeout = [TimeSpan]::FromSeconds(7)',
+    '  $rec.BabbleTimeout = [TimeSpan]::FromSeconds(4)',
+    '  $rec.EndSilenceTimeout = [TimeSpan]::FromSeconds(1.2)',
+    '  $rec.SetInputToDefaultAudioDevice()',
+    '  $res = $rec.Recognize([TimeSpan]::FromSeconds(11))',
+    '  $rec.Dispose()',
+    '  if ($null -ne $res -and -not [string]::IsNullOrWhiteSpace($res.Text)) {',
+    '    Write-Output (@{ text = $res.Text.Trim(); cancelled = $false } | ConvertTo-Json -Compress)',
+    '  } else {',
+    '    Write-Output (@{ text = ""; cancelled = $false; error = "No speech detected. Try again." } | ConvertTo-Json -Compress)',
+    '  }',
+    '} catch {',
+    '  $msg = $_.Exception.Message',
+    '  if ($msg -match "no audio|input device|No input|capture") {',
+    '    $msg = "No microphone was found or microphone access is disabled."',
+    '  }',
+    '  Write-Output (@{ text = ""; error = $msg } | ConvertTo-Json -Compress)',
+    '}',
+  ].join('; ');
+
+  return await new Promise<{ text: string; cancelled?: boolean; error?: string }>((resolve) => {
+    let stdout = '';
+    let settled = false;
+    const finish = (payload: { text: string; cancelled?: boolean; error?: string }) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (activeVoiceProc === child) activeVoiceProc = null;
+      resolve(payload);
+    };
+
+    const child = spawn(
+      'powershell',
+      ['-NoProfile', '-NonInteractive', '-STA', '-Command', psScript],
+      { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+    activeVoiceProc = child;
+
+    const timer = setTimeout(() => {
+      try { child.kill(); } catch {}
+      finish({ text: '', error: 'Voice search timed out. Try again.' });
+    }, 16000);
+
+    child.stdout?.on('data', chunk => {
+      stdout += chunk.toString('utf8');
+    });
+
+    child.on('error', (err) => {
+      finish({ text: '', error: err?.message || 'Could not start voice search.' });
+    });
+
+    child.on('close', () => {
+      if (activeVoiceCancelled) {
+        finish({ text: '', cancelled: true });
+        return;
+      }
+      const line = stdout.trim().split(/\r?\n/).reverse().find(l => l.trim().startsWith('{'));
+      if (!line) {
+        finish({ text: '', error: 'Could not recognize speech. Check microphone settings.' });
+        return;
+      }
+      try {
+        const parsed = JSON.parse(line);
+        finish({
+          text: String(parsed?.text || '').trim(),
+          cancelled: !!parsed?.cancelled,
+          error: parsed?.error ? String(parsed.error) : undefined,
+        });
+      } catch {
+        finish({ text: '', error: 'Could not parse voice search result.' });
+      }
+    });
+  });
+});
+
+// --- Google OAuth 2.0 PKCE + Drive appDataFolder session ---
+// Official RFC 8252 desktop loopback flow: opens the user's real default
+// browser, receives the authorization code on 127.0.0.1:<ephemeral-port>,
+// exchanges it with PKCE (no backend server required), and auto-refreshes.
+const GOOGLE_OAUTH_SCOPE = 'openid email profile https://www.googleapis.com/auth/drive.appdata';
+const GOOGLE_AUTH_ENDPOINT = 'https://accounts.google.com/o/oauth2/v2/auth';
+const GOOGLE_TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token';
+const GOOGLE_USERINFO_ENDPOINT = 'https://www.googleapis.com/oauth2/v3/userinfo';
+let activeOAuthServer: http.Server | null = null;
+
+interface StoredGoogleAuth {
+  clientId: string;
+  clientSecret?: string;
+  accessToken: string;
+  refreshToken?: string;
+  expiresAt: number;
+  profile: { email: string; name: string; picture?: string | null };
+}
+
+function googleAuthPath(): string {
+  return path.join(app.getPath('userData'), 'google-auth.json');
+}
+
+function loadGoogleAuth(): StoredGoogleAuth | null {
+  try {
+    const p = googleAuthPath();
+    if (!fs.existsSync(p)) return null;
+    const data = JSON.parse(fs.readFileSync(p, 'utf8'));
+    if (!data?.clientId || !data?.profile?.email) return null;
+    return data as StoredGoogleAuth;
+  } catch {
+    return null;
+  }
+}
+
+function saveGoogleAuth(data: StoredGoogleAuth | null) {
+  try {
+    const p = googleAuthPath();
+    if (!data) {
+      if (fs.existsSync(p)) fs.unlinkSync(p);
+      return;
+    }
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, JSON.stringify(data, null, 2), 'utf8');
+  } catch {}
+}
+
+function stopActiveOAuthServer() {
+  const srv = activeOAuthServer;
+  activeOAuthServer = null;
+  if (srv) {
+    try { srv.close(); } catch {}
+  }
+}
+
+async function refreshGoogleAccessToken(auth: StoredGoogleAuth): Promise<StoredGoogleAuth | null> {
+  if (!auth.refreshToken) return null;
+  const params = new URLSearchParams({
+    client_id: auth.clientId,
+    grant_type: 'refresh_token',
+    refresh_token: auth.refreshToken,
+  });
+  if (auth.clientSecret) params.set('client_secret', auth.clientSecret);
+  const res = await fetch(GOOGLE_TOKEN_ENDPOINT, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: params.toString(),
+  });
+  if (!res.ok) return null;
+  const tok: any = await res.json();
+  if (!tok?.access_token) return null;
+  const updated: StoredGoogleAuth = {
+    ...auth,
+    accessToken: tok.access_token,
+    refreshToken: tok.refresh_token || auth.refreshToken,
+    expiresAt: Date.now() + Math.max(60, Number(tok.expires_in) || 3600) * 1000,
+  };
+  saveGoogleAuth(updated);
+  return updated;
+}
+
+ipcMain.handle('google-auth-status', () => {
+  const saved = loadGoogleAuth();
+  if (!saved) return { signedIn: false, profile: null };
+  return {
+    signedIn: true,
+    profile: saved.profile,
+    clientId: saved.clientId,
+  };
+});
+
+ipcMain.handle('google-auth-sign-out', () => {
+  stopActiveOAuthServer();
+  saveGoogleAuth(null);
+  return { ok: true };
+});
+
+ipcMain.handle('google-auth-get-token', async () => {
+  const saved = loadGoogleAuth();
+  if (!saved) return { accessToken: null, error: 'Not signed in with Google.' };
+  if (saved.accessToken && saved.expiresAt - 60_000 > Date.now()) {
+    return { accessToken: saved.accessToken };
+  }
+  try {
+    const refreshed = await refreshGoogleAccessToken(saved);
+    if (refreshed?.accessToken) return { accessToken: refreshed.accessToken };
+    return { accessToken: null, error: 'Google session expired. Please sign in again.' };
+  } catch (e: any) {
+    return { accessToken: null, error: String(e?.message || 'Could not refresh Google token.') };
+  }
+});
+
+ipcMain.handle('google-auth-sign-in', async (_event, opts?: { clientId?: string; clientSecret?: string }) => {
+  const clientId = String(opts?.clientId || '').trim();
+  const clientSecret = String(opts?.clientSecret || '').trim();
+  if (!clientId || !clientId.includes('.apps.googleusercontent.com')) {
+    return { signedIn: false, error: 'Enter a valid Google OAuth Client ID.' };
+  }
+  stopActiveOAuthServer();
+
+  const verifier = crypto.randomBytes(32).toString('base64url');
+  const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
+  const state = crypto.randomBytes(16).toString('base64url');
+
+  return await new Promise<{ signedIn: boolean; profile?: any; error?: string }>((resolve) => {
+    let settled = false;
+    const finish = (result: { signedIn: boolean; profile?: any; error?: string }) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      stopActiveOAuthServer();
+      resolve(result);
+    };
+
+    const server = http.createServer(async (req, res) => {
+      try {
+        const reqUrl = new URL(req.url || '/', 'http://127.0.0.1');
+        if (reqUrl.pathname !== '/oauth2callback') {
+          res.writeHead(404);
+          res.end('Not found');
+          return;
+        }
+        const err = reqUrl.searchParams.get('error');
+        const code = reqUrl.searchParams.get('code');
+        const returnedState = reqUrl.searchParams.get('state');
+        if (err || !code || returnedState !== state) {
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+          res.end('<!doctype html><html><body style="font-family:sans-serif;padding:40px;background:#111;color:#eee"><h2>Sign-in cancelled</h2><p>You can close this tab and return to FreQ.</p></body></html>');
+          finish({ signedIn: false, error: err ? `Google sign-in error: ${err}` : 'Sign-in cancelled or state mismatch.' });
+          return;
+        }
+        const addr = server.address();
+        const port = addr && typeof addr === 'object' ? addr.port : 0;
+        const redirectUri = `http://127.0.0.1:${port}/oauth2callback`;
+
+        const tokenParams = new URLSearchParams({
+          client_id: clientId,
+          code,
+          code_verifier: verifier,
+          grant_type: 'authorization_code',
+          redirect_uri: redirectUri,
+        });
+        if (clientSecret) tokenParams.set('client_secret', clientSecret);
+
+        const tokRes = await fetch(GOOGLE_TOKEN_ENDPOINT, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: tokenParams.toString(),
+        });
+        const tok: any = await tokRes.json().catch(() => ({}));
+        if (!tokRes.ok || !tok?.access_token) {
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+          res.end('<!doctype html><html><body style="font-family:sans-serif;padding:40px;background:#111;color:#eee"><h2>Sign-in failed</h2><p>Check your Google OAuth Client ID / Secret and try again.</p></body></html>');
+          finish({ signedIn: false, error: tok?.error_description || tok?.error || 'Could not exchange Google authorization code.' });
+          return;
+        }
+
+        const profRes = await fetch(GOOGLE_USERINFO_ENDPOINT, {
+          headers: { Authorization: `Bearer ${tok.access_token}` },
+        });
+        const prof: any = await profRes.json().catch(() => ({}));
+        const stored: StoredGoogleAuth = {
+          clientId,
+          ...(clientSecret ? { clientSecret } : {}),
+          accessToken: tok.access_token,
+          refreshToken: tok.refresh_token || undefined,
+          expiresAt: Date.now() + Math.max(60, Number(tok.expires_in) || 3600) * 1000,
+          profile: {
+            email: String(prof?.email || 'Google Account'),
+            name: String(prof?.name || prof?.email || 'Google User'),
+            picture: typeof prof?.picture === 'string' ? prof.picture : null,
+          },
+        };
+        saveGoogleAuth(stored);
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end('<!doctype html><html><body style="font-family:sans-serif;padding:40px;background:#111;color:#eee"><h2>Signed in to FreQ</h2><p>You can close this tab and return to FreQ.</p></body></html>');
+        finish({ signedIn: true, profile: stored.profile });
+      } catch (e: any) {
+        try {
+          res.writeHead(500);
+          res.end('Sign-in error');
+        } catch {}
+        finish({ signedIn: false, error: String(e?.message || 'Google sign-in failed.') });
+      }
+    });
+
+    activeOAuthServer = server;
+    const timer = setTimeout(() => {
+      finish({ signedIn: false, error: 'Google sign-in timed out.' });
+    }, 180_000);
+
+    server.on('error', (err: any) => {
+      finish({ signedIn: false, error: err?.message || 'Could not start local sign-in callback.' });
+    });
+
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      const port = addr && typeof addr === 'object' ? addr.port : 0;
+      const redirectUri = `http://127.0.0.1:${port}/oauth2callback`;
+      const authUrl = new URL(GOOGLE_AUTH_ENDPOINT);
+      authUrl.searchParams.set('client_id', clientId);
+      authUrl.searchParams.set('redirect_uri', redirectUri);
+      authUrl.searchParams.set('response_type', 'code');
+      authUrl.searchParams.set('scope', GOOGLE_OAUTH_SCOPE);
+      authUrl.searchParams.set('code_challenge', challenge);
+      authUrl.searchParams.set('code_challenge_method', 'S256');
+      authUrl.searchParams.set('state', state);
+      authUrl.searchParams.set('access_type', 'offline');
+      authUrl.searchParams.set('prompt', 'consent');
+      void shell.openExternal(authUrl.toString()).catch((err: any) => {
+        finish({ signedIn: false, error: err?.message || 'Could not open system browser.' });
+      });
+    });
+  });
 });
 
 ipcMain.handle('pick-local-audio', async (event) => {

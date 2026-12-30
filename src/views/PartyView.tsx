@@ -24,7 +24,6 @@ import { formatTime } from '../components/PlayerBar';
 import { playbackPosition, usePlaybackPosition } from '../services/playbackPosition';
 import { SquareArt } from '../components/SquareArt';
 import { VirtualCableSetup } from '../components/VirtualCableSetup';
-import { SpeakerGroupControls, SpeakerChannelPicker } from '../components/SpeakerGroupControls';
 
 interface PartyViewProps {
   currentTrack: MediaTrack | null;
@@ -503,7 +502,6 @@ export const PartyView: React.FC<PartyViewProps> = ({
                 {isHost && (
                   <div style={{ marginTop: '10px', display: 'flex', justifyContent: 'flex-end', gap: '10px', flexWrap: 'wrap' }}>
                     <VirtualCableSetup compact />
-                    <SpeakerGroupControls compact />
                   </div>
                 )}
 
@@ -703,9 +701,6 @@ export const PartyView: React.FC<PartyViewProps> = ({
 
                     <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
                       {isMe && <span className="fq-chip" style={{ height: '19px', fontSize: '8.5px' }}>YOU</span>}
-                      {isHost && !m.isHost && (
-                        <SpeakerChannelPicker memberId={m.id} current={m.speakerChannel} />
-                      )}
                       {isHost && !m.isHost && (
                         <>
                           <button

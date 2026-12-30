@@ -7,8 +7,6 @@ export interface PartyMember {
   isHost: boolean;
   joinedAt: number;
   avatarColor: string;
-  /** Speaker-group channel assigned by the host. Missing = full stereo. */
-  speakerChannel?: SpeakerChannel;
 }
 
 export interface RecentParty {
@@ -32,18 +30,6 @@ export type PartyStatus = 'idle' | 'connecting' | 'connected' | 'error';
 // parties omit the secret — the 4-digit code is the only way in.
 export type PartyPrivacy = 'public' | 'private';
 
-export type SpeakerChannel = 'left' | 'right' | 'full';
-
-export interface SpeakerSyncPayload {
-  /** Epoch-ms instant (host clock) at which position=startPositionSec. */
-  startAtMs: number;
-  startPositionSec: number;
-  isPlaying: boolean;
-  speakerMode: boolean;
-  /** Host audio output latency (seconds) so guests can align audible sound. */
-  hostLatencySec?: number;
-}
-
 export interface PartySyncEvent {
   type:
     | 'track'
@@ -55,22 +41,20 @@ export interface PartySyncEvent {
     | 'memberLeft'
     | 'kicked'
     | 'hostEnded'
-    | 'hostChanged'
-    | 'speakerSync'
-    | 'speakerChannel';
+    | 'hostChanged';
   track?: MediaTrack;
+  /** Optional public HTTPS CDN URL (never localhost/googlevideo) so guests can decode the same bytes. */
+  sharedAudioUrl?: string | null;
   /** Host's upcoming track, sent ahead in the last 30s so guests can pre-resolve its stream. */
   nextTrack?: MediaTrack | null;
   isPlaying?: boolean;
   position?: number;
   timestamp?: number;
-  hostLatencySec?: number;
+  /** Host audio is currently stalled (buffering): freeze projection this tick. */
+  buffering?: boolean;
   reaction?: PartyReaction;
   member?: PartyMember;
   previousHostId?: string;
-  speakerSync?: SpeakerSyncPayload;
-  speakerChannel?: SpeakerChannel;
-  speakerMode?: boolean;
   reason?: string;
 }
 
@@ -138,7 +122,6 @@ export class PartyService {
   private activeBroker: string = PRIMARY_BROKER;
   private positionGetter: (() => number) | null = null;
   private nextTrackGetter: (() => MediaTrack | null) | null = null;
-  private outputLatencyGetter: (() => number) | null = null;
   private msgSeq: number = 0;
   private seenMsgIds: string[] = [];
   private seenMsgIdSet: Set<string> = new Set();
@@ -147,12 +130,19 @@ export class PartyService {
   private clockOffsetMs: number = 0;
   private clockRttMs: number = 9999;
   private clockSynced: boolean = false;
-  private clockSamples: Array<{ offset: number; rtt: number }> = [];
+  private clockSamples: Array<{ offset: number; rtt: number; transport: 'lan' | 'mqtt'; at: number }> = [];
+  private bufferingGetter: (() => boolean) | null = null;
+  private lastTimelineTs: number = 0;
+  private lastPlayBroadcastAt: number = 0;
+  private lastPlayBroadcastState: boolean | null = null;
   private clockPingTimer: ReturnType<typeof setInterval> | null = null;
   private clockPingSeq: number = 0;
   private pendingClockPings: Map<string, number> = new Map();
-  // Local Wi-Fi direct sync channel. Host (PC): embedded WebSocket server via
-  // Electron main. Guest: browser WebSocket to the host's LAN address.
+  private lastClockBurstAt: number = 0;
+  private clockAnchor: { hostMs: number; perfMs: number } | null = null;
+  private sharedAudioUrl: { trackId: string; url: string } | null = null;
+  // Local Wi-Fi direct sync channel. Host (PC or Android): embedded WebSocket
+  // server. Guest: browser WebSocket to host's LAN address.
   private lanInfo: { port: number; addresses: string[] } | null = null;
   private lanHostActive: boolean = false;
   private lanHostUnsubs: Array<() => void> = [];
@@ -303,6 +293,12 @@ export class PartyService {
           isHost: true,
           timestamp: Date.now(),
         });
+        try {
+          void this.getElectronApi()?.lanHostUpdateMeta?.({
+            code: this.partyCode,
+            hostName: clean,
+          });
+        } catch {}
         this.broadcastStateSync();
       } else if (this.partyCode && this.status === 'connected') {
         this.publish({
@@ -329,18 +325,18 @@ export class PartyService {
     this.nextTrackGetter = getter;
   }
 
-  public setOutputLatencyGetter(getter: () => number) {
-    this.outputLatencyGetter = getter;
+  /** Host-side: reports whether local audio is currently stalled/buffering. */
+  public setBufferingGetter(getter: () => boolean) {
+    this.bufferingGetter = getter;
   }
 
-  public getHostAudioLatencySec(): number {
-    if (this.outputLatencyGetter) {
-      try {
-        const v = this.outputLatencyGetter();
-        if (typeof v === 'number' && Number.isFinite(v)) return Math.max(0, Math.min(0.3, v));
-      } catch {}
+  private isHostBuffering(): boolean {
+    if (!this.bufferingGetter) return false;
+    try {
+      return !!this.bufferingGetter();
+    } catch {
+      return false;
     }
-    return 0;
   }
 
   /** hostClock - localClock in ms, measured with NTP-style pings. */
@@ -360,12 +356,45 @@ export class PartyService {
     return hostMs - this.clockOffsetMs;
   }
 
+  private isPublicSharedAudioUrl(url?: string | null): boolean {
+    if (!url || typeof url !== 'string') return false;
+    const trimmed = url.trim();
+    if (!trimmed.startsWith('https://')) return false;
+    if (/^https:\/\/(127\.0\.0\.1|localhost|\[::1\])/i.test(trimmed)) return false;
+    // googlevideo URLs are bound to the requesting client IP/user-agent.
+    if (/googlevideo\.com/i.test(trimmed)) return false;
+    return true;
+  }
+
+  public setCurrentSharedAudioUrl(trackId: string, url: string | null) {
+    if (!trackId) return;
+    if (url && this.isPublicSharedAudioUrl(url)) {
+      this.sharedAudioUrl = { trackId, url: url.trim() };
+    } else if (this.sharedAudioUrl?.trackId === trackId) {
+      this.sharedAudioUrl = null;
+    }
+  }
+
+  private getActiveSharedAudioUrl(trackId?: string | null): string | null {
+    if (!trackId || !this.sharedAudioUrl || this.sharedAudioUrl.trackId !== trackId) return null;
+    return this.sharedAudioUrl.url;
+  }
+
+  private getHostNowMs(): number {
+    if (this.clockAnchor && typeof performance !== 'undefined') {
+      return this.clockAnchor.hostMs + (performance.now() - this.clockAnchor.perfMs);
+    }
+    return Date.now() + this.clockOffsetMs;
+  }
+
   /** Project the host's playback position to "right now" on this device. */
   public projectHostPosition(hostPos: number, hostTimestampMs: number, isPlaying: boolean): number {
     if (!isPlaying) return hostPos;
-    const hostNow = Date.now() + this.clockOffsetMs;
-    const elapsedSec = Math.max(0, Math.min(6, (hostNow - hostTimestampMs) / 1000));
-    return hostPos + elapsedSec;
+    const hostNow = this.getHostNowMs();
+    // Allow small negative residual so clock noise stays centered around 0
+    // instead of always biasing guests forward.
+    const elapsedSec = Math.max(-1.5, Math.min(6, (hostNow - hostTimestampMs) / 1000));
+    return Math.max(0, hostPos + elapsedSec);
   }
 
   /** True when this device is on the low-latency local Wi-Fi sync link. */
@@ -662,7 +691,6 @@ export class PartyService {
       hostEpoch: this.hostEpoch,
       members: this.members,
       privacy: this.privacy,
-      speakerMode: this.speakerMode,
       currentTrack: this.currentTrack,
       isPlaying: this.isPlaying,
       position: livePos,
@@ -688,25 +716,39 @@ export class PartyService {
   }
 
   // --- Host: Playback Broadcasts ---
-  public broadcastTrackChange(track: MediaTrack, position = 0, isPlaying = true) {
+  public broadcastTrackChange(track: MediaTrack, position = 0, isPlaying = true, sharedAudioUrl?: string | null) {
     if (!this.isHost || !this.partyCode || this.status !== 'connected') return;
     this.currentTrack = track;
     this.position = position;
     this.isPlaying = isPlaying;
+    if (sharedAudioUrl !== undefined) {
+      this.setCurrentSharedAudioUrl(track.id, sharedAudioUrl);
+    }
+    // Timestamp AFTER the position was sampled: every guest projection gains
+    // a small lead error otherwise.
+    const ts = Date.now();
     this.publish({
       type: 'TRACK_CHANGE',
       track,
+      sharedAudioUrl: this.getActiveSharedAudioUrl(track.id),
       position,
       isPlaying,
       hostEpoch: this.hostEpoch,
-      timestamp: Date.now(),
+      timestamp: ts,
       senderId: this.myMemberId,
     });
   }
 
   public broadcastPlayState(isPlaying: boolean, position?: number) {
     if (!this.isHost || !this.partyCode || this.status !== 'connected') return;
+    // Audio elements fire "playing" again after every rebuffer resume; only
+    // broadcast genuine state *changes* (timeline ticks carry position).
+    const nowMs = Date.now();
+    if (this.lastPlayBroadcastState === isPlaying && nowMs - this.lastPlayBroadcastAt < 1500) return;
+    this.lastPlayBroadcastState = isPlaying;
+    this.lastPlayBroadcastAt = nowMs;
     const finalPos = typeof position === 'number' ? position : this.getCurrentPosition();
+    const ts = Date.now();
     this.isPlaying = isPlaying;
     this.position = finalPos;
     this.publish({
@@ -714,7 +756,7 @@ export class PartyService {
       isPlaying,
       position: finalPos,
       hostEpoch: this.hostEpoch,
-      timestamp: Date.now(),
+      timestamp: ts,
       senderId: this.myMemberId,
     });
   }
@@ -722,12 +764,13 @@ export class PartyService {
   public broadcastSeek(position: number) {
     if (!this.isHost || !this.partyCode || this.status !== 'connected') return;
     this.position = position;
+    const ts = Date.now();
     this.publish({
       type: 'SEEK',
       position,
       isPlaying: this.isPlaying,
       hostEpoch: this.hostEpoch,
-      timestamp: Date.now(),
+      timestamp: ts,
       senderId: this.myMemberId,
     });
   }
@@ -750,91 +793,26 @@ export class PartyService {
   }
 
 
-  // --- Speaker group (stereo speakers from party devices) ---
-  private speakerMode: boolean = false;
-
-  public isSpeakerMode(): boolean {
-    return this.speakerMode;
-  }
-
-  public getMySpeakerChannel(): SpeakerChannel {
-    const me = this.members.find(m => m.id === this.myMemberId);
-    return me?.speakerChannel || 'full';
-  }
-
-  /** Host-only: toggle speaker group mode for the whole room. */
-  public setSpeakerMode(on: boolean) {
-    if (!this.isHost || !this.partyCode || this.status !== 'connected') return;
-    this.speakerMode = !!on;
-    this.publish({
-      type: 'SPEAKER_MODE',
-      speakerMode: this.speakerMode,
-      hostEpoch: this.hostEpoch,
-      timestamp: Date.now(),
-      senderId: this.myMemberId,
-    });
-    this.notifyState();
-    if (this.speakerMode) this.broadcastSpeakerSync();
-  }
-
-  /** Host-only: assign a member's speaker channel (left/right/full). */
-  public setMemberSpeakerChannel(memberId: string, channel: SpeakerChannel) {
-    if (!this.isHost || !this.partyCode || this.status !== 'connected') return;
-    this.members = this.members.map(m => (m.id === memberId ? { ...m, speakerChannel: channel } : m));
-    this.publish({
-      type: 'SPEAKER_CHANNEL',
-      targetMemberId: memberId,
-      speakerChannel: channel,
-      hostEpoch: this.hostEpoch,
-      timestamp: Date.now(),
-      senderId: this.myMemberId,
-    });
-    this.broadcastStateSync();
-    this.notifyState();
-  }
-
-  /**
-   * Host-only: broadcast a scheduled-start sync. Everyone pre-resolves the
-   * track, then starts at startAtMs, so playback lines up sample-cleanly
-   * instead of stacking network delays on top of each other.
-   */
-  public broadcastSpeakerSync() {
-    if (!this.isHost || !this.partyCode || this.status !== 'connected') return;
-    const now = Date.now();
-    const payload: SpeakerSyncPayload = {
-      startAtMs: now + 2500,
-      startPositionSec: this.isPlaying ? this.getCurrentPosition() + 2.5 : this.getCurrentPosition(),
-      isPlaying: this.isPlaying,
-      speakerMode: this.speakerMode,
-    };
-    if (!this.isPlaying) {
-      payload.startAtMs = now;
-    }
-    this.publish({
-      type: 'SPEAKER_SYNC',
-      speakerSync: payload,
-      hostEpoch: this.hostEpoch,
-      timestamp: now,
-      senderId: this.myMemberId,
-    });
-    // Intentionally NOT notifySync locally: the host keeps playing
-    // uninterrupted; only guests react to the scheduled start.
-  }
-
   // --- Clock sync + local Wi-Fi direct channel ---
   private startClockSync() {
     this.stopClockSync();
     if (this.isHost) return;
     this.clockSamples = [];
-    this.clockPingTimer = setInterval(() => this.sendClockPing(), 4000);
+    this.clockPingTimer = setInterval(() => this.sendClockPing(), this.isLanDirect() ? 2000 : 3500);
     this.pingClockBurst();
   }
 
-  private pingClockBurst() {
-    if (this.isHost) return;
-    this.sendClockPing();
-    globalThis.setTimeout(() => this.sendClockPing(), 160);
-    globalThis.setTimeout(() => this.sendClockPing(), 380);
+  public pingClockBurst() {
+    if (this.isHost || !this.partyCode) return;
+    const now = Date.now();
+    if (now - this.lastClockBurstAt < 450) return;
+    this.lastClockBurstAt = now;
+    const count = this.isLanDirect() ? 8 : 3;
+    const spacingMs = this.isLanDirect() ? 45 : 160;
+    for (let i = 0; i < count; i += 1) {
+      if (i === 0) this.sendClockPing();
+      else globalThis.setTimeout(() => this.sendClockPing(), i * spacingMs);
+    }
   }
 
   private stopClockSync() {
@@ -846,7 +824,9 @@ export class PartyService {
     this.clockSamples = [];
     this.clockSynced = false;
     this.clockOffsetMs = 0;
+    this.clockAnchor = null;
     this.clockRttMs = 9999;
+    this.lastTimelineTs = 0;
   }
 
   private sendClockPing() {
@@ -854,18 +834,21 @@ export class PartyService {
     const pingId = `${this.myMemberId}-${++this.clockPingSeq}`;
     const t0 = Date.now();
     this.pendingClockPings.set(pingId, t0);
-    if (this.pendingClockPings.size > 16) {
+    if (this.pendingClockPings.size > 24) {
       const first = this.pendingClockPings.keys().next().value;
       if (first) this.pendingClockPings.delete(first);
     }
-    this.publish({
-      type: 'TIME_PING',
-      pingId,
-      t0,
-      hostEpoch: this.hostEpoch,
-      timestamp: t0,
-      senderId: this.myMemberId,
-    });
+    this.publish(
+      {
+        type: 'TIME_PING',
+        pingId,
+        t0,
+        hostEpoch: this.hostEpoch,
+        timestamp: t0,
+        senderId: this.myMemberId,
+      },
+      this.isLanDirect() ? { lanOnly: true } : undefined,
+    );
   }
 
   private sendOverLan(json: string) {
@@ -879,17 +862,19 @@ export class PartyService {
     } catch {}
   }
 
-  private async startLanHost() {
+  private async startLanHost(): Promise<boolean> {
     const api = this.getElectronApi();
-    // Android hosts have no embedded listener yet; MQTT + clock sync still apply.
-    if (!api?.lanHostStart) return;
+    if (!api?.lanHostStart) return false;
     try {
-      const res = await api.lanHostStart();
-      if (!res?.ok || !this.isHost || !this.partyCode || this.status !== 'connected') {
+      const res = await api.lanHostStart({
+        code: this.partyCode || '',
+        hostName: this.myName || 'FreQ Host',
+      });
+      if (!res?.ok || !this.isHost || !this.partyCode) {
         if (res?.ok) {
           try { api.lanHostStop?.(); } catch {}
         }
-        return;
+        return false;
       }
       this.lanHostActive = true;
       this.lanInfo = {
@@ -898,15 +883,23 @@ export class PartyService {
       };
       this.bindLanHostEvents(api);
       this.startLanFastSync();
-      this.publish({
-        type: 'LAN_INFO',
-        lan: { ...this.lanInfo },
-        hostEpoch: this.hostEpoch,
-        timestamp: Date.now(),
-        senderId: this.myMemberId,
-      });
+      if (this.status === 'connected') {
+        this.publish(
+          {
+            type: 'LAN_INFO',
+            lan: { ...this.lanInfo },
+            hostEpoch: this.hostEpoch,
+            timestamp: Date.now(),
+            senderId: this.myMemberId,
+          },
+          { noLan: true },
+        );
+      }
       this.notifyState();
-    } catch {}
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   private bindLanHostEvents(api: any) {
@@ -917,7 +910,7 @@ export class PartyService {
           if (!this.isHost || !this.partyCode) return;
           try {
             const payload = JSON.parse(json);
-            this.handleIncomingMessage(payload);
+            this.handleIncomingMessage(payload, 'lan');
           } catch {}
         }));
       }
@@ -954,14 +947,17 @@ export class PartyService {
     this.lanFastTimer = setInterval(() => {
       if (!this.isHost || !this.lanHostActive || !this.partyCode || this.status !== 'connected') return;
       if (!this.isPlaying || this.lanClientCount <= 0) return;
-      const now = Date.now();
+      // Sample position first, then stamp: timestamp must be >= the instant
+      // the position was read, or every projection gains a small lead error.
       const pos = this.getCurrentPosition();
+      const now = Date.now();
       const json = JSON.stringify({
         type: 'TIMELINE_SYNC',
         position: pos,
         isPlaying: true,
+        buffering: this.isHostBuffering(),
         currentTrackId: this.currentTrack?.id || null,
-        hostLatencySec: this.getHostAudioLatencySec(),
+        nextTrack: this.getNextTrackHint(pos),
         hostEpoch: this.hostEpoch,
         timestamp: now,
         senderId: this.myMemberId,
@@ -977,15 +973,17 @@ export class PartyService {
     if (now - this.lanLastClientSyncAt < 250) return;
     this.lanLastClientSyncAt = now;
     const pos = this.getCurrentPosition();
+    const ts = Date.now();
     if (this.isPlaying) {
       this.publish({
         type: 'TIMELINE_SYNC',
         position: pos,
         isPlaying: true,
+        buffering: this.isHostBuffering(),
         currentTrackId: this.currentTrack?.id || null,
         nextTrack: this.getNextTrackHint(pos),
         hostEpoch: this.hostEpoch,
-        timestamp: now,
+        timestamp: ts,
         senderId: this.myMemberId,
       });
     }
@@ -993,15 +991,16 @@ export class PartyService {
       type: 'HEARTBEAT',
       position: pos,
       isPlaying: this.isPlaying,
+      buffering: this.isHostBuffering(),
+      sharedAudioUrl: this.getActiveSharedAudioUrl(this.currentTrack?.id),
       currentTrackId: this.currentTrack?.id || null,
       currentTrack: this.currentTrack,
       nextTrack: this.getNextTrackHint(pos),
       membersCount: this.members.length,
       members: this.members,
       privacy: this.privacy,
-      speakerMode: this.speakerMode,
       hostEpoch: this.hostEpoch,
-      timestamp: now,
+      timestamp: ts,
       senderId: this.myMemberId,
     });
   }
@@ -1083,7 +1082,7 @@ export class PartyService {
         try {
           const payload = JSON.parse(String((e as any).data));
           if (payload?.partyCode && payload.partyCode !== this.partyCode) return;
-          this.handleIncomingMessage(payload);
+          this.handleIncomingMessage(payload, 'lan');
         } catch {}
       };
       ws.onclose = () => {
@@ -1096,6 +1095,10 @@ export class PartyService {
         }
       };
       ws.onerror = () => {};
+      if (this.clockPingTimer) {
+        globalThis.clearInterval(this.clockPingTimer);
+        this.clockPingTimer = setInterval(() => this.sendClockPing(), 2000);
+      }
       this.pingClockBurst();
       this.notifyState();
     };
@@ -1214,6 +1217,7 @@ export class PartyService {
           type: 'TIMELINE_SYNC',
           position: currentPos,
           isPlaying: true,
+          buffering: this.isHostBuffering(),
           currentTrackId: this.currentTrack?.id || null,
           nextTrack: this.getNextTrackHint(currentPos),
           hostEpoch: this.hostEpoch,
@@ -1228,6 +1232,8 @@ export class PartyService {
           type: 'HEARTBEAT',
           position: currentPos,
           isPlaying: this.isPlaying,
+          buffering: this.isHostBuffering(),
+          sharedAudioUrl: this.getActiveSharedAudioUrl(this.currentTrack?.id),
           currentTrackId: this.currentTrack?.id || null,
           currentTrack: this.currentTrack,
           membersCount: this.members.length,
@@ -1396,7 +1402,7 @@ export class PartyService {
         client.on('message', (_topic, message) => {
           try {
             const payload = JSON.parse(message.toString());
-            this.handleIncomingMessage(payload);
+            this.handleIncomingMessage(payload, 'mqtt');
           } catch (e) {
             console.warn('[PartyService] Failed to parse message:', e);
           }
@@ -1422,14 +1428,6 @@ export class PartyService {
     if (!this.partyCode) return;
     if (!this.client && !this.lanGuestSocket && !this.lanHostActive) return;
     const enriched: any = { ...payload };
-    if (
-      this.isHost &&
-      enriched.hostLatencySec === undefined &&
-      typeof enriched.type === 'string' &&
-      ['TRACK_CHANGE', 'PLAY_STATE', 'SEEK', 'TIMELINE_SYNC', 'HEARTBEAT', 'JOIN_ACCEPTED', 'SPEAKER_SYNC'].includes(enriched.type)
-    ) {
-      enriched.hostLatencySec = this.getHostAudioLatencySec();
-    }
     if (!enriched.msgId) {
       enriched.msgId = `${this.myMemberId}-${Date.now().toString(36)}-${(++this.msgSeq).toString(36)}`;
     }
@@ -1441,7 +1439,7 @@ export class PartyService {
   }
 
   // --- Inbound Message Handler ---
-  private handleIncomingMessage(payload: any) {
+  private handleIncomingMessage(payload: any, transport: 'lan' | 'mqtt' = 'mqtt') {
     if (!payload || !payload.type) return;
 
     // Ignore packets from self
@@ -1495,8 +1493,10 @@ export class PartyService {
         this.publish({
           type: 'JOIN_ACCEPTED',
           targetMemberId: newMember.id,
+          partyCode: this.partyCode,
           members: this.members,
           currentTrack: this.currentTrack,
+          sharedAudioUrl: this.getActiveSharedAudioUrl(this.currentTrack?.id),
           isPlaying: this.isPlaying,
           position: livePos,
           nextTrack: this.getNextTrackHint(livePos),
@@ -1524,6 +1524,9 @@ export class PartyService {
           this.joinTimeoutTimer = null;
         }
 
+        if (typeof payload.partyCode === 'string' && payload.partyCode.length === 4) {
+          this.partyCode = payload.partyCode;
+        }
         this.status = 'connected';
         this.joinResolve?.();
         if (typeof payload.hostEpoch === 'number') {
@@ -1559,6 +1562,7 @@ export class PartyService {
           this.notifySync({
             type: 'track',
             track: payload.currentTrack,
+            sharedAudioUrl: this.isPublicSharedAudioUrl(payload.sharedAudioUrl) ? payload.sharedAudioUrl : null,
             nextTrack: payload.nextTrack || null,
             isPlaying: !!payload.isPlaying,
             position: directPos,
@@ -1763,10 +1767,10 @@ export class PartyService {
           this.notifySync({
             type: 'track',
             track: payload.track,
+            sharedAudioUrl: this.isPublicSharedAudioUrl(payload.sharedAudioUrl) ? payload.sharedAudioUrl : null,
             position: directPos,
             isPlaying: !!payload.isPlaying,
             timestamp: payload.timestamp || Date.now(),
-            hostLatencySec: typeof payload.hostLatencySec === 'number' ? payload.hostLatencySec : undefined,
           });
         }
         break;
@@ -1783,7 +1787,6 @@ export class PartyService {
           isPlaying: !!payload.isPlaying,
           position: directPos,
           timestamp: payload.timestamp || Date.now(),
-          hostLatencySec: typeof payload.hostLatencySec === 'number' ? payload.hostLatencySec : undefined,
         });
         break;
       }
@@ -1798,7 +1801,6 @@ export class PartyService {
           position: directPos,
           isPlaying: !!payload.isPlaying,
           timestamp: payload.timestamp || Date.now(),
-          hostLatencySec: typeof payload.hostLatencySec === 'number' ? payload.hostLatencySec : undefined,
         });
         break;
       }
@@ -1867,6 +1869,7 @@ export class PartyService {
             this.notifySync({
               type: 'track',
               track: payload.currentTrack,
+              sharedAudioUrl: this.isPublicSharedAudioUrl(payload.sharedAudioUrl) ? payload.sharedAudioUrl : null,
               nextTrack: payload.nextTrack || null,
               position: directPos,
               isPlaying: !!payload.isPlaying,
@@ -1884,13 +1887,19 @@ export class PartyService {
           }
         }
 
+        // Monotonic guard: a delayed MQTT copy of an older tick must never
+        // seek the guest backwards after a fresher LAN tick already applied.
+        const ts = typeof payload.timestamp === 'number' ? payload.timestamp : 0;
+        if (ts && ts < this.lastTimelineTs) break;
+        if (ts) this.lastTimelineTs = ts;
+
         this.notifySync({
           type: 'timelineSync',
           nextTrack: payload.nextTrack || null,
           position: directPos,
           isPlaying: !!payload.isPlaying,
+          buffering: !!payload.buffering,
           timestamp: payload.timestamp || Date.now(),
-          hostLatencySec: typeof payload.hostLatencySec === 'number' ? payload.hostLatencySec : undefined,
         });
         break;
       }
@@ -1908,7 +1917,6 @@ export class PartyService {
         if (!this.isHost) return;
         if (payload.partyCode && payload.partyCode !== this.partyCode) return;
         this.pushImmediateSync();
-        if (this.speakerMode) this.broadcastSpeakerSync();
         break;
       }
 
@@ -1939,15 +1947,18 @@ export class PartyService {
         if (typeof payload.t0 !== 'number' || typeof payload.pingId !== 'string') return;
         const t1 = Date.now();
         const t2 = Date.now();
-        this.publish({
-          type: 'TIME_PONG',
-          pingId: payload.pingId,
-          t0: payload.t0,
-          t1,
-          t2,
-          timestamp: t2,
-          senderId: this.myMemberId,
-        });
+        this.publish(
+          {
+            type: 'TIME_PONG',
+            pingId: payload.pingId,
+            t0: payload.t0,
+            t1,
+            t2,
+            timestamp: t2,
+            senderId: this.myMemberId,
+          },
+          transport === 'lan' ? { lanOnly: true } : undefined,
+        );
         break;
       }
 
@@ -1956,53 +1967,38 @@ export class PartyService {
         const pingId = typeof payload.pingId === 'string' ? payload.pingId : '';
         if (!pingId || !this.pendingClockPings.has(pingId)) return;
         if (typeof payload.t0 !== 'number' || typeof payload.t1 !== 'number' || typeof payload.t2 !== 'number') return;
+        // Once we are on direct Wi-Fi, never let noisy MQTT samples pollute clock offset.
+        if (transport === 'mqtt' && this.isLanDirect()) return;
         const t3 = Date.now();
-        // Keep the ping open briefly: a second TIME_PONG may arrive over the
-        // lower-latency transport (LAN vs MQTT) and win the min-RTT sample.
+        // Consume the ping: duplicate/late pongs must not re-enter the estimator.
+        this.pendingClockPings.delete(pingId);
         const rtt = Math.max(0, (t3 - payload.t0) - (payload.t2 - payload.t1));
         const offset = ((payload.t1 - payload.t0) + (payload.t2 - t3)) / 2;
         if (!Number.isFinite(offset) || rtt > 4000) return;
-        this.clockSamples.push({ offset, rtt });
-        if (this.clockSamples.length > 8) this.clockSamples.shift();
-        let best = this.clockSamples[0];
-        for (const s of this.clockSamples) {
-          if (s.rtt < best.rtt) best = s;
+        if (transport === 'lan') {
+          this.clockSamples = this.clockSamples.filter(s => s.transport === 'lan');
         }
-        this.clockOffsetMs = best.offset;
-        this.clockRttMs = best.rtt;
+        // Age-based window (15s): a burst of 8 pings can't flush history, and
+        // stale samples from a previous network state expire on their own.
+        this.clockSamples = this.clockSamples.filter(s => t3 - s.at <= 15000);
+        this.clockSamples.push({ offset, rtt, transport, at: t3 });
+        while (this.clockSamples.length > 16) this.clockSamples.shift();
+        // Median of the lowest-RTT 5 samples rejects Wi-Fi jitter spikes.
+        const best = [...this.clockSamples].sort((a, b) => a.rtt - b.rtt).slice(0, 5);
+        const offsets = best.map(s => s.offset).sort((a, b) => a - b);
+        const mid = Math.floor(offsets.length / 2);
+        const rawOffset = offsets.length % 2 === 1 ? offsets[mid] : (offsets[mid - 1] + offsets[mid]) / 2;
+        // Slew-limit the applied offset so one asymmetric sample can't jump
+        // every seek target by tens of ms. First lock applies raw.
+        this.clockOffsetMs = this.clockSynced
+          ? this.clockOffsetMs + Math.max(-50, Math.min(50, rawOffset - this.clockOffsetMs))
+          : rawOffset;
+        this.clockAnchor = {
+          hostMs: Date.now() + this.clockOffsetMs,
+          perfMs: typeof performance !== 'undefined' ? performance.now() : 0,
+        };
+        this.clockRttMs = best[0].rtt;
         this.clockSynced = true;
-        break;
-      }
-
-      case 'SPEAKER_MODE': {
-        if (this.isHost) return;
-        if (typeof payload.hostEpoch === 'number' && payload.hostEpoch < this.hostEpoch) return;
-        this.speakerMode = !!payload.speakerMode;
-        this.notifyState();
-        break;
-      }
-
-      case 'SPEAKER_CHANNEL': {
-        if (typeof payload.hostEpoch === 'number' && payload.hostEpoch < this.hostEpoch) return;
-        const channel = payload.speakerChannel === 'left' || payload.speakerChannel === 'right' ? payload.speakerChannel : 'full';
-        this.members = this.members.map(m => (m.id === payload.targetMemberId ? { ...m, speakerChannel: channel as SpeakerChannel } : m));
-        this.notifyState();
-        if (payload.targetMemberId === this.myMemberId) {
-          this.notifySync({ type: 'speakerChannel', speakerChannel: channel as SpeakerChannel });
-        }
-        break;
-      }
-
-      case 'SPEAKER_SYNC': {
-        if (this.isHost) return;
-        if (typeof payload.hostEpoch === 'number' && payload.hostEpoch < this.hostEpoch) return;
-        const sync = payload.speakerSync as SpeakerSyncPayload | undefined;
-        if (!sync || typeof sync.startAtMs !== 'number') return;
-        this.position = Math.max(0, sync.startPositionSec || 0);
-        this.isPlaying = !!sync.isPlaying;
-        this.speakerMode = !!sync.speakerMode;
-        if (typeof payload.hostLatencySec === 'number') sync.hostLatencySec = payload.hostLatencySec;
-        this.notifySync({ type: 'speakerSync', speakerSync: sync });
         break;
       }
 

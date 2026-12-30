@@ -196,7 +196,7 @@ export const SakuraDecor: React.FC<{ isLight: boolean; decor?: CustomThemeDecor 
           position: fixed;
           inset: 0;
           pointer-events: none;
-          z-index: 43;
+          z-index: 0;
           overflow: hidden;
         }
         .fq-sakura-defs {

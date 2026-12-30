@@ -74,6 +74,7 @@ import { regionFromLocale } from './services/regions';
 import { playbackManager } from './services/playbackManager';
 import { fetchLyrics } from './services/lyrics';
 import { isPlayableSource, sourceUrlOf } from './services/playbackSource';
+import { describeExtractionError } from './services/remotePlaybackProvider';
 import { clampQueueIndex, cycleRepeatMode } from './services/playbackQueueLogic';
 import type { PaletteCommand } from './components/CommandPalette';
 import { ConfirmDialog, CreatePlaylistDialog, ToastItem, ToastStack } from './components/FreqDialogs';
@@ -823,18 +824,11 @@ export const App: React.FC = () => {
     hostPos: number;
     hostTimestamp: number;
     isPlaying: boolean;
-    hostLatencySec?: number;
   } | null>(null);
   // Last "current -> next" boundary this guest already pre-resolved from a
   // host hint, so repeated timeline ticks don't re-resolve the same stream.
   const partyNextPreloadKeyRef = useRef<string | null>(null);
-  // Audible alignment: shift this device's target by the difference between
-  // its own output latency and the host's (so both speakers sound together).
-  const partyLatencyComp = (hostLatencySec?: number) => {
-    const guest = audioEngine.getOutputLatencySec();
-    const host = typeof hostLatencySec === 'number' && Number.isFinite(hostLatencySec) ? hostLatencySec : 0;
-    return Math.max(-0.15, Math.min(0.3, guest - host));
-  };
+  const partySharedUrlRef = useRef<{ trackId: string; url: string } | null>(null);
 
   // Tracks confirmed dead in this session (5 min TTL) so fallback search
   // never re-attempts the same dead upload across candidates.
@@ -891,7 +885,7 @@ export const App: React.FC = () => {
   useEffect(() => {
     initPowerMode();
     partyService.setPositionGetter(() => audioEngine.getCurrentTime());
-    partyService.setOutputLatencyGetter(() => audioEngine.getOutputLatencySec());
+    partyService.setBufferingGetter(() => audioEngine.isBuffering());
     // Host announces its queue-next to guests in the last 30s (see
     // PartyService.getNextTrackHint) so they can warm the stream URL in
     // parallel instead of resolving it after the track change lands.
@@ -1514,7 +1508,7 @@ export const App: React.FC = () => {
         pushToast(`“${track.title}” is unavailable — skipping`, 'info');
         handlePlayTrack(nextPlayable, playlist.filter(t => !t.unavailable || hasSearchableTrackMeta(t)), isExplicit, 0, fromPartySync, playOpts);
       } else {
-        pushToast('Song unavailable', 'danger');
+        pushToast(`“${track.title}” unavailable — ${track.unavailableReason || 'no playable copy found.'}`, 'danger');
       }
       return;
     }
@@ -1696,23 +1690,62 @@ export const App: React.FC = () => {
         }
       };
 
+      let activeSharedUrl: string | null = null;
+      let unavailableReason: string | null = null;
+      // Party guest: resolve the host's CURRENT position right before handing
+      // the URL to the engine. `startAtSec` was captured when the host event
+      // arrived; resolving a stream can take seconds, and starting at the old
+      // position forced an audible post-load jump. Projecting from the latest
+      // timeline state makes the first audible sample land near the host.
+      const partyGuestStartAt = (fallback: number): number => {
+        if (!fromPartySync || !partyService.isInParty() || partyService.getIsHost()) return fallback;
+        const sync = partyTrackSyncRef.current;
+        if (!sync || !partyService.isClockSynced()) return fallback;
+        if (sync.trackId !== track.id && sync.trackId !== originalTrackId) return fallback;
+        return Math.max(
+          0,
+          partyService.projectHostPosition(sync.hostPos, sync.hostTimestamp, sync.isPlaying),
+        );
+      };
       const attemptDirectStart = async (): Promise<boolean> => {
+        if (
+          fromPartySync &&
+          partySharedUrlRef.current &&
+          partySharedUrlRef.current.trackId === track.id &&
+          partySharedUrlRef.current.url
+        ) {
+          try {
+            await audioEngine.loadAndPlay(partySharedUrlRef.current.url, track, partyGuestStartAt(startAtSec));
+            if (token !== loadTokenRef.current) return false;
+            activeTrack = track;
+            activeSharedUrl = partySharedUrlRef.current.url;
+            return true;
+          } catch {
+            if (token !== loadTokenRef.current) return false;
+          }
+        }
         for (let attempt = 0; attempt < 2; attempt += 1) {
           if (token !== loadTokenRef.current) return false;
           const resolved = await playbackManager.resolveAudioSource(track);
           const resolvedUrl = isPlayableSource(resolved) ? sourceUrlOf(resolved) : null;
           if (token !== loadTokenRef.current) return false;
           if (!resolvedUrl) {
-            lastError = new Error(`No playable source for ${track.id}`);
+            const reason =
+              resolved.kind === 'unavailable' && resolved.reason
+                ? resolved.reason
+                : playbackManager.getLastUnavailableReason(track.id);
+            if (reason) unavailableReason = reason;
+            lastError = new Error(reason || `No playable source for ${track.id}`);
             continue;
           }
           try {
-            await audioEngine.loadAndPlay(resolvedUrl, track, startAtSec);
+            await audioEngine.loadAndPlay(resolvedUrl, track, partyGuestStartAt(startAtSec));
             if (token !== loadTokenRef.current) return false;
             if (track.unavailable) {
               libraryStore.markTrackUnavailable(track.id, false);
             }
             activeTrack = track;
+            activeSharedUrl = resolvedUrl;
             return true;
           } catch (err) {
             lastError = err;
@@ -1757,7 +1790,7 @@ export const App: React.FC = () => {
                 unavailable: undefined,
                 unavailableReason: undefined,
               };
-              await audioEngine.loadAndPlay(alt.url, displayTrack, startAtSec);
+              await audioEngine.loadAndPlay(alt.url, displayTrack, partyGuestStartAt(startAtSec));
               if (token !== loadTokenRef.current) break;
               activeTrack = displayTrack;
               setQueue(prev => prev.map(t => (t.id === originalTrackId ? displayTrack : t)));
@@ -1785,28 +1818,33 @@ export const App: React.FC = () => {
       // A newer tap superseded this load — never start stale audio or mark errors.
       if (token !== loadTokenRef.current) return;
       if (!startedPlayback) {
-        throw lastError ?? new Error(`Song unavailable: ${track.title}`);
+        const finalMsg =
+          unavailableReason ||
+          playbackManager.getLastUnavailableReason(track.id) ||
+          (lastError ? describeExtractionError(lastError, 'Player') : `Song unavailable: ${track.title}`);
+        throw new Error(finalMsg);
       }
       // Party sync catch-up: Compensate for source resolution & audio buffering time on guest
       if (partyService.isInParty() && !partyService.getIsHost()) {
         if (!partyPlaybackDesiredRef.current) {
           audioEngine.pause();
           setIsPlaying(false);
-        } else if (partyTrackSyncRef.current && partyTrackSyncRef.current.trackId === activeTrack.id) {
+        } else if (
+          partyService.isClockSynced() &&
+          partyTrackSyncRef.current &&
+          (partyTrackSyncRef.current.trackId === activeTrack.id ||
+            partyTrackSyncRef.current.trackId === originalTrackId)
+        ) {
           const sync = partyTrackSyncRef.current;
-          const expectedHostPos =
-            partyService.projectHostPosition(sync.hostPos, sync.hostTimestamp, sync.isPlaying) +
-            (sync.isPlaying ? partyLatencyComp(sync.hostLatencySec) : 0);
+          const expectedHostPos = partyService.projectHostPosition(sync.hostPos, sync.hostTimestamp, sync.isPlaying);
           const diff = expectedHostPos - audioEngine.getCurrentTime();
-          // Speaker groups align tightly; normal Listen Together allows a
-          // couple of seconds of looseness and never trims tempo.
-          const tight = partyService.isSpeakerMode();
-          if (Math.abs(diff) > (tight ? 0.4 : 2.5)) {
+          // Listen Together stays loose: allow up to 2.5 s of drift and never
+          // touch playback tempo.
+          if (Math.abs(diff) > 2.5) {
             audioEngine.seek(expectedHostPos);
             setLivePosition(expectedHostPos);
-            audioEngine.setSyncRateMultiplier(1.0);
           } else {
-            audioEngine.syncDrift(expectedHostPos, false, tight);
+            audioEngine.syncDrift(expectedHostPos, false);
           }
         }
 
@@ -1825,7 +1863,7 @@ export const App: React.FC = () => {
 
       // Broadcast to Listen Together party if we are the Host
       if (partyService.getIsHost() && partyService.isInParty()) {
-        partyService.broadcastTrackChange(activeTrack, startAtSec, true);
+        partyService.broadcastTrackChange(activeTrack, startAtSec, true, activeSharedUrl);
       }
 
       if (token === loadTokenRef.current) {
@@ -1855,19 +1893,23 @@ export const App: React.FC = () => {
       loadingRef.current = false;
       setIsTrackLoading(false);
       // Only mark unavailable in playlists if online and extraction+alternate failed.
+      const reasonText =
+        navigator.onLine === false
+          ? 'No internet connection.'
+          : playbackManager.getLastUnavailableReason(track.id) || describeExtractionError(err, 'Player');
       if (navigator.onLine !== false) {
-        libraryStore.markTrackUnavailable(track.id, true, 'Song unavailable');
+        libraryStore.markTrackUnavailable(track.id, true, reasonText);
       }
       const q = queueRef.current.length ? queueRef.current : queue;
       if (q.length > 1 && resolveFailRef.current < 2) {
         // Move on to the next track instead of stranding the bar dead.
         resolveFailRef.current += 1;
-        pushToast(`Song unavailable: “${track.title}” — skipping`, 'danger');
+        pushToast(`“${track.title}” unavailable — ${reasonText} Skipping.`, 'danger');
         setTimeout(() => {
           if (token === loadTokenRef.current) handleNextRef.current();
         }, 400);
       } else {
-        pushToast(`Song unavailable: “${track.title}”`, 'danger');
+        pushToast(`“${track.title}” unavailable — ${reasonText}`, 'danger');
       }
     }
   };
@@ -2865,7 +2907,6 @@ export const App: React.FC = () => {
       if (ev.type === 'hostChanged') {
         partyNextPreloadKeyRef.current = null;
         if (ev.member?.id === partyService.getMyMemberId()) {
-          audioEngine.setSyncRateMultiplier(1.0);
           partyTrackSyncRef.current = null;
           partyService.updateLocalPlaybackStatus(
             audioEngine.getCurrentTime(),
@@ -2882,7 +2923,6 @@ export const App: React.FC = () => {
                   hostPos: audioEngine.getCurrentTime(),
                   hostTimestamp: Date.now(),
                   isPlaying: isPlayingRef.current,
-                  hostLatencySec: 0,
                 }
               : null;
           }
@@ -2907,68 +2947,6 @@ export const App: React.FC = () => {
         return;
       }
 
-
-      if (ev.type === 'speakerChannel') {
-        audioEngine.setSpeakerChannel(ev.speakerChannel === 'left' || ev.speakerChannel === 'right' ? ev.speakerChannel : null);
-        return;
-      }
-
-      if (ev.type === 'speakerSync' && ev.speakerSync) {
-        // The host must never react to its own scheduled sync.
-        if (partyService.getIsHost()) return;
-        const sync = ev.speakerSync;
-        partyPlaybackDesiredRef.current = sync.isPlaying;
-        const latencyComp = partyLatencyComp(sync.hostLatencySec);
-        if (!sync.isPlaying) {
-          const projectedPos = sync.startPositionSec;
-          audioEngine.pause();
-          audioEngine.setSyncRateMultiplier(1.0);
-          setIsPlaying(false);
-          audioEngine.seek(projectedPos);
-          setLivePosition(projectedPos);
-          return;
-        }
-        // Scheduled instant converted from the host clock to this device's clock.
-        const localStartAtMs = partyService.hostTimeToLocalMs(sync.startAtMs);
-        const projectedAt = (localNowMs: number, includeLatency: boolean) => {
-          const elapsed = Math.max(0, (localNowMs - localStartAtMs) / 1000);
-          return sync.startPositionSec + Math.min(elapsed, 6) + (includeLatency ? latencyComp : 0);
-        };
-        const trackNow = currentTrackRef.current;
-        const start = async () => {
-          const targetNow = projectedAt(Date.now(), true);
-          // Already playing the right track and close: just trim gently.
-          if (trackNow && trackNow.id === currentTrackRef.current?.id && isPlayingRef.current) {
-            const drift = targetNow - audioEngine.getCurrentTime();
-            if (Math.abs(drift) <= 0.45) {
-              audioEngine.syncDrift(targetNow, false, true);
-              setLivePosition(audioEngine.getCurrentTime());
-              return;
-            }
-          }
-          const t = currentTrackRef.current;
-          if (t) {
-            try {
-              await playbackManager.resolveAudioSource(t);
-            } catch {}
-          }
-          if (!partyService.isInParty() || partyService.getIsHost()) return;
-          const waitMs = localStartAtMs - Date.now();
-          if (waitMs > 20) {
-            audioEngine.pause();
-            setIsPlaying(false);
-            await new Promise(r => setTimeout(r, waitMs));
-          }
-          if (!partyService.isInParty() || partyService.getIsHost()) return;
-          const startPos = projectedAt(Date.now(), true);
-          audioEngine.seek(startPos);
-          audioEngine.setSyncRateMultiplier(1.0);
-          audioEngine.play().catch(() => {});
-        };
-        void start();
-        return;
-      }
-
       // Host broadcasts, so ignore playback sync events aimed at guests
       if (partyService.getIsHost()) return;
 
@@ -2989,21 +2967,25 @@ export const App: React.FC = () => {
       switch (ev.type) {
         case 'track': {
           if (!ev.track) return;
+          if (ev.sharedAudioUrl) {
+            partySharedUrlRef.current = { trackId: ev.track.id, url: ev.sharedAudioUrl };
+          } else if (partySharedUrlRef.current?.trackId !== ev.track.id) {
+            partySharedUrlRef.current = null;
+          }
           preloadPartyNext(ev.nextTrack);
           const now = Date.now();
           const evTs = ev.timestamp || now;
           const isPlaying = ev.isPlaying ?? true;
           partyPlaybackDesiredRef.current = isPlaying;
-          const hostPosNow =
-            partyService.projectHostPosition(ev.position || 0, evTs, isPlaying) +
-            (isPlaying ? partyLatencyComp(ev.hostLatencySec) : 0);
+          const hostPosNow = partyService.isClockSynced()
+            ? partyService.projectHostPosition(ev.position || 0, evTs, isPlaying)
+            : ev.position || 0;
 
           partyTrackSyncRef.current = {
             trackId: ev.track.id,
             hostPos: ev.position || 0,
             hostTimestamp: evTs,
             isPlaying,
-            hostLatencySec: ev.hostLatencySec,
           };
 
           const current = currentTrackRef.current;
@@ -3012,14 +2994,13 @@ export const App: React.FC = () => {
             handlePlayTrackRef.current(ev.track, [ev.track], true, hostPosNow, true);
           } else {
             if (ev.position !== undefined) {
-              audioEngine.syncDrift(hostPosNow, false, partyService.isSpeakerMode());
+              audioEngine.syncDrift(hostPosNow, false);
               setLivePosition(audioEngine.getCurrentTime());
             }
             if (isPlaying && !isPlayingRef.current) {
               audioEngine.play().catch(() => {});
             } else if (!isPlaying && isPlayingRef.current) {
               audioEngine.pause();
-              audioEngine.setSyncRateMultiplier(1.0);
               setIsPlaying(false);
             }
           }
@@ -3032,30 +3013,30 @@ export const App: React.FC = () => {
             if (!ev.isPlaying) {
               // Host paused: freeze guest audio immediately
               audioEngine.pause();
-              audioEngine.setSyncRateMultiplier(1.0);
               setIsPlaying(false);
               if (ev.position !== undefined) {
                 audioEngine.seek(ev.position);
                 setLivePosition(ev.position);
               }
+            } else if (loadingRef.current) {
+              // A track load is in flight (its catch-up aligns precisely);
+              // never resume the stale source underneath it.
             } else {
-              // Host resumed: aim at the host's clock-projected position plus
-              // output-latency compensation so both sound together. Speaker
-              // groups align tightly; normal Listen Together tolerates a couple
-              // of seconds and never touches playback tempo.
-              const tight = partyService.isSpeakerMode();
-              const targetPos =
-                partyService.projectHostPosition(ev.position || 0, ev.timestamp || Date.now(), true) +
-                partyLatencyComp(ev.hostLatencySec);
-              if (Math.abs(audioEngine.getCurrentTime() - targetPos) > (tight ? 0.08 : 2.5)) {
+              // Host resumed: aim at the host's clock-projected position.
+              // Listen Together tolerates a couple of seconds and never touches
+              // playback tempo.
+              const clockReady = partyService.isClockSynced();
+              const targetPos = clockReady
+                ? partyService.projectHostPosition(ev.position || 0, ev.timestamp || Date.now(), true)
+                : ev.position || 0;
+              if (Math.abs(audioEngine.getCurrentTime() - targetPos) > 2.5) {
                 audioEngine.seek(targetPos);
                 setLivePosition(targetPos);
               }
-              audioEngine.setSyncRateMultiplier(1.0);
               if (!isPlayingRef.current) {
                 audioEngine.play().catch(() => {});
               } else {
-                audioEngine.syncDrift(targetPos, false, tight);
+                audioEngine.syncDrift(targetPos, false);
               }
             }
           }
@@ -3063,13 +3044,12 @@ export const App: React.FC = () => {
         }
 
         case 'seek': {
-          if (ev.position !== undefined) {
-            const targetPos =
-              partyService.projectHostPosition(ev.position, ev.timestamp || Date.now(), !!ev.isPlaying) +
-              (ev.isPlaying ? partyLatencyComp(ev.hostLatencySec) : 0);
+          if (ev.position !== undefined && !loadingRef.current) {
+            const targetPos = partyService.isClockSynced()
+              ? partyService.projectHostPosition(ev.position, ev.timestamp || Date.now(), !!ev.isPlaying)
+              : ev.position;
             audioEngine.seek(targetPos);
             setLivePosition(targetPos);
-            audioEngine.setSyncRateMultiplier(1.0);
           }
           if (ev.isPlaying !== undefined) {
             partyPlaybackDesiredRef.current = ev.isPlaying;
@@ -3088,40 +3068,37 @@ export const App: React.FC = () => {
           const now = Date.now();
           const evTs = ev.timestamp || now;
           const isPlaying = ev.isPlaying ?? isPlayingRef.current;
-          const targetHostPos =
-            partyService.projectHostPosition(ev.position || 0, evTs, isPlaying) +
-            (isPlaying ? partyLatencyComp(ev.hostLatencySec) : 0);
+          const targetHostPos = partyService.projectHostPosition(ev.position || 0, evTs, isPlaying);
 
           // Update loading target ref in case guest is currently resolving or buffering
           if (partyTrackSyncRef.current) {
             partyTrackSyncRef.current.hostPos = ev.position || 0;
             partyTrackSyncRef.current.hostTimestamp = evTs;
             partyTrackSyncRef.current.isPlaying = isPlaying;
-            partyTrackSyncRef.current.hostLatencySec = ev.hostLatencySec;
           }
 
-          if (isPlayingRef.current && isPlaying && !loadingRef.current) {
-            // Speaker group locks tightly but artifact-free; normal Listen
-            // Together stays loose (about 2.5 s tolerance, no tempo changes).
-            audioEngine.syncDrift(targetHostPos, false, partyService.isSpeakerMode());
-            setLivePosition(audioEngine.getCurrentTime());
+          // Corrections need a locked clock and a live host: while the host
+          // is stalled its position is frozen but host time advances, so
+          // projecting would race the guest ahead. Freeze this tick instead.
+          const clockReady = partyService.isClockSynced();
+          if (!ev.buffering && clockReady && isPlayingRef.current && isPlaying && !loadingRef.current && !audioEngine.isBuffering()) {
+            // Listen Together stays loose (about 2.5 s tolerance, no tempo changes).
+            audioEngine.syncDrift(targetHostPos, false);
           }
 
           if (ev.isPlaying !== undefined) {
             partyPlaybackDesiredRef.current = ev.isPlaying;
             if (ev.isPlaying && !isPlayingRef.current && !loadingRef.current) {
-              const tight = partyService.isSpeakerMode();
-              const diff = targetHostPos - audioEngine.getCurrentTime();
-              if (Math.abs(diff) > (tight ? 0.2 : 2.5)) {
-                audioEngine.seek(targetHostPos);
-                setLivePosition(targetHostPos);
-              } else if (tight) {
-                audioEngine.syncDrift(targetHostPos, false, true);
+              if (clockReady && !ev.buffering) {
+                const diff = targetHostPos - audioEngine.getCurrentTime();
+                if (Math.abs(diff) > 2.5) {
+                  audioEngine.seek(targetHostPos);
+                  setLivePosition(targetHostPos);
+                }
               }
               audioEngine.play().catch(() => {});
             } else if (!ev.isPlaying && isPlayingRef.current) {
               audioEngine.pause();
-              audioEngine.setSyncRateMultiplier(1.0);
               setIsPlaying(false);
             }
           }
@@ -3147,10 +3124,6 @@ export const App: React.FC = () => {
       setPartyMembers(nextMembers);
       setPartyMembersCount(nextMembers.length);
       setPartyPrivacy(partyService.getPrivacy());
-      audioEngine.setSpeakerChannel(partyService.getMySpeakerChannel());
-      if (!partyService.isSpeakerMode() && audioEngine.getSyncRateMultiplier() !== 1.0) {
-        audioEngine.setSyncRateMultiplier(1.0);
-      }
     });
 
     return () => {
